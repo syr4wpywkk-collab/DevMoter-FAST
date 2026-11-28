@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { runBrowserMcp } from "./browser-mcp.mjs";
+import { issueTerminalPairing } from "./pairing-qr.mjs";
+import { connectMobile, localMobileTarget } from "./mobile-login.mjs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,10 +27,13 @@ function usage() {
     "",
     "Usage:",
     "  devmoter status [--json]",
+    "  devmoter pair [--origin <https-origin>] [--device-token-file <path>]   (existing login required)",
+    "  devmoter connect --origin <https-origin>   (host-approved mobile sign-in; local CLI only)",
     "  devmoter projects [--json]",
     "  devmoter open <project> [--browser] [--json]",
     "  devmoter sessions [--project <id|name>] [--agent <name>] [--status <state>] [--backend <name>] [--json]",
     '  devmoter task --project <id|name> --agent <name> --task <text> [--backend opencode|codex] [--model <id>] [--json|--stream-json]',
+    "  devmoter browser-mcp [--url http://127.0.0.1:<port>] [--token-file <path>]   (MCP stdio server; token from --token-file or DEVMOTER_BROWSER_TOKEN)",
     "",
     "Global:",
     "  --url <url>             DevMoter server (or DEVMOTER_URL)",
@@ -243,12 +249,60 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return options.help ? EXIT.OK : EXIT.USAGE;
   }
 
+  if (command === "browser-mcp") {
+    try {
+      await runBrowserMcp({
+        baseUrl: options.url || env.DEVMOTER_URL || "http://127.0.0.1:" + (env.POCKET_PORT || 8787),
+        tokenFile: options["token-file"],
+        env,
+        stdin: deps.stdin || process.stdin,
+        stdout,
+        fetchImpl: deps.fetchImpl
+      });
+      return EXIT.OK;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+      return EXIT.USAGE;
+    }
+  }
+
+  if (command === "connect") {
+    try {
+      if (positional.length || options.json || options["stream-json"] || options["device-token-file"]) throw new Error("connect requires an interactive host terminal");
+      const baseUrl = options.url || env.DEVMOTER_URL || "http://127.0.0.1:" + (env.POCKET_PORT || 8787);
+      const publicOrigin = options.origin || env.DEVMOTER_PUBLIC_ORIGIN;
+      localMobileTarget(baseUrl, publicOrigin);
+      const auth = await resolveCliAuth({ ...options, url: baseUrl }, env);
+      await connectMobile({ baseUrl, publicOrigin, auth, stdin: deps.stdin || process.stdin, stdout, fetchImpl: deps.fetchImpl });
+      return EXIT.OK;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+      return EXIT.SERVER;
+    }
+  }
+
   let auth;
   try {
     auth = await resolveCliAuth(options, env);
   } catch (error) {
     stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
     return EXIT.USAGE;
+  }
+
+  if (command === "pair") {
+    try {
+      if (positional.length || options.json || options["stream-json"]) throw new Error("pair requires an interactive terminal and does not support JSON output");
+      const deviceToken = options["device-token-file"] ? await readPasswordFile(String(options["device-token-file"])) : "";
+      await issueTerminalPairing({
+        baseUrl: options.url || env.DEVMOTER_URL || "http://127.0.0.1:8787",
+        publicOrigin: options.origin || env.DEVMOTER_PUBLIC_ORIGIN,
+        auth, deviceToken, stdout, fetchImpl: deps.fetchImpl
+      });
+      return EXIT.OK;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+      return EXIT.SERVER;
+    }
   }
 
   let client;

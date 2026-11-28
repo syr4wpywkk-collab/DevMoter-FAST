@@ -2,7 +2,7 @@ import { createOfficeStore, OFFICE_LIMITS } from "./server/office/store.mjs";
 import { createOfficeAi } from "./server/office/ai.mjs";
 import http from "node:http";
 import { accessSync, constants as fsConstants } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
@@ -33,11 +33,24 @@ import { installTerminalWebSocketEndpoint } from "./server/terminal-websocket.mj
 import { createProjectIndex } from "./server/project-index.mjs";
 import { createSafetyService } from "./server/safety.mjs";
 import { createSystemFeatures, deviceSessionCookie } from "./server/system-features.mjs";
+import { createMobileLoginHandler, configuredMobileOrigin } from "./server/mobile-login.mjs";
 import { createHostAdapter } from "./server/host/adapters.mjs";
 import { createAutomationApi, AUTOMATION_API_VERSION } from "./server/automation-api.mjs";
 import { createUploadRegistry } from "./server/upload-registry.mjs";
 import { ControlPlane } from "./server/control-plane.mjs";
 import { createWorkspaceControl, handleWorkspaceControlRequest } from "./server/workspace-control.mjs";
+import { handleBrowserApiRequest } from "./server/browser-api.mjs";
+import { remoteBrowserHostCapability } from "./server/browser-session.mjs";
+import {
+  BROWSER_AGENT_PATH,
+  browserMcpClientConfig,
+  createBrowserAgentLauncher,
+  createBrowserAgentTokens,
+  bindBrowserAgentRevocation,
+  createBrowserAudit,
+  handleBrowserAgentRequest
+} from "./server/browser-agent.mjs";
+import { createBrowserSocketTickets, installBrowserWebSocketEndpoint } from "./server/browser-websocket.mjs";
 import { PasskeyAuth } from "./server/passkey-auth.mjs";
 import { normalizeProxyRoutePath } from "./server/opencode-proxy-path.mjs";
 import { createSessionModeMap, isAdapterOwnedRoute, isDirectMutationRoute, isReadOnlyMode, isSessionAgentRoute, isSessionCreateRoute, modeFromAgent, parseAgentMode, readOnlyToolsFor, resolveEffectiveAgentMode, sessionIdFromOpenCodePath } from "./server/agent-mode-policy.mjs";
@@ -140,7 +153,9 @@ const DIST = fileURLToPath(new URL("./dist/", import.meta.url));
 // straight from public/: sign-in works before the first build, and in tests.
 const LOGIN_ASSETS = new Map([
   ["/login.html", fileURLToPath(new URL("./public/login.html", import.meta.url))],
-  ["/login.js", fileURLToPath(new URL("./public/login.js", import.meta.url))]
+  ["/login.js", fileURLToPath(new URL("./public/login.js", import.meta.url))],
+  ["/pair.html", fileURLToPath(new URL("./public/pair.html", import.meta.url))],
+  ["/pair.js", fileURLToPath(new URL("./public/pair.js", import.meta.url))]
 ]);
 const HOME_DIR = process.env.HOME || process.cwd();
 const UPLOAD_DIR = process.env.POCKET_UPLOAD_DIR || join(HOME_DIR, ".local", "state", "opencode-pocket", "uploads");
@@ -149,7 +164,9 @@ const externalAuth = new ExternalAuth({
   configDir: PROJECT_CONFIG_DIR,
   githubClientId: process.env.DEVMOTER_GITHUB_CLIENT_ID || "",
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
-  sessionTtlMs: AUTH_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000
+  sessionTtlMs: AUTH_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
+  pairedDeviceActive: id => systemFeatures.isDeviceActive(id),
+  pairedDeviceMatches: async (id, req) => (await systemFeatures.authenticate(req, { optional: true }))?.id === id
 });
 const oidcAuth = new OidcAuth({
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
@@ -181,11 +198,28 @@ const devin = new DevinBridge({
   bin: process.env.DEVIN_BIN || "devin",
   cwd: process.env.DEVIN_CWD || process.env.CODEX_CWD || process.cwd()
 });
+// Browser MCP processes reach this server over loopback only, with a short-lived agent token.
+const BROWSER_AGENT_BASE_URL = `http://${HOST === "::1" ? "[::1]" : HOST === "localhost" || HOST.startsWith("127.") ? HOST : "127.0.0.1"}:${PORT}`;
+const BROWSER_MCP_CLI = fileURLToPath(new URL("./cli/devmoter.mjs", import.meta.url));
+const browserAgentTokens = createBrowserAgentTokens();
+const browserAudit = createBrowserAudit({
+  filePath: join(PROJECT_CONFIG_DIR, "browser-audit.jsonl"),
+  onError: error => console.error("Browser audit write failed", redactLog(errorMessage(error)))
+});
+const browserAgentLauncher = createBrowserAgentLauncher({
+  tokens: browserAgentTokens,
+  stateDir: PROJECT_CONFIG_DIR,
+  baseUrl: BROWSER_AGENT_BASE_URL,
+  cliPath: BROWSER_MCP_CLI,
+  enabled: () => process.env.DEVMOTER_BROWSER_AUTOMATION === "1",
+  isDeviceActive: deviceId => systemFeatures.isDeviceActive(deviceId)
+});
 const agentRunService = createAgentRunService({
   filePath: join(PROJECT_CONFIG_DIR, "agent-runs.json"),
   codex,
   resolveProject: id => getProjectById(id),
-  assertExecutionAllowed: () => assertExternalBackendExecutionAllowed("codex")
+  assertExecutionAllowed: () => assertExternalBackendExecutionAllowed("codex"),
+  browserAgent: browserAgentLauncher
 });
 void agentRunService.ready().catch(error => {
   console.error("Agent run service initialization failed", redactLog(errorMessage(error)));
@@ -224,11 +258,15 @@ const workspaceControl = createWorkspaceControl({
   stateDir: PROJECT_CONFIG_DIR,
   resolveProject: getProjectById
 });
+void workspaceControl.loadPolicy().catch(error => {
+  console.error("Workspace policy load failed", redactLog(errorMessage(error)));
+});
 const advancedApi = createAdvancedApi({
   homeDir: HOME_DIR,
   configDir: PROJECT_CONFIG_DIR,
   getProjectById
-});
+});bindBrowserAgentRevocation(browserAgentTokens, () => advancedApi.remoteBrowser);
+
 const taskWorkflow = createTaskWorkflow({ homeDir: HOME_DIR, getProjectById });
 const devWorkflows = createDevWorkflowService({
   homeDir: HOME_DIR,
@@ -291,9 +329,11 @@ const hostRuntime = createHostAdapter({
     git: { state: "available", features: ["status", "diff", "reviewed-changes"] },
     agents: { state: "available", features: ["codex", "opencode"] },
     notifications: { state: "available", features: ["web-push", "agent-state"] },
-    secrets: { state: "available", features: ["encrypted-at-rest", "project-bindings", "metadata-api"] }
+    secrets: { state: "available", features: ["encrypted-at-rest", "project-bindings", "metadata-api"] },
+    browser: remoteBrowserHostCapability({ env: process.env })
   }
 });
+const browserSocketTickets = createBrowserSocketTickets();
 const systemFeatures = createSystemFeatures({
   stateDir: PROJECT_CONFIG_DIR,
   appRoot: process.cwd(),
@@ -306,7 +346,24 @@ const systemFeatures = createSystemFeatures({
   version: process.env.DEVMOTER_VERSION || "0.2.0",
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
   trustedProxies: DEVMOTER_TRUSTED_PROXIES,
-  onDeviceRevoked: deviceId => terminal.revokeDeviceSessions(deviceId)
+  onDeviceRevoked: deviceId => {
+    terminal.revokeDeviceSessions(deviceId);
+    browserSocketTickets.revokeDevice(deviceId);
+    browserAgentTokens.revokeDevice(deviceId);
+    void advancedApi.remoteBrowser.stopDevice(deviceId);
+  }
+});
+const mobileLogin = createMobileLoginHandler({
+  origin: configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN),
+  enabled: !PASSKEY_REQUIRED && isLoopbackHost(HOST),
+  localRequest: req => systemFeatures.isLocalBootstrapRequest(req),
+  clientIp: createClientIpResolver({ trustedProxies: DEVMOTER_TRUSTED_PROXIES }),
+  readJson, json, jsonWithCookie,
+  issueSession: async req => {
+    const issued = await systemFeatures.issueMobileLoginDevice();
+    const session = await externalAuth.createSession(req, { provider: "paired-device", subject: issued.device.id, name: "Paired mobile device" }, { assurance: "paired-device" });
+    return [session.cookie, deviceSessionCookie(req, issued.token, undefined, { publicOrigin: DEVMOTER_PUBLIC_ORIGIN, trustedProxies: DEVMOTER_TRUSTED_PROXIES })];
+  }
 });
 const toolsAiStore = createRunStore({ filePath: join(PROJECT_CONFIG_DIR, "tools-ai-runs.json") });
 void toolsAiStore.ready().catch(error => console.error("Tools AI store initialization failed", redactLog(errorMessage(error))));
@@ -481,6 +538,7 @@ codex.on("server-request", request => {
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
@@ -622,7 +680,9 @@ async function readProjectRegistry() {
     // Bootstrap the registry below.
   }
 
-  const candidates = [process.env.CODEX_CWD, process.cwd()]
+  // Seed from the configured workspace; DevMoter's own install dir only when none is set.
+  const configured = [process.env.CODEX_CWD, process.env.OPENCODE_DIRECTORY].filter(Boolean);
+  const candidates = (configured.length ? configured : [process.cwd()])
     .filter(Boolean)
     .map(value => resolve(String(value)))
     .filter(value => value !== resolve(HOME_DIR));
@@ -630,9 +690,8 @@ async function readProjectRegistry() {
   const projects = [];
   for (const candidate of [...new Set(candidates)]) {
     try {
-      const actual = await realpath(candidate);
-      const info = await stat(actual);
-      if (!info.isDirectory()) continue;
+      const actual = await normalizeExistingProjectPath(candidate);
+      if (projects.some(project => project.path === actual)) continue;
       projects.push({
         id: randomUUID(),
         name: basename(actual) || actual,
@@ -640,7 +699,7 @@ async function readProjectRegistry() {
         addedAt: Date.now()
       });
     } catch {
-      // Ignore unavailable bootstrap paths.
+      // Skip paths a project could not be registered at.
     }
   }
 
@@ -650,11 +709,14 @@ async function readProjectRegistry() {
 
 async function writeProjectRegistry(projects) {
   await mkdir(PROJECT_CONFIG_DIR, { recursive: true, mode: 0o700 });
+  // Write then rename, so a concurrent reader never sees a half-written registry.
+  const temporary = `${PROJECTS_FILE}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(
-    PROJECTS_FILE,
+    temporary,
     JSON.stringify({ version: 1, projects }, null, 2),
     { mode: 0o600 }
   );
+  await rename(temporary, PROJECTS_FILE);
 }
 
 async function normalizeExistingProjectPath(input) {
@@ -846,6 +908,7 @@ async function projectsCreateOrAdd(req, res) {
 
     projects.unshift(project);
     await writeProjectRegistry(projects);
+    for (const follow of openCodeEventFollowers) follow(project.path);
     json(res, 201, { project, existed: false });
   } catch (error) {
     json(res, 400, { error: errorMessage(error) });
@@ -976,6 +1039,7 @@ async function githubOpen(req, res) {
   const repo = String(payload?.repo || "");
   const branch = String(payload?.branch || "");
   const result = await openGithubRepo(HOME_DIR, await githubProjectsApi(), owner, repo, branch);
+  if (result?.path) for (const follow of openCodeEventFollowers) follow(result.path);
   json(res, 200, result);
 }
 
@@ -2171,6 +2235,25 @@ async function opencodeSessionRoute(req, res, pathname) {
   return true;
 }
 
+// The event stream names no project (EventSource sends no headers), so it
+// listens to every registered project directory besides OPENCODE_DIRECTORY.
+// Open OpenCode event streams that should also follow a newly added project.
+const openCodeEventFollowers = new Set();
+
+async function openCodeProjectEventDirectories() {
+  const base = await realpath(OPENCODE_DIRECTORY).catch(() => resolve(OPENCODE_DIRECTORY));
+  const directories = new Set();
+  for (const project of await readProjectRegistry().catch(() => [])) {
+    try {
+      const actual = await normalizeExistingProjectPath(project.path);
+      if (actual !== base) directories.add(actual);
+    } catch {
+      // Skip projects whose folder is gone or no longer allowed.
+    }
+  }
+  return [...directories];
+}
+
 // The running generation's event stream, rewritten frame by frame into the
 // canonical vocabulary (server/opencode-adapter.mjs canonicalOpenCodeEvent).
 async function opencodeEvents(req, res) {
@@ -2189,13 +2272,37 @@ async function opencodeEvents(req, res) {
   req.on("aborted", abortUpstream);
   res.on("close", abortUpstream);
   try {
-    const upstream = await fetch(OPENCODE_ORIGIN + path, {
-      headers: await openCodeHeadersForRequest(req, { accept: "text/event-stream" }),
-      signal: upstreamAbort.signal
-    });
-    if (!upstream.ok || !upstream.body || !String(upstream.headers.get("content-type") || "").includes("text/event-stream")) {
-      json(res, 502, { error: `OpenCode event stream ${path} answered HTTP ${upstream.status}` });
+    // OpenCode publishes events per directory, and sessions run in their
+    // project's directory, so follow OPENCODE_DIRECTORY and every project.
+    const openStream = async headers => {
+      const upstream = await fetch(OPENCODE_ORIGIN + path, { headers, signal: upstreamAbort.signal });
+      const ok = upstream.ok && upstream.body && String(upstream.headers.get("content-type") || "").includes("text/event-stream");
+      if (!ok) upstream.body?.cancel().catch(() => {});
+      return { upstream, ok };
+    };
+    const primary = await openStream(await openCodeHeadersForRequest(req, { accept: "text/event-stream" }));
+    if (!primary.ok) {
+      json(res, 502, { error: `OpenCode event stream ${path} answered HTTP ${primary.upstream.status}` });
       return;
+    }
+    const streams = [primary.upstream];
+    const followProjects = !req.headers["x-pocket-project-id"];
+    const followed = new Set();
+    const openExtra = async directory => {
+      followed.add(directory);
+      const extra = await openStream(openCodeHeaders({ "x-opencode-directory": directory, accept: "text/event-stream" }));
+      return extra.ok ? extra.upstream : null;
+    };
+    if (followProjects) {
+      for (const directory of await openCodeProjectEventDirectories()) {
+        try {
+          const upstream = await openExtra(directory);
+          if (upstream) streams.push(upstream);
+        } catch {
+          if (upstreamAbort.signal.aborted) throw new Error("aborted");
+          // A project whose stream fails must not take the others down.
+        }
+      }
     }
     if (endIfResponseStarted(res)) return;
     res.writeHead(200, {
@@ -2204,38 +2311,57 @@ async function opencodeEvents(req, res) {
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive"
     });
-    const read = createSseReader();
-    const decoder = new TextDecoder();
-    const reader = upstream.body.getReader();
-    const emitFrames = chunk => {
-      for (const frame of read(chunk)) {
-        const event = canonicalOpenCodeEvent(generation, frame);
-        if (event && !res.writableEnded && !res.destroyed) {
-          if (event.type === "session.deleted") {
-            const deletedSessionId = String(
-              event.properties?.info?.id ??
-              event.properties?.sessionID ??
-              event.properties?.id ??
-              ""
-            );
-            if (deletedSessionId) openCodeSessionModes.delete(deletedSessionId);
+    const pump = async upstream => {
+      const read = createSseReader();
+      const decoder = new TextDecoder();
+      const reader = upstream.body.getReader();
+      const emitFrames = chunk => {
+        for (const frame of read(chunk)) {
+          const event = canonicalOpenCodeEvent(generation, frame);
+          if (event && !res.writableEnded && !res.destroyed) {
+            if (event.type === "session.deleted") {
+              const deletedSessionId = String(
+                event.properties?.info?.id ??
+                event.properties?.sessionID ??
+                event.properties?.id ??
+                ""
+              );
+              if (deletedSessionId) openCodeSessionModes.delete(deletedSessionId);
+            }
+            res.write("data: " + stringifyRedactedJson(event) + "\n\n");
           }
-          res.write("data: " + stringifyRedactedJson(event) + "\n\n");
         }
+      };
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done || res.writableEnded || res.destroyed) break;
+          emitFrames(decoder.decode(value, { stream: true }));
+        }
+        const tail = decoder.decode();
+        if (tail && !res.writableEnded && !res.destroyed) {
+          emitFrames(tail);
+        }
+      } finally {
+        reader.releaseLock();
       }
     };
+    // The primary stream ends the response; extra project streams only add events.
+    for (const extra of streams.slice(1)) void pump(extra).catch(() => {});
+    const follow = directory => {
+      if (followed.has(directory) || res.writableEnded || res.destroyed) return;
+      void (async () => {
+        const base = await realpath(OPENCODE_DIRECTORY).catch(() => resolve(OPENCODE_DIRECTORY));
+        if (directory === base) return;
+        const upstream = await openExtra(directory);
+        if (upstream) await pump(upstream);
+      })().catch(() => {});
+    };
+    if (followProjects) openCodeEventFollowers.add(follow);
     try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done || res.writableEnded || res.destroyed) break;
-        emitFrames(decoder.decode(value, { stream: true }));
-      }
-      const tail = decoder.decode();
-      if (tail && !res.writableEnded && !res.destroyed) {
-        emitFrames(tail);
-      }
+      await pump(primary.upstream);
     } finally {
-      reader.releaseLock();
+      openCodeEventFollowers.delete(follow);
     }
     endIfResponseStarted(res);
   } catch (error) {
@@ -2724,6 +2850,24 @@ async function devinNotify(req, res) {
   }
 }
 
+async function devinPermissionDecision(req, res) {
+  try {
+    const payload = await readJson(req, 4096);
+    const { requestId, sessionId, decision } = payload || {};
+    if (typeof requestId !== "string" || typeof sessionId !== "string" ||
+        !["allow_once", "deny"].includes(decision) ||
+        requestId.length > 128 || sessionId.length > 512) {
+      json(res, 400, { error: "Invalid Devin permission response" });
+      return;
+    }
+    const resolved = devin.resolvePermission({ requestId, sessionId, decision });
+    json(res, resolved ? 200 : 409, resolved ? { ok: true } : { error: "Permission request expired or not found" });
+  } catch (error) {
+    json(res, error?.message === "Request body too large" ? 413 : 400,
+      { error: "Invalid Devin permission response" });
+  }
+}
+
 async function devinEvents(req, res) {
   const health = await devin.health();
   if (!health.online) {
@@ -2748,15 +2892,20 @@ async function devinEvents(req, res) {
 
   const onNotification = event => send("notification", event);
   const onClientRequest = event => send("client-request", event);
+  const onPermissionRequest = event => send("permission-request", event);
+  const onPermissionResolved = event => send("permission-resolved", event);
   const onOffline = event => send("offline", event);
   const onOnline = event => send("online", event);
 
   devin.on("notification", onNotification);
   devin.on("client-request", onClientRequest);
+  devin.on("permission-request", onPermissionRequest);
+  devin.on("permission-resolved", onPermissionResolved);
   devin.on("offline", onOffline);
   devin.on("online", onOnline);
 
   send("ready", { online: true });
+  for (const request of devin.pendingPermissionRequests()) send("permission-request", request);
 
   const heartbeat = setInterval(() => {
     if (!res.writableEnded && !res.destroyed) {
@@ -2768,6 +2917,8 @@ async function devinEvents(req, res) {
     clearInterval(heartbeat);
     devin.off("notification", onNotification);
     devin.off("client-request", onClientRequest);
+    devin.off("permission-request", onPermissionRequest);
+    devin.off("permission-resolved", onPermissionResolved);
     devin.off("offline", onOffline);
     devin.off("online", onOnline);
   };
@@ -3102,6 +3253,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // Authenticated by a short-lived agent token (not the owner password or a device), host-local only.
+    if (url.pathname === BROWSER_AGENT_PATH || url.pathname.startsWith(BROWSER_AGENT_PATH + "/")) {
+      await handleBrowserAgentRequest(req, res, url, {
+        manager: advancedApi.remoteBrowser,
+        tokens: browserAgentTokens,
+        audit: browserAudit,
+        decide: input => workspaceControl.policy.decide(input)
+      });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/control/events/github") {
       await githubWebhookRoute(req, res);
       return;
@@ -3126,6 +3288,8 @@ const server = http.createServer(async (req, res) => {
       req.basicAuthStatus = basic.status;
     }
 
+
+    if (await mobileLogin(req, res, url)) return;
 
     if (
       url.pathname.startsWith("/api/auth/") &&
@@ -3192,7 +3356,7 @@ const server = http.createServer(async (req, res) => {
           const payload = await readJson(req, OFFICE_LIMITS.uploadBytes * 1.4 + 1024);
           if (payload.blank === true) json(res, 201, await officeStore.blank(payload.name));
           else {
-            if (typeof payload.base64 !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(payload.base64)) throw new Error("DOCXのデータが不正です。");
+            if (typeof payload.base64 !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(payload.base64)) throw new Error("ファイルのデータが不正です。");
             json(res, 201, await officeStore.create(payload.name, Buffer.from(payload.base64, "base64")));
           }
           return;
@@ -3201,17 +3365,22 @@ const server = http.createServer(async (req, res) => {
         if (docMatch && req.method === "GET") {
           if (docMatch[2]) {
             const { meta, bytes } = await officeStore.download(docMatch[1], url.searchParams.get("revision"));
-            res.writeHead(200, { "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "content-disposition": `attachment; filename="document.docx"; filename*=UTF-8''${encodeURIComponent(meta.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" }); res.end(bytes);
+            const OFFICE_DOWNLOAD_MIME = { docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", pdf: "application/pdf", excel: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+            res.writeHead(200, { "content-type": OFFICE_DOWNLOAD_MIME[meta.format] || "application/octet-stream", "content-disposition": `attachment; filename="document"; filename*=UTF-8''${encodeURIComponent(meta.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" }); res.end(bytes);
           } else json(res, 200, await officeStore.open(docMatch[1]));
           return;
         }
-        if (docMatch && !docMatch[2] && req.method === "PATCH") { const payload = await readJson(req, 4 * 1024 * 1024); json(res, 200, await officeStore.save(docMatch[1], payload.revision, payload.blocks)); return; }
+        if (docMatch && !docMatch[2] && req.method === "PATCH") { const payload = await readJson(req, 4 * 1024 * 1024); json(res, 200, payload.ops !== undefined ? await officeStore.saveOps(docMatch[1], payload.revision, payload.ops) : Array.isArray(payload.cells) ? await officeStore.saveCells(docMatch[1], payload.revision, payload.cells) : await officeStore.save(docMatch[1], payload.revision, payload.blocks)); return; }
         if (docMatch && !docMatch[2] && req.method === "DELETE") { json(res, 200, await officeStore.remove(docMatch[1])); return; }
         const renameMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})\/rename$/);
         if (renameMatch && req.method === "POST") { const payload = await readJson(req, 2000); json(res, 200, await officeStore.rename(renameMatch[1], payload.name)); return; }
         const restoreMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})\/restore$/);
         if (restoreMatch && req.method === "POST") { const payload = await readJson(req, 1000); json(res, 200, await officeStore.restore(restoreMatch[1], payload.revision, payload.target)); return; }
+        const pdfOpMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})\/pdf-op$/);
+        if (pdfOpMatch && req.method === "POST") { const payload = await readJson(req, 512 * 1024); json(res, 200, await officeStore.pdfOp(pdfOpMatch[1], payload.revision, payload.op)); return; }
         if (path === "/api/office/ai/runs" && req.method === "POST") { json(res, 202, await officeAi.start(await readJson(req, 8000), identity)); return; }
+        if (path === "/api/office/ai/ask" && req.method === "POST") { json(res, 202, await officeAi.ask(await readJson(req, 8000), identity)); return; }
+        if (path === "/api/office/ai/generate" && req.method === "POST") { json(res, 202, await officeAi.generate(await readJson(req, 8000), identity)); return; }
         const aiMatch = path.match(/^\/api\/office\/ai\/runs\/([a-f0-9-]{36})(\/stop)?$/);
         if (aiMatch && req.method === "GET" && !aiMatch[2]) { json(res, 200, officeAi.get(aiMatch[1], identity)); return; }
         if (aiMatch && req.method === "POST" && aiMatch[2]) { json(res, 200, officeAi.stop(aiMatch[1], identity)); return; }
@@ -3355,6 +3524,22 @@ const server = http.createServer(async (req, res) => {
       ) return;
       if (await handleWorkspaceControlRequest(req, res, url, workspaceControl, {
         authenticateDevice: request => systemFeatures.authenticate(request)
+      })) return;
+    }
+
+    if (url.pathname === "/api/browser" || url.pathname.startsWith("/api/browser/")) {
+      if (
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        !claimOperation(req, res, `${req.method}:${url.pathname}`)
+      ) return;
+      if (await handleBrowserApiRequest(req, res, url, advancedApi.remoteBrowser, {
+        tickets: browserSocketTickets,
+        authenticateDevice: request => systemFeatures.authenticate(request),
+        agentTokens: browserAgentTokens,
+        audit: browserAudit,
+        resolveProject: id => getProjectById(id),
+        mcpClientConfig: browserMcpClientConfig({ baseUrl: BROWSER_AGENT_BASE_URL, cliPath: BROWSER_MCP_CLI })
       })) return;
     }
 
@@ -4193,6 +4378,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/devin/permission") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      await devinPermissionDecision(req, res);
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/devin/events") {
       await devinEvents(req, res);
       return;
@@ -4224,6 +4415,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+const browserSockets = installBrowserWebSocketEndpoint(server, advancedApi.remoteBrowser, browserSocketTickets, {
+  publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
+  trustedProxies: DEVMOTER_TRUSTED_PROXIES,
+  isDeviceActive: deviceId => systemFeatures.isDeviceActive(deviceId),
+  audit: browserAudit
+});
 const terminalSockets = installTerminalWebSocketEndpoint(server, terminal, {
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
   trustedProxies: DEVMOTER_TRUSTED_PROXIES
@@ -4234,6 +4431,7 @@ server.on("close", () => {
   terminal.shutdown();
   void agentRunService.dispose();
   terminalSockets.close();
+  browserSockets.close();
 });
 
 server.listen(PORT, HOST, () => {
