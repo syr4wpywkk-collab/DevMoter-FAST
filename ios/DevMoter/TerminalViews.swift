@@ -231,6 +231,7 @@ struct TerminalScreen: View {
         }
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("表示", systemImage: "ellipsis.circle") {
