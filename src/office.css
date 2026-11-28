@@ -14,6 +14,17 @@
   --of-text-2: var(--text-secondary, #b5c0b9);
   --of-muted: var(--text-muted, #9ba9a1);
   --of-error: var(--status-error, #f2a39a);
+  /* The document itself is printed paper on a desk, in either theme. */
+  --of-desk: color-mix(in srgb, var(--of-bg) 90%, #000);
+  --of-paper: #ffffff;
+  --of-paper-panel: #f3f5f4;
+  --of-paper-line: #d3dad6;
+  --of-paper-line-strong: #a9b4ae;
+  --of-paper-text: #1d2320;
+  --of-paper-text-2: #4e5a54;
+  --of-paper-focus: #2f6b5a;
+  --of-font-body: "Yu Mincho", YuMincho, "Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP", serif;
+  --of-font-heading: "Yu Gothic", YuGothic, "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
   --of-ease: cubic-bezier(0.23, 1, 0.32, 1);
   box-sizing: border-box;
   position: fixed;
@@ -218,6 +229,7 @@
 .office-layout {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr) 296px;
+  grid-row: 4;
   min-height: 0;
 }
 .office-side,
@@ -235,7 +247,7 @@
 }
 .office-main {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
 }
@@ -246,10 +258,18 @@
 }
 .office-section-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  margin-bottom: 4px;
+  margin-bottom: 8px;
+}
+.office-section-head h2 {
+  flex: 1 0 100%;
+}
+.dm-office .office-section-head button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  white-space: nowrap;
 }
 .office-side h2,
 .office-ai h2,
@@ -257,6 +277,12 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--of-text-2);
+}
+.office-format-filter {
+  min-height: 36px;
+  margin: 4px 0 8px;
+  padding: 4px 8px;
+  font-size: 13px;
 }
 .office-library,
 .office-history ul {
@@ -375,6 +401,7 @@
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   border-bottom: 1px solid var(--of-line);
+  background: var(--of-panel);
   /* a fade at the edge says the row scrolls */
   mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
@@ -400,11 +427,18 @@
   color: var(--of-text);
 }
 .dm-office .office-tool:disabled {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--of-muted) 65%, var(--of-line-strong));
-  background: color-mix(in srgb, var(--of-muted) 8%, transparent);
+  border-color: transparent;
+  background: transparent;
   color: var(--of-muted);
-  opacity: 1;
+  opacity: 0.6;
+}
+@media (pointer: fine) {
+  /* a mouse needs no 44px target: a compact ribbon like a desktop word processor */
+  .dm-office .office-tool {
+    width: 36px;
+    min-height: 36px;
+    border-radius: 4px;
+  }
 }
 .dm-office .office-tool[aria-pressed="true"] {
   border-color: var(--of-line-strong);
@@ -412,8 +446,7 @@
   color: var(--of-text);
 }
 .dm-office .office-tool[aria-pressed="true"]:disabled {
-  border-style: dashed;
-  border-color: var(--of-muted);
+  border-color: transparent;
   background: color-mix(in srgb, var(--of-muted) 16%, transparent);
   color: var(--of-text-2);
   opacity: 1;
@@ -437,13 +470,17 @@
   width: auto !important;
 }
 .office-scroll {
+  grid-row: 4;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 24px 24px 96px;
 }
+.dm-office:is([data-format="docx"], [data-format="doc"]) .office-scroll {
+  background: var(--of-desk);
+}
 .office-note {
-  max-width: 760px;
+  max-width: 794px;
   margin: 0 auto 12px;
   color: var(--of-text-2);
   font-size: 12px;
@@ -496,16 +533,28 @@
   padding: 0 16px;
 }
 .office-page {
-  max-width: 760px;
-  min-height: 60vh;
+  /* A4 at 96dpi (210 x 297mm) with 25mm margins */
+  --of-text: var(--of-paper-text);
+  --of-text-2: var(--of-paper-text-2);
+  --of-muted: var(--of-paper-text-2);
+  --of-line: var(--of-paper-line);
+  --of-line-strong: var(--of-paper-line-strong);
+  --of-panel: var(--of-paper-panel);
+  --of-hover: var(--of-paper-line);
+  --of-focus: var(--of-paper-focus);
+  color-scheme: light;
+  max-width: 794px;
+  min-height: 1123px;
   margin: 0 auto;
-  padding: 48px 56px;
-  border: 1px solid var(--of-line);
-  border-radius: 12px;
-  background: var(--of-card);
+  /* 12% of the 794px sheet is the 96px margin; narrower sheets shrink it */
+  padding: clamp(24px, 12%, 96px);
+  border: 1px solid var(--of-paper-line);
+  border-radius: 2px;
+  background: var(--of-paper);
   color: var(--of-text);
-  font-size: 16px;
-  line-height: 1.7;
+  font-family: var(--of-font-body);
+  font-size: 15px;
+  line-height: 1.85;
   overflow-wrap: anywhere;
   outline: none;
   caret-color: var(--of-text);
@@ -516,7 +565,7 @@
 }
 .office-page .office-block {
   position: relative;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   white-space: pre-wrap;
   color: inherit;
 }
@@ -527,11 +576,14 @@
 .office-page h5.office-block,
 .office-page h6.office-block {
   /* 500: heavier would read as "bold" to the inline bold command */
+  font-family: var(--of-font-heading);
   font-weight: 500;
-  line-height: 1.35;
-  margin: 20px 0 8px;
+  line-height: 1.4;
+  margin: 24px 0 8px;
 }
 .office-page h1.office-block {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--of-line);
   font-size: 26px;
   letter-spacing: -0.02em;
 }
@@ -576,7 +628,8 @@
   margin: 0 0 12px;
   padding: 8px;
   border: 1px solid var(--of-line);
-  border-radius: 12px;
+  border-radius: 4px;
+  font-family: var(--of-font-heading);
   background: var(--of-panel);
   user-select: none;
   -webkit-user-select: none;
@@ -618,6 +671,21 @@
   color: var(--of-text-2);
   font-size: 14px;
   white-space: pre-wrap;
+}
+
+/* -------------------------------------------------------------- status --- */
+.office-status {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  grid-row: 5;
+  min-height: 28px;
+  padding: 0 16px max(0px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--of-line);
+  background: var(--of-panel);
+  color: var(--of-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ------------------------------------------------------------------ AI --- */
@@ -785,12 +853,12 @@
   .office-scroll {
     padding: 12px 0 max(48px, env(safe-area-inset-bottom));
   }
+  .dm-office:is([data-format="docx"], [data-format="doc"]) .office-scroll {
+    padding: 8px 8px 48px;
+  }
   .office-page {
-    min-height: 50vh;
-    padding: 4px 16px 24px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    min-height: 70vh;
+    padding: 24px 20px 40px;
   }
   .office-page h1.office-block {
     font-size: 23px;
@@ -801,4 +869,319 @@
   .office-note {
     padding: 0 16px;
   }
+}
+
+/* -------------------------------------------------------------- pdf --- */
+.office-pdf {
+  max-width: 860px;
+  margin: 0 auto;
+  display: grid;
+  gap: 12px;
+}
+.office-pdf-ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--of-line);
+  border-radius: 10px;
+  background: var(--of-panel);
+}
+.office-pdf-count {
+  color: var(--of-text-2);
+  font-size: 12px;
+  margin-right: auto;
+}
+.dm-office .office-pdf-ops input {
+  width: 120px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--of-line);
+  border-radius: 8px;
+  background: var(--of-bg);
+}
+.dm-office .office-pdf-ops input[type="number"] {
+  width: 72px;
+}
+.dm-office .office-pdf-ops select,
+.dm-office .office-pdf-ops button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--of-line);
+  border-radius: 8px;
+  background: transparent;
+}
+.dm-office .office-pdf-ops input:focus-visible,
+.dm-office .office-pdf-ops select:focus-visible,
+.dm-office .office-pdf-ops button:focus-visible {
+  outline: 1px solid var(--of-focus);
+  outline-offset: 1px;
+}
+.office-pdf-forms,
+.office-pdf-meta {
+  border: 1px solid var(--of-line);
+  border-radius: 10px;
+  background: var(--of-panel);
+  padding: 8px 12px;
+}
+.office-pdf-forms summary,
+.office-pdf-meta summary {
+  cursor: pointer;
+  color: var(--of-text-2);
+  font-size: 13px;
+  padding: 4px 0;
+}
+.office-pdf-field,
+.office-pdf-meta-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+.office-pdf-field-name {
+  color: var(--of-text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.dm-office .office-pdf-field input:not([type="checkbox"]),
+.dm-office .office-pdf-field select,
+.dm-office .office-pdf-meta-row input {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--of-line);
+  border-radius: 8px;
+  background: var(--of-bg);
+}
+.dm-office .office-pdf-field input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  justify-self: start;
+}
+.office-pdf-view {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  padding: 8px 0 24px;
+}
+.office-pdf-page {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.office-pdf-page canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--of-line);
+  border-radius: 4px;
+  background: #fff;
+}
+.office-pdf-page-num {
+  color: var(--of-muted);
+  font-size: 11px;
+}
+/* ------------------------------------------------------------- deck ------- */
+/* PPTX outline surface: slide list, per-shape text editing, slide ops. */
+.dm-office .office-deck {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 16px 16px 48px;
+}
+.dm-office .deck-slides {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dm-office .deck-slide {
+  border: 1px solid var(--of-line);
+  border-radius: 8px;
+  background: var(--of-card);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dm-office .deck-slide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dm-office .deck-slide-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--of-text-2);
+}
+.dm-office .deck-slide-actions {
+  display: flex;
+  gap: 4px;
+}
+.dm-office .deck-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dm-office .deck-shape-name {
+  font-size: 11px;
+  color: var(--of-muted);
+}
+.dm-office .deck-text textarea {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--of-line);
+  border-radius: 4px;
+  background: var(--of-panel);
+  color: var(--of-text);
+  font: inherit;
+  padding: 8px;
+}
+.dm-office .deck-text textarea:focus-visible {
+  outline: 2px solid var(--of-focus);
+  outline-offset: -1px;
+}
+.dm-office .deck-table {
+  border-top: 1px solid var(--of-line);
+  padding-top: 8px;
+  font-size: 13px;
+  color: var(--of-text-2);
+}
+.dm-office .deck-table-label {
+  font-size: 11px;
+  color: var(--of-muted);
+}
+.dm-office .deck-table-row {
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.dm-office .deck-notes {
+  font-size: 13px;
+  color: var(--of-text-2);
+}
+.dm-office .deck-notes summary {
+  cursor: pointer;
+  color: var(--of-muted);
+}
+.dm-office .deck-notes p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+}
+.dm-office .deck-add {
+  align-self: flex-start;
+  margin-top: 16px;
+  border: 1px solid var(--of-line-strong);
+  border-radius: 8px;
+  background: var(--of-panel);
+  color: var(--of-text);
+  padding: 8px 16px;
+}
+.dm-office .deck-add:hover {
+  background: var(--of-hover);
+}
+/* ---------------------------------------------------------------- grid --- */
+.office-sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100%;
+  min-height: 240px;
+}
+.office-fbar {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--of-line);
+}
+.office-fbar-cell {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--of-text-2);
+  text-align: center;
+}
+.office-grid-scroll {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.office-grid {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.office-grid th {
+  position: sticky;
+  background: var(--of-bg);
+  color: var(--of-text-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 400;
+  min-width: 40px;
+  padding: 2px 6px;
+  border: 1px solid var(--of-line);
+}
+.office-grid thead th,
+.office-grid tr:first-child th {
+  top: 0;
+  z-index: 1;
+}
+.office-grid-corner {
+  left: 0;
+  z-index: 2;
+}
+.office-grid-row {
+  left: 0;
+}
+.office-cell {
+  min-width: 88px;
+  max-width: 280px;
+  padding: 3px 6px;
+  border: 1px solid var(--of-line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: cell;
+}
+.office-cell-sel {
+  outline: 2px solid var(--of-accent, currentColor);
+  outline-offset: -2px;
+}
+.office-cell-edit {
+  color: var(--of-text-2);
+  font-style: italic;
+}
+.office-cell-error {
+  color: #c02626;
+}
+.office-cell-input {
+  width: 100%;
+  min-width: 88px;
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border: 0;
+  font: inherit;
+}
+.office-sheet-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px 0 0;
+  overflow-x: auto;
+}
+.office-sheet-tab {
+  border-color: var(--of-line);
+  font-size: 13px;
+}
+.office-sheet-tab[aria-selected="true"] {
+  border-color: var(--of-accent, currentColor);
+  font-weight: 600;
+}
+.dm-office[data-format="xlsx"] .office-toolbar,
+.dm-office[data-format="xlsx"] .office-link-form {
+  display: none;
 }
