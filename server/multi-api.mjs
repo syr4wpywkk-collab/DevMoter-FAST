@@ -10,6 +10,87 @@ const MAX_PROVIDERS = 40;
 const MAX_MODELS = 300;
 const MAX_ATTACHMENTS_PER_MESSAGE = 8;
 const REASONING_MODES = new Set(["auto", "none", "low", "medium", "high"]);
+const OFFICE_REASONING_EFFORTS = new Set(["low", "medium", "high"]);
+const reasoningCapability = (supported, mode = "always", extra = {}) => Object.freeze({
+  reasoning: Object.freeze({ supported, mode, ...extra })
+});
+// Exact provider/model capability facts. This is deliberately a keyed catalog,
+// not a name-pattern guess: models absent from it are "unknown" and Office
+// fails closed unless the operator supplies explicit modelCapabilities.
+const MODEL_REASONING_CATALOG = Object.freeze({
+  openai: Object.freeze({
+    "gpt-5": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5-mini": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5-nano": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5-2025-08-07": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5-mini-2025-08-07": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5-nano-2025-08-07": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5-chat-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.1": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.1-2025-11-13": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.1-mini": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.1-codex": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.1-chat-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.2": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.2-2025-12-11": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.2-pro": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.2-pro-2025-12-11": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gpt-5.2-chat-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o3": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o3-2025-04-16": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o3-mini": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o3-mini-2025-01-31": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o4-mini": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o4-mini-2025-04-16": reasoningCapability(true, "switchable", { effort: "high" }),
+    "o1": reasoningCapability(true),
+    "o1-2024-12-17": reasoningCapability(true),
+    "o1-preview": reasoningCapability(true),
+    "o1-preview-2024-09-12": reasoningCapability(true),
+    "o1-mini": reasoningCapability(true),
+    "o1-mini-2024-09-12": reasoningCapability(true),
+    "gpt-4o": reasoningCapability(false),
+    "gpt-4o-mini": reasoningCapability(false),
+    "gpt-4.1": reasoningCapability(false),
+    "gpt-4.1-mini": reasoningCapability(false),
+    "gpt-4.1-nano": reasoningCapability(false)
+  }),
+  gemini: Object.freeze({
+    "gemini-2.5-pro": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gemini-2.5-flash": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gemini-2.5-flash-lite": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gemini-2.5-pro-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gemini-2.5-flash-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gemini-2.5-flash-lite-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "gemini-2.0-flash": reasoningCapability(false),
+    "gemini-2.0-flash-lite": reasoningCapability(false),
+    "gemini-1.5-pro": reasoningCapability(false),
+    "gemini-1.5-flash": reasoningCapability(false)
+  }),
+  anthropic: Object.freeze({
+    "claude-3-7-sonnet-20250219": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-3-7-sonnet-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-sonnet-4-20250514": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-sonnet-4-0": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-sonnet-4-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-opus-4-20250514": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-opus-4-0": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-opus-4-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-opus-4-1-20250805": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-opus-4-1-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-sonnet-4-5-20250929": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-sonnet-4-5-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-haiku-4-5-20251001": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-haiku-4-5-latest": reasoningCapability(true, "switchable", { effort: "high" }),
+    "claude-3-5-haiku-20241022": reasoningCapability(false),
+    "claude-3-5-haiku-latest": reasoningCapability(false),
+    "claude-3-5-sonnet-20241022": reasoningCapability(false),
+    "claude-3-opus-20240229": reasoningCapability(false)
+  }),
+  deepseek: Object.freeze({
+    "deepseek-reasoner": reasoningCapability(true),
+    "deepseek-chat": reasoningCapability(false)
+  })
+});
 
 export const MULTI_API_PRESETS = [
   {
@@ -196,6 +277,84 @@ function normalizeSecretReference(value) {
   return reference;
 }
 
+function normalizeReasoningRequest(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value);
+  if (!entries.length || entries.length > 8) throw new Error("Model reasoning request is invalid");
+  const out = {};
+  for (const [key, item] of entries) {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,60}$/.test(key) || ["model", "messages", "stream"].includes(key)) {
+      throw new Error("Model reasoning request is invalid");
+    }
+    if (item === null || !["string", "number", "boolean"].includes(typeof item)) {
+      if (!item || typeof item !== "object" || Array.isArray(item) || Buffer.byteLength(JSON.stringify(item)) > 512) {
+        throw new Error("Model reasoning request is invalid");
+      }
+    }
+    out[key] = item;
+  }
+  return out;
+}
+
+export function normalizeModelCapabilities(value, models = []) {
+  if (value == null) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Model capabilities must be an object keyed by model id");
+  }
+  const allowed = new Set(models);
+  const out = {};
+  for (const [model, entry] of Object.entries(value).slice(0, MAX_MODELS)) {
+    if (!allowed.has(model)) throw new Error("Model capabilities reference an unconfigured model");
+    const reasoning = entry?.reasoning;
+    if (!reasoning || typeof reasoning !== "object" || Array.isArray(reasoning) || typeof reasoning.supported !== "boolean") {
+      throw new Error("Model reasoning capability is invalid");
+    }
+    const mode = reasoning.mode === undefined ? "always" : String(reasoning.mode);
+    if (!["always", "switchable"].includes(mode)) throw new Error("Model reasoning capability is invalid");
+    const normalized = { supported: reasoning.supported, mode };
+    if (reasoning.effort !== undefined) {
+      const effort = String(reasoning.effort).trim().toLowerCase();
+      if (!OFFICE_REASONING_EFFORTS.has(effort)) throw new Error("Model reasoning effort is invalid");
+      normalized.effort = effort;
+    }
+    if (reasoning.request !== undefined) {
+      normalized.request = normalizeReasoningRequest(reasoning.request);
+      if (!normalized.request) throw new Error("Model reasoning request is invalid");
+    }
+    out[model] = { reasoning: normalized };
+  }
+  return out;
+}
+
+function capabilityModelKey(model) {
+  const value = String(model || "").trim();
+  const marker = "models/";
+  const at = value.lastIndexOf(marker);
+  return at >= 0 && (at === 0 || value[at - 1] === "/") ? value.slice(at + marker.length) : value;
+}
+
+function catalogReasoningCapability(provider, model) {
+  const preset = String(provider?.presetId || "custom");
+  const catalog = MODEL_REASONING_CATALOG[preset];
+  const key = capabilityModelKey(model);
+  return catalog?.[key] || null;
+}
+
+export function reasoningCapabilityFor(provider, model) {
+  const explicit = provider?.modelCapabilities?.[model]?.reasoning;
+  if (explicit) return { reasoning: explicit };
+  return catalogReasoningCapability(provider, model);
+}
+
+export function publicModelCapabilities(provider) {
+  const out = {};
+  for (const model of provider.models || []) {
+    const capability = reasoningCapabilityFor(provider, model);
+    if (capability) out[model] = capability;
+  }
+  return out;
+}
+
 function normalizeProviderInput(input, { requireKey = false, allowEmptyModels = false } = {}) {
   const presetId = String(input?.presetId || "custom").trim().slice(0, 64);
   const preset = MULTI_API_PRESETS.find(item => item.id === presetId);
@@ -225,7 +384,8 @@ function normalizeProviderInput(input, { requireKey = false, allowEmptyModels = 
     apiKey,
     secretRef,
     projectId,
-    models
+    models,
+    modelCapabilities: normalizeModelCapabilities(input?.modelCapabilities, models)
   };
 }
 
@@ -413,6 +573,7 @@ async function readUpstreamJson(response, provider) {
 }
 
 function publicProvider(provider) {
+  const modelCapabilities = publicModelCapabilities(provider);
   return {
     id: provider.id,
     name: provider.name,
@@ -423,6 +584,7 @@ function publicProvider(provider) {
     credentialSource: provider.secretRef ? "vault" : "api-key",
     ...(provider.secretRef ? { secretRef: provider.secretRef, projectId: provider.projectId } : {}),
     models: provider.models,
+    ...(Object.keys(modelCapabilities).length ? { modelCapabilities } : {}),
     reasoningModes: reasoningModesForProvider(provider),
     source: provider.source || "file",
     editable: provider.source !== "env"
@@ -466,7 +628,8 @@ export function loadMultiApiProviders(env = process.env) {
       protocol: item?.protocol || "openai-compatible",
       baseUrl: item?.baseUrl,
       apiKey: env[apiKeyEnv] || "",
-      models: item?.models
+      models: item?.models,
+      modelCapabilities: item?.modelCapabilities
     });
 
     return {
@@ -492,7 +655,8 @@ async function readProviderFile(filePath) {
         apiKey: item?.apiKey,
         secretRef: item?.secretRef,
         projectId: item?.projectId,
-        models: item?.models
+        models: item?.models,
+        modelCapabilities: item?.modelCapabilities
       }),
       createdAt: Number(item?.createdAt) || Date.now(),
       updatedAt: Number(item?.updatedAt) || Date.now(),
@@ -519,6 +683,7 @@ async function writeProviderFile(filePath, providers) {
       baseUrl: provider.baseUrl,
       ...(provider.secretRef ? { secretRef: provider.secretRef, projectId: provider.projectId } : { apiKey: provider.apiKey }),
       models: provider.models,
+      ...(Object.keys(provider.modelCapabilities || {}).length ? { modelCapabilities: provider.modelCapabilities } : {}),
       createdAt: provider.createdAt,
       updatedAt: provider.updatedAt
     }))
@@ -578,9 +743,14 @@ export function createMultiApiStore({ filePath, env = process.env } = {}) {
       existing.protocol === candidateProtocol &&
       new URL(existing.baseUrl).origin === new URL(candidateBaseUrl).origin
     );
+    const requestedModels = Array.isArray(input?.models) ? input.models.map(String) : [];
+    const retainedCapabilities = Object.fromEntries(
+      Object.entries(existing?.modelCapabilities || {}).filter(([model]) => requestedModels.includes(model))
+    );
     const normalized = normalizeProviderInput({
       ...input,
       id: existing?.id || input?.id,
+      modelCapabilities: input?.modelCapabilities === undefined ? retainedCapabilities : input.modelCapabilities,
       secretRef: useVault ? requestedSecretRef || existing?.secretRef : "",
       projectId: useVault ? input?.projectId || existing?.projectId : "",
       apiKey: useVault ? "" : String(input?.apiKey || "").trim() || (canRetainExistingKey ? existing.apiKey : "")
@@ -726,8 +896,12 @@ async function runOpenAiCompatible(provider, model, messages, reasoningMode, fet
     stream: false
   };
 
-  if (reasoningMode !== "auto" && ["openai", "gemini"].includes(provider.presetId)) {
-    body.reasoning_effort = reasoningMode;
+  if (reasoningMode !== "auto") {
+    const capability = reasoningCapabilityFor(provider, model)?.reasoning;
+    if (capability?.request) Object.assign(body, capability.request);
+    if (["openai", "gemini"].includes(provider.presetId) || capability?.effort === reasoningMode) {
+      body.reasoning_effort = reasoningMode;
+    }
   }
 
   const upstream = await fetchImpl(`${provider.baseUrl}/chat/completions`, {
@@ -810,7 +984,11 @@ export async function runMultiApiChat(
   if (!provider) throw new Error("Unknown API provider");
   if (!provider.apiKey) throw new Error(`API credential is not configured for ${provider.name}`);
   if (!provider.models.includes(model)) throw new Error("Model is not allowed for this provider");
-  if (!reasoningModesForProvider(provider).includes(reasoning)) {
+  const modelReasoning = reasoningCapabilityFor(provider, model)?.reasoning;
+  const explicitReasoningControl = Boolean(
+    reasoning !== "auto" && modelReasoning?.supported && modelReasoning.mode === "switchable"
+  );
+  if (!reasoningModesForProvider(provider).includes(reasoning) && !explicitReasoningControl) {
     throw new Error("Reasoning mode is not supported by this provider");
   }
 

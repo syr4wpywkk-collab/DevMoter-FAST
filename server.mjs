@@ -71,7 +71,7 @@ import { createStreamingBufferRedactor, createStreamingTextRedactor, redactLogTe
 import { QwenChatError, createQwenRunRegistry, handleQwenChatRequest, isQwenId, publicQwenChatError } from "./server/qwen-chat.mjs";
 import { installQwenProvider, listQwenModels, publicQwenModelError, publicQwenModelList, publicQwenPresets, resolveQwenModelSelection } from "./server/qwen-models.mjs";
 import { antigravityRemoteAction, integrationChildEnv, launchIntegration, listIntegrations, publicIntegrationError } from "./server/integrations.mjs";
-import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
+import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, reasoningCapabilityFor, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
 import { createMultiApiAttachmentStore } from "./server/multi-api-attachments.mjs";
 import { createSecretStore } from "./server/secret-store.mjs";
 import { createSecretVaultApi } from "./server/secret-vault-api.mjs";
@@ -367,7 +367,7 @@ const mobileLogin = createMobileLoginHandler({
 });
 const toolsAiStore = createRunStore({ filePath: join(PROJECT_CONFIG_DIR, "tools-ai-runs.json") });
 void toolsAiStore.ready().catch(error => console.error("Tools AI store initialization failed", redactLog(errorMessage(error))));
-const prepareToolsAiChat = async (payload, identity) => {
+const prepareToolsAiChat = async (payload, identity, options = {}) => {
     const project = payload.projectId ? await getProjectById(payload.projectId) : null;
     const providers = await multiApiStore.listResolved();
     const selected = providers.find(p => p.id === payload.providerId);
@@ -379,13 +379,21 @@ const prepareToolsAiChat = async (payload, identity) => {
       provider = { ...selected, apiKey: resolved.value, secretRef: "" };
     }
     if (!provider.apiKey) throw new Error("Planner providerのcredentialが未設定です。API Chat設定を確認してください。");
+    let reasoning = "auto";
+    if (options.requireReasoning) {
+      const capability = reasoningCapabilityFor(provider, payload.model)?.reasoning;
+      if (!capability?.supported) {
+        throw Object.assign(new Error("Office AIでは推論対応モデルのみ利用できます。API Chat設定で能力情報を確認してください。"), { status: 400 });
+      }
+      if (capability.mode === "switchable") reasoning = capability.effort || "high";
+    }
     const context = { project, hostId: (await hostRuntime.info()).id, deviceId: identity.deviceId,
       backend: "tools-ai-read", permissions: ["project-read", "host-observation"],
       planner: { providerId: provider.id, providerName: provider.name, model: payload.model, baseUrl: provider.baseUrl, cancellationCapability: PLANNER_CANCELLATION } };
     const secrets = [...REDACTED_SECRETS, ...providers.map(p => p.apiKey).filter(Boolean), provider.apiKey];
     return { context, secrets, chat: async (messages, signal) => {
       if (selected.secretRef) await authorizeVaultProviderReference(identity.req, { ...selected, projectId: project.id });
-      const response = await runMultiApiChat([provider], { providerId: provider.id, model: payload.model, messages }, boundedProviderFetch, { signal });
+      const response = await runMultiApiChat([provider], { providerId: provider.id, model: payload.model, messages, reasoning }, boundedProviderFetch, { signal });
       return response.message.content;
     } };
   };
@@ -406,7 +414,8 @@ const toolsAiService = createToolsAiService({
   prepareChat: prepareToolsAiChat
 });
 const officeStore = createOfficeStore({ rootDir: join(PROJECT_CONFIG_DIR, "office") });
-const officeAi = createOfficeAi({ store: officeStore, prepareChat: prepareToolsAiChat,
+const officeAi = createOfficeAi({ store: officeStore,
+  prepareChat: (payload, identity) => prepareToolsAiChat(payload, identity, { requireReasoning: true }),
   authorize: async (context, identity) => {
     if (identity.session && !await externalAuth.session(identity.req)) throw Object.assign(new Error("Owner session expired"), { status: 401 });
     if (context.deviceId && !await systemFeatures.isDeviceActive(context.deviceId)) throw Object.assign(new Error("Device authorization revoked"), { status: 403 });
@@ -3363,7 +3372,7 @@ const server = http.createServer(async (req, res) => {
         if (path === "/api/office/documents" && req.method === "GET") { json(res, 200, await officeStore.list()); return; }
         if (path === "/api/office/documents" && req.method === "POST") {
           const payload = await readJson(req, OFFICE_LIMITS.uploadBytes * 1.4 + 1024);
-          if (payload.blank === true) json(res, 201, await officeStore.blank(payload.name));
+          if (payload.blank === true) json(res, 201, await officeStore.blank(payload.name, payload.format));
           else {
             if (typeof payload.base64 !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(payload.base64)) throw new Error("ファイルのデータが不正です。");
             json(res, 201, await officeStore.create(payload.name, Buffer.from(payload.base64, "base64")));

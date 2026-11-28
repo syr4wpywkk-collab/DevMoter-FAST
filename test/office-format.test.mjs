@@ -96,3 +96,33 @@ test("Office migrates documents stored before format classification to docx on r
   const disk = JSON.parse(await readFile(path, "utf8"));
   assert.equal(disk.format, undefined);
 });
+
+test("Office blank creation produces openable documents in every format", async (t) => {
+  const { store } = await setup(t);
+  const cases = [
+    ["Blank.docx", "docx"],
+    ["Blank.pptx", "pptx"],
+    ["Blank.pdf", "pdf"],
+    ["Blank.xlsx", "excel"],
+  ];
+  for (const [name, format] of cases) {
+    const doc = await store.blank(name, format);
+    assert.equal(doc.name, name);
+    assert.equal(doc.format, format === "excel" ? "xlsx" : format);
+    if (format === "docx") assert.ok(doc.blocks.some((block) => block.editable));
+    if (format === "pptx") assert.ok(doc.slides.length >= 1);
+    if (format === "pdf") assert.equal(doc.pageCount, 1);
+    if (format === "excel") assert.ok(doc.sheets.length >= 1);
+    const download = await store.download(doc.id);
+    assert.ok(download.bytes.length > 100);
+    if (format === "pdf") assert.equal(download.bytes.subarray(0, 4).toString(), "%PDF");
+    else assert.deepEqual([...download.bytes.subarray(0, 2)], [0x50, 0x4b]);
+  }
+});
+
+test("Office blank creation rejects mismatched or unsupported formats", async (t) => {
+  const { store } = await setup(t);
+  await assert.rejects(store.blank("Blank.docx", "pdf"), /ファイル名が不正/);
+  await assert.rejects(store.blank("Blank.txt", "docx"), /ファイル名が不正/);
+  assert.equal((await store.list()).length, 0);
+});

@@ -97,7 +97,14 @@ type AiRun = {
   sharing?: { excluded: number; truncated: boolean };
 };
 type AiMode = "edit" | "shape" | "ask" | "generate";
-type Provider = { id: string; name: string; models: string[]; ready: boolean; projectId?: string };
+type Provider = {
+  id: string;
+  name: string;
+  models: string[];
+  ready: boolean;
+  projectId?: string;
+  modelCapabilities?: Record<string, { reasoning?: { supported?: boolean; mode?: string } }>;
+};
 type Pane = "list" | "editor" | "ai";
 
 // Inline line icons (18px, 1.5 stroke) so the module also loads standalone in tests.
@@ -170,6 +177,13 @@ const writeStorage = (key: string, value: string) => {
     /* storage unavailable */
   }
 };
+const removeStorage = (key: string) => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* storage unavailable */
+  }
+};
 const draftKey = (id: string) => `devmoter-office-draft:${id}`;
 const esc = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -192,7 +206,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     return `<button type="button" class="office-tool" data-tool="${id}" aria-label="${label}" title="${label}">${ICONS[icon]}</button>`;
   }).join("");
   // Header = title + primary + close, the same slots as the shared sheet header.
-  root.innerHTML = `<header class="office-header" data-sheet-header><h1 id="office-title" class="office-title">${esc(t("office.title"))}</h1><div class="office-header-actions"><button type="button" class="office-primary" data-new>${esc(t("office.new"))}</button><button type="button" class="office-icon-button" data-close aria-label="${esc(t("office.closeAria"))}" title="${esc(t("office.closeAria"))}">${ICONS.close}</button></div></header>
+  root.innerHTML = `<header class="office-header" data-sheet-header><h1 id="office-title" class="office-title">${esc(t("office.title"))}</h1><div class="office-header-actions"><select class="office-new-format" data-new-format aria-label="${esc(t("office.newFormatAria"))}"><option value="docx">${esc(t("office.format.docx"))}</option><option value="pptx">${esc(t("office.format.pptx"))}</option><option value="pdf">${esc(t("office.format.pdf"))}</option><option value="excel">${esc(t("office.format.excel"))}</option></select><button type="button" class="office-primary" data-new>${esc(t("office.new"))}</button><button type="button" class="office-icon-button" data-close aria-label="${esc(t("office.closeAria"))}" title="${esc(t("office.closeAria"))}">${ICONS.close}</button></div></header>
     <nav class="office-tabs" aria-label="${esc(t("office.tabsAria"))}"><button type="button" data-pane-tab="list">${esc(t("office.tab.list"))}</button><button type="button" data-pane-tab="editor">${esc(t("office.tab.editor"))}</button><button type="button" data-pane-tab="ai">${esc(t("office.tab.ai"))}</button></nav>
     <p class="office-error" data-error role="alert" hidden></p>
     <div class="office-layout">
@@ -204,7 +218,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
         <div class="office-doc-bar"><h2 data-name>${esc(t("office.noDocOpen"))}</h2><span class="office-save-state" data-save-state role="status" aria-live="polite"></span><button type="button" class="office-retry" data-retry hidden>${esc(t("common.retry"))}</button><button type="button" class="office-icon-button" data-download aria-label="${esc(t("office.downloadAria"))}" title="${esc(t("office.downloadAria"))}" disabled>${ICONS.download}</button></div>
         <div class="office-toolbar" role="toolbar" aria-label="${esc(t("office.toolbarAria"))}" data-toolbar hidden>${tools}</div>
         <form class="office-link-form" data-link-form hidden><input type="url" inputmode="url" data-link-input placeholder="https://" aria-label="${esc(t("office.linkUrlAria"))}" autocomplete="off"><button type="submit">${esc(t("office.linkApply"))}</button><button type="button" data-link-remove>${esc(t("office.linkRemove"))}</button><button type="button" data-link-cancel>${esc(t("common.cancel"))}</button></form>
-        <div class="office-scroll"><p class="office-note" data-note hidden></p><article class="office-page" data-page aria-label="${esc(t("office.bodyAria"))}" role="textbox" aria-multiline="true" spellcheck="true" hidden></article><div class="office-deck" data-deck hidden></div><div class="office-sheet" data-sheet hidden><div class="office-fbar"><span class="office-fbar-cell" data-fcell></span><input class="office-fbar-input" data-finput type="text" spellcheck="false" autocomplete="off" aria-label="${esc(t("office.formulaBarAria"))}"><button type="button" data-grid-save disabled>${esc(t("common.save"))}</button></div><div class="office-grid-scroll"><table class="office-grid" data-grid role="grid" aria-label="${esc(t("office.gridAria"))}"></table></div><div class="office-sheet-tabs" data-sheet-tabs role="tablist" aria-label="${esc(t("office.sheetTabsAria"))}"></div></div><section class="office-pdf" data-pdf aria-label="${esc(t("office.pdf.viewerAria"))}" hidden></section><div class="office-empty" data-empty data-empty-state="pick"><div class="office-empty-card"><div class="office-empty-icon" data-empty-icon aria-hidden="true" hidden>${ICONS.doc}</div><p class="office-empty-message" data-empty-message>${esc(t("office.emptyDocPrompt"))}</p><div class="office-empty-actions" data-empty-actions hidden><button type="button" class="office-primary" data-empty-new>${esc(t("office.createNew"))}</button><button type="button" data-empty-open>${esc(t("office.openFile"))}</button></div></div></div></div>
+        <div class="office-scroll"><p class="office-note" data-note hidden></p><article class="office-page" data-page aria-label="${esc(t("office.bodyAria"))}" role="textbox" aria-multiline="true" spellcheck="true" hidden></article><div class="office-deck" data-deck hidden></div><div class="office-sheet" data-sheet hidden><div class="office-fbar"><span class="office-fbar-cell" data-fcell></span><input class="office-fbar-input" data-finput type="text" spellcheck="false" autocomplete="off" aria-label="${esc(t("office.formulaBarAria"))}"><button type="button" data-grid-save disabled>${esc(t("common.save"))}</button></div><div class="office-grid-scroll"><table class="office-grid" data-grid role="grid" aria-label="${esc(t("office.gridAria"))}"></table></div><div class="office-sheet-tabs" data-sheet-tabs role="tablist" aria-label="${esc(t("office.sheetTabsAria"))}"></div></div><section class="office-pdf" data-pdf aria-label="${esc(t("office.pdf.viewerAria"))}" hidden></section><div class="office-empty" data-empty data-empty-state="pick"><div class="office-empty-card"><div class="office-empty-icon" data-empty-icon aria-hidden="true" hidden>${ICONS.doc}</div><p class="office-empty-message" data-empty-message>${esc(t("office.emptyDocPrompt"))}</p><div class="office-empty-actions" data-empty-actions hidden><select class="office-new-format" data-new-format aria-label="${esc(t("office.newFormatAria"))}"><option value="docx">${esc(t("office.format.docx"))}</option><option value="pptx">${esc(t("office.format.pptx"))}</option><option value="pdf">${esc(t("office.format.pdf"))}</option><option value="excel">${esc(t("office.format.excel"))}</option></select><button type="button" class="office-primary" data-empty-new>${esc(t("office.createNew"))}</button><button type="button" data-empty-open>${esc(t("office.openFile"))}</button></div></div></div></div>
         <footer class="office-status" data-status aria-label="${esc(t("office.statusAria"))}" hidden><span data-status-chars></span><span data-status-paragraphs></span></footer>
       </main>
       <aside class="office-ai" aria-label="${esc(t("office.tab.ai"))}">
@@ -925,7 +939,9 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     get("[data-empty-message]").textContent = t(zero ? "office.emptyLibrary" : "office.emptyDocPrompt");
     get("[data-history-section]").hidden = !libraryLoaded || docsCount === 0;
   };
-  const availableProviders = () => providers.filter((p) => p.ready && p.models.length > 0);
+  const reasoningModels = (p: Provider) =>
+    (p.models || []).filter((value) => p.modelCapabilities?.[value]?.reasoning?.supported === true);
+  const availableProviders = () => providers.filter((p) => p.ready && reasoningModels(p).length > 0);
   const selectedProvider = () => availableProviders().find((p) => p.id === provider.value);
   const aiReady = () => availableProviders().length > 0;
   const renderStatus = () => {
@@ -941,6 +957,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   };
   const controls = () => {
     get<HTMLButtonElement>("[data-new]").disabled = busy;
+    for (const select of root.querySelectorAll<HTMLSelectElement>("[data-new-format]")) select.disabled = busy;
     get<HTMLButtonElement>("[data-upload-open]").disabled = busy;
     get<HTMLButtonElement>("[data-empty-new]").disabled = busy;
     get<HTMLButtonElement>("[data-empty-open]").disabled = busy;
@@ -1203,7 +1220,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     const available = availableProviders();
     const selected = selectedProvider();
     const singleProvider = available.length <= 1;
-    const singleModel = model.options.length <= 1;
+    const singleModel = [...model.options].filter((o) => o.value).length <= 1 && model.value !== "";
     provider.disabled = busy || singleProvider;
     model.disabled = busy || singleModel;
     project.disabled = busy;
@@ -1228,7 +1245,10 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     if (isPdfDoc(doc) && aiMode.value === "edit") aiMode.value = "ask";
     const needsDoc = aiMode.value !== "generate";
     get("[data-ai-format-label]").hidden = needsDoc;
-    get("[data-ai-unconfigured]").hidden = ready;
+    const configuredWithoutReasoning = !ready && providers.some((p) => p.ready && p.models.length > 0);
+    const unconfigured = get("[data-ai-unconfigured]");
+    unconfigured.querySelector("p")!.textContent = t(configuredWithoutReasoning ? "office.noReasoningModels" : "office.aiUnconfigured");
+    unconfigured.hidden = ready;
     get("[data-ai-empty]").hidden = !ready || !!doc || !needsDoc;
     get("[data-ai-form]").hidden = !ready || (!doc && needsDoc);
     syncProviderNotice();
@@ -1246,11 +1266,23 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   const fillModels = (preferredModel = "") => {
     model.replaceChildren();
     const selected = selectedProvider();
-    for (const value of selected?.models || []) model.append(new Option(apiModelLabel(value), value));
-    const saved =
-      (preferredModel && [...model.options].some((o) => o.value === preferredModel) ? preferredModel : null) ||
-      (selected ? readStorage(officeAiModelKey(selected.id)) || readStorage(`devmoter-api-model:${selected.id}`) : null);
-    if (saved && [...model.options].some((o) => o.value === saved)) model.value = saved;
+    for (const value of selected ? reasoningModels(selected) : []) model.append(new Option(apiModelLabel(value), value));
+    const officeSaved = selected ? readStorage(officeAiModelKey(selected.id)) : null;
+    const sharedSaved = selected ? readStorage(`devmoter-api-model:${selected.id}`) : null;
+    const requested = preferredModel || officeSaved || sharedSaved || "";
+    const validSaved = requested && [...model.options].some((o) => o.value === requested) ? requested : "";
+    if (validSaved) model.value = validSaved;
+    else if (requested) {
+      // Office never falls back to a non-reasoning model. Clear only the
+      // Office-specific saved value; the shared API-chat preference belongs
+      // to normal chat and remains untouched.
+      if (selected && officeSaved) removeStorage(officeAiModelKey(selected.id));
+      const prompt = new Option(t("office.aiSelectReasoningModel"), "");
+      prompt.disabled = true;
+      prompt.selected = true;
+      model.prepend(prompt);
+      model.value = "";
+    }
     syncProjectForProvider();
     controls();
   };
@@ -1538,10 +1570,11 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   const createNewDocument = () =>
     void task(async () => {
       if (!(await settle())) return;
-      showDoc(await api<Doc>("/api/office/documents", "POST", { blank: true, name: t("office.untitledDocx") }));
+      const format = (get<HTMLSelectElement>("[data-new-format]").value || "docx") as OfficeFormat;
+      showDoc(await api<Doc>("/api/office/documents", "POST", { blank: true, format, name: t(`office.untitled.${format}`) }));
       setPane("editor");
       await library();
-      editor.focus();
+      if (format === "docx") editor.focus();
     });
   const openDocxPicker = () => get<HTMLInputElement>("[data-upload]").click();
   get<HTMLSelectElement>("[data-format-filter]").addEventListener("change", (e) => {
@@ -1561,6 +1594,10 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     controls();
     get<HTMLTextAreaElement>("[data-goal]").focus();
   });
+  for (const select of root.querySelectorAll<HTMLSelectElement>("[data-new-format]"))
+    select.addEventListener("change", () => {
+      for (const other of root.querySelectorAll<HTMLSelectElement>("[data-new-format]")) other.value = select.value;
+    });
   get("[data-new]").addEventListener("click", createNewDocument);
   get("[data-empty-new]").addEventListener("click", createNewDocument);
   get<HTMLInputElement>("[data-upload]").addEventListener("change", (e) =>

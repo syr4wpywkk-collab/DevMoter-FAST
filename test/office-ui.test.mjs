@@ -74,6 +74,11 @@ const doc = {
 const response = (value, ok = true, status = 200) => ({ ok, status, json: async () => structuredClone(value) });
 /** Server double: echoes the saved blocks back as the next revision. */
 function server({ providers = [], projects = [], fail = 0, docs = [doc] } = {}) {
+  for (const p of providers) {
+    if (!p.modelCapabilities) {
+      p.modelCapabilities = Object.fromEntries((p.models || []).map((model) => [model, { reasoning: { supported: true, mode: "switchable" } }]));
+    }
+  }
   const calls = [];
   let revision = 1;
   let runSeq = 0;
@@ -348,7 +353,7 @@ test("Office zero-document empty state shows icon and CTAs, hides history and AI
     if (path.endsWith("/context")) {
       return response({
         projects: [],
-        providers: [{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"] }],
+        providers: [{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"], modelCapabilities: { "gemini-2.5-flash": { reasoning: { supported: true } } } }],
       });
     }
     if (path === "/api/office/documents" && method === "GET") {
@@ -420,7 +425,7 @@ test("Office zero-document empty state shows icon and CTAs, hides history and AI
 test("Office shows history section and pick prompt when documents exist but none is open", async (t) => {
   const api = server({
     docs: [{ ...doc, updatedAt: new Date().toISOString() }],
-    providers: [{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"] }],
+    providers: [{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"], modelCapabilities: { "gemini-2.5-flash": { reasoning: { supported: true } } } }],
   });
   const dom = mount(t, api.fetch);
   const q = (s) => dom.window.document.querySelector(s);
@@ -570,4 +575,122 @@ test("Office AI selector changes take effect on subsequent requests, persist acr
   assert.deepEqual([...dom2.window.document.querySelector("[data-provider]").options].map((o) => o.value), ["gemini", "anthropic"]);
   assert.equal(dom2.window.document.querySelector("[data-provider]").value, "gemini");
   assert.equal(dom2.window.document.querySelector("[data-model]").value, "models/gemini-2.5-pro");
+});
+
+test("Office AI filters non-reasoning and unknown models, and excludes empty providers", async (t) => {
+  const capable = (mode = "switchable") => ({ reasoning: { supported: true, mode } });
+  const incapable = { reasoning: { supported: false } };
+  const { q } = await open(t, {
+    providers: [
+      {
+        id: "mixed",
+        name: "Mixed Provider",
+        ready: true,
+        models: ["reasoning-good", "reasoning-off", "reasoning-unknown"],
+        modelCapabilities: {
+          "reasoning-good": capable(),
+          "reasoning-off": incapable,
+        },
+      },
+      {
+        id: "plain",
+        name: "Plain Provider",
+        ready: true,
+        models: ["plain-model"],
+        modelCapabilities: { "plain-model": incapable },
+      },
+    ],
+  });
+  assert.deepEqual([...q("[data-provider]").options].map((o) => o.value), ["mixed"]);
+  assert.deepEqual([...q("[data-model]").options].map((o) => o.value), ["reasoning-good"]);
+  assert.match(q("[data-provider-notice]").textContent, /Mixed Provider \/ reasoning-good$/);
+  assert.equal(q("[data-ai-form]").hidden, false);
+});
+
+test("Office AI explains and disables AI when no reasoning-capable model exists", async (t) => {
+  const { q } = await open(t, {
+    providers: [{
+      id: "plain",
+      name: "Plain Provider",
+      ready: true,
+      models: ["plain-model"],
+      modelCapabilities: { "plain-model": { reasoning: { supported: false } } },
+    }],
+  });
+  assert.equal(q("[data-ai-form]").hidden, true);
+  assert.equal(q("[data-ai-unconfigured]").hidden, false);
+  assert.equal(
+    q("[data-ai-unconfigured] p").textContent,
+    "推論対応モデルがありません。API Chat設定でモデル能力情報を確認してください。",
+  );
+  assert.equal(q("[data-ai-send]").disabled, true);
+});
+
+test("Office AI clears a saved unsupported model instead of silently retaining it", async (t) => {
+  const providers = [{
+    id: "mixed",
+    name: "Mixed Provider",
+    ready: true,
+    models: ["reasoning-good", "reasoning-off"],
+    modelCapabilities: {
+      "reasoning-good": { reasoning: { supported: true, mode: "switchable" } },
+      "reasoning-off": { reasoning: { supported: false } },
+    },
+  }];
+  const api = server({ providers });
+  const dom = mount(t, api.fetch, {
+    "devmoter-office-document": doc.id,
+    "devmoter-office-ai-provider": "mixed",
+    "devmoter-office-ai-model:mixed": "reasoning-off",
+    "devmoter-api-model:mixed": "reasoning-off",
+  });
+  const w = dom.window;
+  w.exports.openOffice();
+  await tick();
+  const model = w.document.querySelector("[data-model]");
+  assert.equal(model.value, "");
+  assert.equal(model.options[0].textContent, "推論対応モデルを選択してください");
+  assert.equal(model.options[0].disabled, true);
+  assert.equal(w.localStorage.getItem("devmoter-office-ai-model:mixed"), null);
+  assert.equal(w.localStorage.getItem("devmoter-api-model:mixed"), "reasoning-off", "normal chat preference is untouched");
+  assert.equal(w.document.querySelector("[data-ai-send]").disabled, true);
+  model.value = "reasoning-good";
+  model.dispatchEvent(new w.Event("change"));
+  assert.equal(w.localStorage.getItem("devmoter-office-ai-model:mixed"), "reasoning-good");
+  assert.equal(w.document.querySelector("[data-ai-send]").disabled, false);
+});
+
+test("Office blank creation sends the selected format and matching localized filename", async (t) => {
+  const calls = [];
+  const created = {
+    ...doc,
+    id: "created-pptx",
+    name: "無題のプレゼンテーション.pptx",
+    format: "pptx",
+    blocks: [],
+    slides: [],
+  };
+  const dom = mount(t, async (path, options = {}) => {
+    const method = options.method || "GET";
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    calls.push({ path, method, body });
+    if (path.endsWith("/context")) return response({ projects: [], providers: [] });
+    if (path === "/api/office/documents" && method === "GET") return response([]);
+    if (path === "/api/office/documents" && method === "POST") return response(created);
+    return response(created);
+  });
+  const w = dom.window;
+  const q = (s) => w.document.querySelector(s);
+  w.exports.openOffice();
+  await tick();
+  const format = q("[data-empty-actions] [data-new-format]");
+  format.value = "pptx";
+  format.dispatchEvent(new w.Event("change"));
+  q("[data-empty-new]").click();
+  await tick();
+  const post = calls.find((c) => c.method === "POST" && c.path === "/api/office/documents");
+  assert.equal(post.body.blank, true);
+  assert.equal(post.body.format, "pptx");
+  assert.equal(post.body.name, "無題のプレゼンテーション.pptx");
+  assert.equal(q("[data-new-format]").value, "pptx", "header and empty-state format controls stay synchronized");
 });
