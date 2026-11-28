@@ -65,7 +65,10 @@ final class ProfileStore: ObservableObject {
     }
 
     func remove(at offsets: IndexSet) {
-        for index in offsets { CookieVault.clear(profile: profiles[index].id) }
+        for index in offsets {
+            CookieVault.clear(profile: profiles[index].id)
+            ResponseCache.shared.clear(profile: profiles[index].id)
+        }
         profiles.remove(atOffsets: offsets)
         save()
     }
@@ -168,34 +171,105 @@ final class DevMoterAPI {
         CookieVault.clear(profile: profile.id)
     }
 
+    /// GETs are idempotent, so transient network failures are retried with backoff.
     func get(_ path: String) async throws -> Any {
-        try await send("GET", path, body: nil)
+        var attempt = 0
+        while true {
+            do {
+                let value = try await send("GET", path, body: nil)
+                Connectivity.shared.reachedServer()
+                return value
+            } catch let error as URLError where Connectivity.isTransient(error) && attempt < 2 && !Task.isCancelled {
+                attempt += 1
+                try await Task.sleep(for: .milliseconds(attempt == 1 ? 400 : 1500))
+            } catch let error as URLError {
+                Connectivity.shared.failed(error)
+                throw APIError(status: 0, message: Connectivity.message(for: error))
+            } catch let error as APIError where (502...504).contains(error.status) {
+                // The HTTPS front (e.g. Tailscale Serve) is up but DevMoter on the PC is not.
+                Connectivity.shared.serverDown()
+                throw APIError(status: 0, message: "PCのDevMoterが応答していません。保存済みの内容を表示しています。")
+            }
+        }
     }
 
     @discardableResult
-    func post(_ path: String, _ body: [String: Any] = [:]) async throws -> Any {
-        try await send("POST", path, body: body)
+    func post(_ path: String, _ body: [String: Any] = [:], headers: [String: String] = [:]) async throws -> Any {
+        try await mutate("POST", path, body: body, headers: headers)
     }
 
-    private func send(_ method: String, _ path: String, body: [String: Any]?) async throws -> Any {
+    @discardableResult
+    func put(_ path: String, _ body: [String: Any]) async throws -> Any {
+        try await mutate("PUT", path, body: body, headers: [:])
+    }
+
+    private func mutate(_ method: String, _ path: String, body: [String: Any], headers: [String: String]) async throws -> Any {
+        do {
+            let value = try await send(method, path, body: body, headers: headers)
+            Connectivity.shared.reachedServer()
+            return value
+        } catch let error as URLError {
+            Connectivity.shared.failed(error)
+            throw APIError(status: 0, message: Connectivity.message(for: error))
+        }
+    }
+
+    @discardableResult
+    func delete(_ path: String, headers: [String: String] = [:]) async throws -> Any {
+        do {
+            return try await send("DELETE", path, body: nil, headers: headers)
+        } catch let error as URLError {
+            Connectivity.shared.failed(error)
+            throw APIError(status: 0, message: Connectivity.message(for: error))
+        }
+    }
+
+    /// Opens a WebSocket to the paired server with its own Origin and the device cookie.
+    func webSocket(_ path: String, protocols: [String]) throws -> URLSessionWebSocketTask {
+        guard var components = URLComponents(url: try resolve(path), resolvingAgainstBaseURL: true) else {
+            throw APIError(status: 0, message: "接続先URLが不正です。")
+        }
+        components.scheme = "wss"
+        guard let url = components.url else { throw APIError(status: 0, message: "接続先URLが不正です。") }
+        var request = URLRequest(url: url)
+        request.setValue(originHeader, forHTTPHeaderField: "origin")
+        request.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "sec-websocket-protocol")
+        attachCookies(to: &request, url: try resolve(path))
+        return session.webSocketTask(with: request)
+    }
+
+    private var originHeader: String {
+        profile.origin.absoluteString.hasSuffix("/") ? String(profile.origin.absoluteString.dropLast()) : profile.origin.absoluteString
+    }
+
+    private func resolve(_ path: String) throws -> URL {
         guard let url = URL(string: path, relativeTo: profile.origin)?.absoluteURL,
               url.host == profile.origin.host, url.scheme == "https" else {
             throw APIError(status: 0, message: "接続先URLが不正です。")
         }
+        return url
+    }
+
+    private func attachCookies(to request: inout URLRequest, url: URL) {
+        let jar = lock.withLock { cookies }
+        for (field, value) in HTTPCookie.requestHeaderFields(with: jar.filter { cookieMatches($0, url) }) {
+            request.setValue(value, forHTTPHeaderField: field)
+        }
+    }
+
+    private func send(_ method: String, _ path: String, body: [String: Any]?, headers: [String: String] = [:]) async throws -> Any {
+        let url = try resolve(path)
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "accept")
-        let origin = profile.origin.absoluteString.hasSuffix("/") ? String(profile.origin.absoluteString.dropLast()) : profile.origin.absoluteString
-        request.setValue(origin, forHTTPHeaderField: "origin")
+        request.setValue(originHeader, forHTTPHeaderField: "origin")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "content-type")
             request.setValue(UUID().uuidString, forHTTPHeaderField: "x-pocket-operation-id")
         }
-        let jar = lock.withLock { cookies }
-        for (field, value) in HTTPCookie.requestHeaderFields(with: jar.filter { cookieMatches($0, url) }) {
-            request.setValue(value, forHTTPHeaderField: field)
-        }
+        attachCookies(to: &request, url: url)
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError(status: 0, message: "応答がありません。") }

@@ -24,6 +24,8 @@ struct ServerRootView: View {
                 TabView {
                     SessionsView(api: api, onUnauthorized: unauthorized)
                         .tabItem { Label("セッション", systemImage: "bubble.left.and.text.bubble.right") }
+                    TerminalHomeView(api: api, onUnauthorized: unauthorized)
+                        .tabItem { Label("ターミナル", systemImage: "terminal") }
                     AgentRunsView(api: api, onUnauthorized: unauthorized)
                         .tabItem { Label("エージェント", systemImage: "person.2.wave.2") }
                     HostView(api: api, onUnauthorized: unauthorized)
@@ -123,9 +125,15 @@ struct SessionsView: View {
                     ContentUnavailableView("セッションはまだありません", systemImage: "bubble.left")
                 }
             }
+            .offlineBanner(root: true)
             .navigationTitle("セッション")
             .homeToolbar()
-            .navigationDestination(for: SessionSummary.self) { ChatView(api: api, session: $0, onUnauthorized: onUnauthorized) }
+            .navigationDestination(for: SessionSummary.self) { session in
+                ChatView(api: api, session: session, onUnauthorized: onUnauthorized,
+                         previous: neighbor(of: session, by: -1), next: neighbor(of: session, by: 1),
+                         onSwitch: { path = [$0] })
+                .id(session.id)
+            }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("新規", systemImage: "square.and.pencil") { Task { await create() } }
@@ -136,12 +144,23 @@ struct SessionsView: View {
         }
     }
 
+    private func neighbor(of session: SessionSummary, by step: Int) -> SessionSummary? {
+        guard let index = sessions.firstIndex(of: session), sessions.indices.contains(index + step) else { return nil }
+        return sessions[index + step]
+    }
+
+    private static let listPath = "/api/opencode/session?limit=80"
+
+    private func apply(_ list: Any) {
+        sessions = JSON.list(list, key: "sessions").compactMap(SessionSummary.init)
+            .sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
+    }
+
     private func load() async {
         defer { loading = false }
+        if sessions.isEmpty, let cached = api.cached(Self.listPath) { apply(cached) }
         do {
-            let list = try await api.get("/api/opencode/session?limit=80")
-            sessions = JSON.list(list, key: "sessions").compactMap(SessionSummary.init)
-                .sorted { ($0.updated ?? .distantPast) > ($1.updated ?? .distantPast) }
+            apply(try await api.cachedGet(Self.listPath).json)
             let active = (try? await api.get("/api/opencode/session/active")) as? [String: Any] ?? [:]
             running = Set(active.keys)
             error = ""
@@ -162,7 +181,7 @@ struct SessionsView: View {
     }
 }
 
-struct TranscriptItem: Identifiable {
+struct TranscriptItem: Identifiable, Equatable {
     enum Kind { case user, assistant, reasoning, tool, notice }
     let id: String
     let kind: Kind
@@ -243,7 +262,15 @@ struct ChatView: View {
     let api: DevMoterAPI
     let session: SessionSummary
     let onUnauthorized: () -> Void
+    var previous: SessionSummary?
+    var next: SessionSummary?
+    var onSwitch: (SessionSummary) -> Void = { _ in }
     @State private var items: [TranscriptItem] = []
+    @State private var scanning = false
+    /// Unsent prompts survive switching sessions (in memory, per session).
+    @MainActor private static var drafts: [String: String] = [:]
+    @State private var swipe: CGFloat = 0
+    @State private var cachedAt: Date?
     @State private var idle = true
     @State private var draft = ""
     @State private var sending = false
@@ -260,17 +287,26 @@ struct ChatView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(items) { MessageRow(item: $0).id($0.id) }
+                    if let cachedAt { OfflineNote(date: cachedAt) }
+                    ForEach(items) { MessageRow(item: $0).equatable().id($0.id) }
                     if !idle { ProgressView().padding(.vertical, 4).id("running") }
                 }
                 .padding()
             }
             .defaultScrollAnchor(.bottom)
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: items.count) { _, _ in
                 if let last = items.last { withAnimation { proxy.scrollTo(last.id, anchor: .bottom) } }
             }
         }
+        .offset(x: swipe)
+        .simultaneousGesture(sessionSwipe)
         .safeAreaInset(edge: .bottom) { composer }
+        .screenshotTextPicker(isPresented: $scanning) { text in
+            draft += (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
+            focused = true
+        } onError: { error = $0 }
+        .offlineBanner()
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -279,8 +315,44 @@ struct ChatView: View {
                     Button("停止", systemImage: "stop.circle") { Task { await interrupt() } }
                 }
             }
+            ToolbarItemGroup(placement: .secondaryAction) {
+                Button("前のセッション", systemImage: "chevron.up") { if let previous { switchTo(previous) } }
+                    .keyboardShortcut("[", modifiers: .command)
+                    .disabled(previous == nil)
+                Button("次のセッション", systemImage: "chevron.down") { if let next { switchTo(next) } }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .disabled(next == nil)
+            }
+            PromptKeyBar(draft: $draft) { scanning = true }
         }
         .task { await poll() }
+        .onAppear { if draft.isEmpty { draft = Self.drafts[session.id] ?? "" } }
+        .onChange(of: draft) { _, value in Self.drafts[session.id] = value.isEmpty ? nil : value }
+    }
+
+    /// Horizontal swipe on the transcript jumps to the neighbouring session (left = older).
+    private var sessionSwipe: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onChanged { value in
+                let dx = value.translation.width
+                guard abs(dx) > abs(value.translation.height) * 2 else { return }
+                let target = dx < 0 ? next : previous
+                swipe = target == nil ? dx / 6 : dx / 2
+            }
+            .onEnded { value in
+                let dx = value.translation.width
+                let horizontal = abs(dx) > abs(value.translation.height) * 2
+                let target = dx < 0 ? next : previous
+                if horizontal, abs(dx) > 90 || abs(value.predictedEndTranslation.width) > 240, let target {
+                    switchTo(target)
+                }
+                withAnimation(.snappy) { swipe = 0 }
+            }
+    }
+
+    private func switchTo(_ target: SessionSummary) {
+        Haptics.tap()
+        onSwitch(target)
     }
 
     private var composer: some View {
@@ -307,6 +379,9 @@ struct ChatView: View {
                     .glassSurface(cornerRadius: 20)
                 Button { Task { await send() } } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.title2)
+                }
+                .contextMenu {
+                    Button("スクリーンショットから文字", systemImage: "text.viewfinder") { scanning = true }
                 }
                 .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("送信")
@@ -356,16 +431,20 @@ struct ChatView: View {
     private func poll() async {
         while !Task.isCancelled {
             await refresh()
-            try? await Task.sleep(for: .seconds(idle && permission == nil && question == nil ? 8 : 2))
+            try? await Task.sleep(for: .seconds(idle && permission == nil && question == nil ? 8 : 1))
         }
     }
 
     private func refresh() async {
+        if items.isEmpty, let cached = api.cached(base + "/context") { items = transcript(from: cached).items }
         do {
-            let context = try await api.get(base + "/context")
-            let parsed = transcript(from: context)
-            items = parsed.items
-            idle = parsed.idle
+            let result = try await api.cachedGet(base + "/context")
+            cachedAt = result.cachedAt
+            let parsed = transcript(from: result.json)
+            // Only rows whose text changed re-render; unchanged rows keep their layout.
+            if parsed.items != items { items = parsed.items }
+            if parsed.idle != idle { idle = parsed.idle }
+            guard result.cachedAt == nil else { return }
             let pending = (try? await api.get(base + "/permission")).map { JSON.list($0, key: "permissions") } ?? []
             permission = pending.first.flatMap(PendingPermission.init)
             let questions = (try? await api.get(base + "/question")).map { JSON.list($0, key: "questions") } ?? []
@@ -448,7 +527,7 @@ struct ChatView: View {
     }
 }
 
-private struct MessageRow: View {
+private struct MessageRow: View, Equatable {
     let item: TranscriptItem
 
     var body: some View {
@@ -462,7 +541,7 @@ private struct MessageRow: View {
                     .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
             }
         case .assistant:
-            Text(markdown(item.text)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            MarkdownView(text: item.text).equatable()
         case .reasoning:
             DisclosureGroup("思考") { Text(item.text).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }
                 .font(.footnote)
@@ -471,10 +550,6 @@ private struct MessageRow: View {
         case .notice:
             Label(item.text, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
         }
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text)
     }
 }
 
@@ -541,6 +616,7 @@ struct AgentRunsView: View {
                     ContentUnavailableView("エージェントの実行はありません", systemImage: "person.2")
                 }
             }
+            .offlineBanner(root: true)
             .navigationTitle("エージェント")
             .homeToolbar()
             .refreshable { await load() }
@@ -614,9 +690,15 @@ struct HostView: View {
                     Section("プロジェクト") {
                         ForEach(projects.indices, id: \.self) { index in
                             let project = projects[index]
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text((project["name"] as? String) ?? JSON.string(project["id"]) ?? "")
-                                if let path = project["path"] as? String { Text(path).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                            let id = JSON.string(project["id"]) ?? ""
+                            let name = (project["name"] as? String) ?? id
+                            NavigationLink {
+                                ProjectFilesView(api: api, projectId: id, title: name)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(name)
+                                    if let path = project["path"] as? String { Text(path).font(.caption.monospaced()).foregroundStyle(.secondary) }
+                                }
                             }
                         }
                     }
@@ -625,6 +707,7 @@ struct HostView: View {
                     Text("PC側でNode.js・OpenCode・ブラウザが動作し、このアプリはその操作だけを行います。").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .offlineBanner(root: true)
             .navigationTitle("PC")
             .homeToolbar()
             .refreshable { await load() }
@@ -634,12 +717,40 @@ struct HostView: View {
 
     private func load() async {
         do {
+            projects = JSON.list((try? await api.cachedGet("/api/projects"))?.json, key: "projects")
             health = (try await api.get("/api/health")) as? [String: Any] ?? [:]
-            projects = JSON.list(try? await api.get("/api/projects"), key: "projects")
             error = ""
         } catch is CancellationError {
         } catch {
             self.error = describe(error, onUnauthorized: onUnauthorized)
         }
     }
+}
+
+/// Offline strip under each screen's navigation bar (inside the stack so it never covers the bar).
+private struct OfflineBanner: ViewModifier {
+    let root: Bool
+    @ObservedObject private var connectivity = Connectivity.shared
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if connectivity.isOffline {
+                    Label(connectivity.pathAvailable ? "PCに接続できません。保存済みの履歴とコードを表示しています。" : "オフラインです。保存済みの履歴とコードを表示しています。",
+                          systemImage: "wifi.slash")
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(.bar)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            // A tab root's large title would be drawn behind the strip; collapse it while offline.
+            .navigationBarTitleDisplayMode(root && connectivity.isOffline ? .inline : .automatic)
+            .animation(.snappy, value: connectivity.isOffline)
+    }
+}
+
+extension View {
+    func offlineBanner(root: Bool = false) -> some View { modifier(OfflineBanner(root: root)) }
 }
