@@ -7,6 +7,7 @@ struct HomeView: View {
     @State private var path: [ConnectionProfile] = []
     @State private var showScanner = false
     @State private var pairing: PairingLink?
+    @State private var connectedProfile: ConnectionProfile?
     @State private var error = ""
 
     var body: some View {
@@ -69,12 +70,14 @@ struct HomeView: View {
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showScanner = false } } }
                 }
             }
-            .sheet(item: $pairing) { link in
+            .sheet(item: $pairing, onDismiss: {
+                if let profile = connectedProfile { connectedProfile = nil; path = [profile] }
+            }) { link in
                 PairingView(link: link) { origin, cookies in
-                    pairing = nil
                     let profile = store.upsert(origin: origin)
                     CookieVault.save(cookies, profile: profile.id)
-                    path = [profile]
+                    connectedProfile = profile
+                    pairing = nil
                 } onCancel: { pairing = nil }
                 .interactiveDismissDisabled()
             }
