@@ -121,21 +121,19 @@ final class TerminalBuffer {
             lines[lines.count - 1] = []
             carriage = false
         }
-        var line = lines[lines.count - 1]
-        if let last = line.last, last.style == style {
-            line[line.count - 1].text.append(character)
+        let row = lines.count - 1
+        if let last = lines[row].last, last.style == style {
+            lines[row][lines[row].count - 1].text.append(character)
         } else {
-            line.append(TermRun(text: String(character), style: style))
+            lines[row].append(TermRun(text: String(character), style: style))
         }
-        lines[lines.count - 1] = line
     }
 
     private func backspace() {
-        var line = lines[lines.count - 1]
-        guard !line.isEmpty else { return }
-        line[line.count - 1].text.removeLast()
-        if line[line.count - 1].text.isEmpty { line.removeLast() }
-        lines[lines.count - 1] = line
+        let row = lines.count - 1
+        guard let last = lines[row].indices.last else { return }
+        lines[row][last].text.removeLast()
+        if lines[row][last].text.isEmpty { lines[row].removeLast() }
     }
 
     private func finishCSI(_ final: Character) {
