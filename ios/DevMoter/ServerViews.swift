@@ -4,7 +4,6 @@ struct ServerRootView: View {
     let profile: ConnectionProfile
     @State private var api: DevMoterAPI
     @State private var signedOut = false
-    @ObservedObject private var connectivity = Connectivity.shared
 
     init(profile: ConnectionProfile) {
         self.profile = profile
@@ -32,18 +31,6 @@ struct ServerRootView: View {
                     HostView(api: api, onUnauthorized: unauthorized)
                         .tabItem { Label("PC", systemImage: "desktopcomputer") }
                 }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if connectivity.isOffline {
-                        Label(connectivity.pathAvailable ? "PCに接続できません。保存済みの履歴とコードを表示しています。" : "オフラインです。保存済みの履歴とコードを表示しています。",
-                              systemImage: "wifi.slash")
-                            .font(.footnote)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(.bar)
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .animation(.snappy, value: connectivity.isOffline)
             }
         }
         .task {
@@ -138,6 +125,7 @@ struct SessionsView: View {
                     ContentUnavailableView("セッションはまだありません", systemImage: "bubble.left")
                 }
             }
+            .offlineBanner()
             .navigationTitle("セッション")
             .homeToolbar()
             .navigationDestination(for: SessionSummary.self) { session in
@@ -318,6 +306,7 @@ struct ChatView: View {
             draft += (draft.isEmpty || draft.hasSuffix("\n") ? "" : "\n") + text
             focused = true
         } onError: { error = $0 }
+        .offlineBanner()
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -627,6 +616,7 @@ struct AgentRunsView: View {
                     ContentUnavailableView("エージェントの実行はありません", systemImage: "person.2")
                 }
             }
+            .offlineBanner()
             .navigationTitle("エージェント")
             .homeToolbar()
             .refreshable { await load() }
@@ -717,6 +707,7 @@ struct HostView: View {
                     Text("PC側でNode.js・OpenCode・ブラウザが動作し、このアプリはその操作だけを行います。").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .offlineBanner()
             .navigationTitle("PC")
             .homeToolbar()
             .refreshable { await load() }
@@ -734,4 +725,29 @@ struct HostView: View {
             self.error = describe(error, onUnauthorized: onUnauthorized)
         }
     }
+}
+
+/// Offline strip under each screen's navigation bar (inside the stack so it never covers the bar).
+private struct OfflineBanner: ViewModifier {
+    @ObservedObject private var connectivity = Connectivity.shared
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if connectivity.isOffline {
+                    Label(connectivity.pathAvailable ? "PCに接続できません。保存済みの履歴とコードを表示しています。" : "オフラインです。保存済みの履歴とコードを表示しています。",
+                          systemImage: "wifi.slash")
+                        .font(.footnote)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(.bar)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: connectivity.isOffline)
+    }
+}
+
+extension View {
+    func offlineBanner() -> some View { modifier(OfflineBanner()) }
 }

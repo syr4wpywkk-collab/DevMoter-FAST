@@ -165,6 +165,7 @@ struct ProjectFilesView: View {
             }
         }
         .overlay { if loading && entries.isEmpty { ProgressView() } }
+        .offlineBanner()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -222,6 +223,7 @@ struct CodeFileView: View {
             CodeTextView(text: $text, language: language, editable: writable)
                 .overlay { if !loaded { ProgressView() } }
         }
+        .offlineBanner()
         .navigationTitle((path as NSString).lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
