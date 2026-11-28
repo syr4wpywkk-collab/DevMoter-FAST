@@ -116,8 +116,9 @@ final class SizingTextView: UITextView {
             // TextKit 2 only estimates the height of text it has not laid out yet, so let it
             // lay out the end first; otherwise "bottom" lands somewhere in old output.
             scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
-            let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
-            setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+            // The height estimate can still be short; never pull back above what TextKit showed.
+            let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
+            if bottom > contentOffset.y { setContentOffset(CGPoint(x: 0, y: bottom), animated: false) }
         }
     }
 
@@ -125,6 +126,20 @@ final class SizingTextView: UITextView {
         isAdjusting = true
         body()
         isAdjusting = false
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self)
+        guard window != nil else { return }
+        // The keyboard resizes the view in an animation; settle on the tail once it ends.
+        for name in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled), name: name, object: nil)
+        }
+    }
+
+    @objc private func keyboardSettled() {
+        if followsTail { scrollToTail() }
     }
 
     override func adjustedContentInsetDidChange() {
