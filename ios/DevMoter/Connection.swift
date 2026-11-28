@@ -185,6 +185,10 @@ final class DevMoterAPI {
             } catch let error as URLError {
                 Connectivity.shared.failed(error)
                 throw APIError(status: 0, message: Connectivity.message(for: error))
+            } catch let error as APIError where (502...504).contains(error.status) {
+                // The HTTPS front (e.g. Tailscale Serve) is up but DevMoter on the PC is not.
+                Connectivity.shared.serverDown()
+                throw APIError(status: 0, message: "PCのDevMoterが応答していません。保存済みの内容を表示しています。")
             }
         }
     }
