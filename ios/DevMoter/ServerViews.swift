@@ -402,10 +402,11 @@ struct ChatView: View {
     }
 
     private func answerList(_ index: Int) -> [String] {
-        var list = Array(answers[index] ?? [])
+        let selected = Array(answers[index] ?? [])
         let typed = (customAnswers[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !typed.isEmpty { list.append(typed) }
-        return list
+        guard !typed.isEmpty else { return selected }
+        let multiple = question?.items.indices.contains(index) == true && question!.items[index].multiple
+        return multiple ? selected + [typed] : [typed]
     }
 
     private func answer(_ request: PendingQuestion) async {
