@@ -9,10 +9,7 @@ struct TerminalTextView: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
 
     func makeUIView(context: Context) -> UITextView {
-        // TextKit 1 with contiguous layout: TextKit 2 only estimates the height of text it has not
-        // laid out, which made "bottom" and the reading position land in old output.
-        let view = SizingTextView(usingTextLayoutManager: false)
-        view.layoutManager.allowsNonContiguousLayout = false
+        let view = SizingTextView(usingTextLayoutManager: true)
         view.onLayout = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
         view.isEditable = false
         view.isSelectable = true
@@ -95,8 +92,19 @@ final class SizingTextView: UITextView {
     private var lastSize = CGSize.zero
     private static let cell = ("M" as NSString).size(withAttributes: [.font: TerminalTheme.regular])
 
+    /// TextKit 2 only estimates the height of text it has not laid out, which put "bottom" and the
+    /// reading position in old output. Lay out everything (incremental after the first pass) and
+    /// use the exact height.
+    private var documentHeight: CGFloat {
+        guard let layout = textLayoutManager else { return contentSize.height }
+        layout.ensureLayout(for: layout.documentRange)
+        let height = layout.usageBoundsForTextContainer.height + textContainerInset.top + textContainerInset.bottom
+        if abs(contentSize.height - height) > 0.5 { contentSize.height = height }
+        return height
+    }
+
     func noteUserScroll() {
-        followsTail = contentOffset.y + bounds.height >= contentSize.height - 48
+        followsTail = contentOffset.y + bounds.height >= documentHeight - 48
         let top = CGPoint(x: textContainerInset.left, y: contentOffset.y + textContainerInset.top)
         anchor = followsTail ? nil : closestPosition(to: top).map { offset(from: beginningOfDocument, to: $0) }
     }
@@ -116,8 +124,7 @@ final class SizingTextView: UITextView {
 
     func scrollToTail() {
         adjust {
-            layoutManager.ensureLayout(for: textContainer)
-            let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+            let bottom = max(-adjustedContentInset.top, documentHeight - bounds.height + adjustedContentInset.bottom)
             setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
         }
     }
@@ -161,7 +168,7 @@ final class SizingTextView: UITextView {
     }
 
     private func restorePosition() {
-        layoutManager.ensureLayout(for: textContainer)
+        _ = documentHeight
         if followsTail {
             scrollToTail()
             // The keyboard animates the frame; settle on the final layout as well.
