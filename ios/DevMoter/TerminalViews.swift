@@ -116,9 +116,13 @@ final class SizingTextView: UITextView {
             // TextKit 2 only estimates the height of text it has not laid out yet, so let it
             // lay out the end first; otherwise "bottom" lands somewhere in old output.
             scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
-            // The height estimate can still be short; never pull back above what TextKit showed.
-            let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
-            if bottom > contentOffset.y { setContentOffset(CGPoint(x: 0, y: bottom), animated: false) }
+            // Each layout pass refines the height estimate around the new offset; repeat until it settles.
+            for _ in 0..<4 {
+                let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+                guard abs(bottom - contentOffset.y) > 0.5 else { break }
+                setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                layoutIfNeeded()
+            }
         }
     }
 
@@ -149,7 +153,7 @@ final class SizingTextView: UITextView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.size != lastSize {
+        if bounds.size != lastSize, !isAdjusting {
             lastSize = bounds.size
             restorePosition()
         }
