@@ -1015,7 +1015,7 @@ export const ja = {
   "integrations.remoteStarted": "Antigravity Remote Controlを開始しました。",
   "integrations.remoteStopped": "Antigravity Remote Controlを停止しました。",
 
-  "office.title": "Docs",
+  "office.title": "文書",
   "office.new": "新規",
   "office.closeAria": "閉じる",
   "office.tabsAria": "表示の切り替え",
@@ -1035,6 +1035,9 @@ export const ja = {
   "office.noDocOpen": "文書が開かれていません",
   "office.downloadAria": "文書をダウンロード",
   "office.toolbarAria": "書式",
+  "office.statusAria": "文書の情報",
+  "office.status.chars": "{count}文字",
+  "office.status.paragraphs": "{count}段落",
   "office.tool.undo": "元に戻す",
   "office.tool.redo": "やり直す",
   "office.tool.bold": "太字",
