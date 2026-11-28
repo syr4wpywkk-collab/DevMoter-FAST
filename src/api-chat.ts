@@ -1243,7 +1243,15 @@ export function mountApiChat(
 
   async function submit() {
     if (sending) {
-      activeChatController?.abort();
+      // A manual stop must not wait for the provider fetch to settle: aborting
+      // the controller does not guarantee the underlying stream rejects
+      // promptly, and a late reply would otherwise still be appended. Close
+      // the generation immediately so the in-flight submit unwinds as stale.
+      cancelActiveRequest();
+      updateModels();
+      status.textContent = t("apiChat.stopped");
+      status.title = status.textContent;
+      prompt.focus();
       return;
     }
     if (uploadingCount > 0) return;
