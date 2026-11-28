@@ -34,11 +34,13 @@ function publicIdentity(identity) {
 }
 
 export class ExternalAuth {
-  constructor({ configDir, githubClientId = "", fetchImpl = globalThis.fetch, sessionTtlMs = OWNER_SESSION_DEFAULT_TTL_MS, publicOrigin = "" }) {
+  constructor({ configDir, githubClientId = "", fetchImpl = globalThis.fetch, sessionTtlMs = OWNER_SESSION_DEFAULT_TTL_MS, publicOrigin = "", pairedDeviceActive = async () => false, pairedDeviceMatches = async () => false }) {
     this.configDir = configDir;
     this.githubClientId = String(githubClientId || "").trim();
     this.fetchImpl = fetchImpl;
     this.publicOrigin = publicOrigin;
+    this.pairedDeviceActive = pairedDeviceActive;
+    this.pairedDeviceMatches = pairedDeviceMatches;
     this.sessionTtlMs = sessionTtlMs;
     this.identities = createOwnerIdentityStore({ configDir });
     this.sessions = new OwnerSessionStore({ configDir, ttlMs: sessionTtlMs });
@@ -57,6 +59,7 @@ export class ExternalAuth {
     if (!session) return null;
     const state = await this.load();
     if (session.ownerId !== state.ownerId) return null;
+    if (session.provider === "paired-device" && (!await this.pairedDeviceActive(session.identity.subject) || !await this.pairedDeviceMatches(session.identity.subject, req))) return null;
     // Disconnect takes effect even if revocation persistence races or fails.
     if (["github", "google", "microsoft"].includes(session.provider)) {
       if (!await this.identities.findOwner(session.provider, session.identity.subject, { issuer: session.identity.issuer || "", tenantId: session.identity.tenantId || "" })) return null;
@@ -66,6 +69,7 @@ export class ExternalAuth {
   async sessionById(ownerId, id, host) {
     const state = await this.load(); if (state.ownerId !== ownerId) return null;
     const session = (await this.sessions.list({ ownerId })).find(s => s.id === id && s.host === host) || null;
+    if (session?.provider === "paired-device" && !await this.pairedDeviceActive(session.identity.subject)) return null;
     if (session && ["github", "google", "microsoft"].includes(session.provider) && !await this.identities.findOwner(session.provider, session.identity.subject, { issuer: session.identity.issuer || "", tenantId: session.identity.tenantId || "" })) return null;
     return session;
   }
