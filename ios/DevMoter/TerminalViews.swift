@@ -9,7 +9,10 @@ struct TerminalTextView: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
 
     func makeUIView(context: Context) -> UITextView {
-        let view = SizingTextView(usingTextLayoutManager: true)
+        // TextKit 1 with contiguous layout: TextKit 2 only estimates the height of text it has not
+        // laid out, which made "bottom" and the reading position land in old output.
+        let view = SizingTextView(usingTextLayoutManager: false)
+        view.layoutManager.allowsNonContiguousLayout = false
         view.onLayout = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
         view.isEditable = false
         view.isSelectable = true
@@ -113,16 +116,9 @@ final class SizingTextView: UITextView {
 
     func scrollToTail() {
         adjust {
-            // TextKit 2 only estimates the height of text it has not laid out yet, so let it
-            // lay out the end first; otherwise "bottom" lands somewhere in old output.
-            scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
-            // Each layout pass refines the height estimate around the new offset; repeat until it settles.
-            for _ in 0..<4 {
-                let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
-                guard abs(bottom - contentOffset.y) > 0.5 else { break }
-                setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
-                layoutIfNeeded()
-            }
+            layoutManager.ensureLayout(for: textContainer)
+            let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+            setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
         }
     }
 
@@ -165,8 +161,7 @@ final class SizingTextView: UITextView {
     }
 
     private func restorePosition() {
-        // TextKit 2 estimates unlaid-out text; lay it out so offsets match the new width.
-        if let layout = textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
+        layoutManager.ensureLayout(for: textContainer)
         if followsTail {
             scrollToTail()
             // The keyboard animates the frame; settle on the final layout as well.
