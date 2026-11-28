@@ -45,11 +45,9 @@ struct VTTerminalView: UIViewRepresentable {
             MainActor.assumeIsolated { Haptics.tap() }
         }
 
-        func clipboardCopy(source: TerminalView, content: Data) {
-            if let text = String(data: content, encoding: .utf8) { UIPasteboard.general.string = text }
-        }
-
-        // The PC side must never read the phone's clipboard (OSC 52 query).
+        // OSC 52 comes from whatever the PC prints (logs, remote files): never let it
+        // overwrite or read the phone's clipboard. Selecting text and copying still works.
+        func clipboardCopy(source: TerminalView, content: Data) {}
         func clipboardRead(source: TerminalView) -> Data? { nil }
 
         func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
