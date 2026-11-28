@@ -14,6 +14,17 @@
   --of-text-2: var(--text-secondary, #b5c0b9);
   --of-muted: var(--text-muted, #9ba9a1);
   --of-error: var(--status-error, #f2a39a);
+  /* The document itself is printed paper on a desk, in either theme. */
+  --of-desk: color-mix(in srgb, var(--of-bg) 90%, #000);
+  --of-paper: #ffffff;
+  --of-paper-panel: #f3f5f4;
+  --of-paper-line: #d3dad6;
+  --of-paper-line-strong: #a9b4ae;
+  --of-paper-text: #1d2320;
+  --of-paper-text-2: #4e5a54;
+  --of-paper-focus: #2f6b5a;
+  --of-font-body: "Yu Mincho", YuMincho, "Hiragino Mincho ProN", "Noto Serif CJK JP", "Noto Serif JP", serif;
+  --of-font-heading: "Yu Gothic", YuGothic, "Hiragino Sans", "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
   --of-ease: cubic-bezier(0.23, 1, 0.32, 1);
   box-sizing: border-box;
   position: fixed;
@@ -218,6 +229,7 @@
 .office-layout {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr) 296px;
+  grid-row: 4;
   min-height: 0;
 }
 .office-side,
@@ -235,7 +247,7 @@
 }
 .office-main {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
 }
@@ -248,22 +260,16 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2, 8px);
-  margin-bottom: 4px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
-.office-section-head > h2 {
-  flex: 0 0 auto;
+.office-section-head h2 {
+  flex: 1 0 100%;
+}
+.dm-office .office-section-head button {
+  flex: 1 1 auto;
+  min-height: 36px;
   white-space: nowrap;
-}
-.office-section-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2, 8px);
-  min-width: 0;
-  max-width: 100%;
-  margin-left: auto;
 }
 .office-side h2,
 .office-ai h2,
@@ -395,6 +401,7 @@
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   border-bottom: 1px solid var(--of-line);
+  background: var(--of-panel);
   /* a fade at the edge says the row scrolls */
   mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
@@ -420,11 +427,18 @@
   color: var(--of-text);
 }
 .dm-office .office-tool:disabled {
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--of-muted) 65%, var(--of-line-strong));
-  background: color-mix(in srgb, var(--of-muted) 8%, transparent);
+  border-color: transparent;
+  background: transparent;
   color: var(--of-muted);
-  opacity: 1;
+  opacity: 0.6;
+}
+@media (pointer: fine) {
+  /* a mouse needs no 44px target: a compact ribbon like a desktop word processor */
+  .dm-office .office-tool {
+    width: 36px;
+    min-height: 36px;
+    border-radius: 4px;
+  }
 }
 .dm-office .office-tool[aria-pressed="true"] {
   border-color: var(--of-line-strong);
@@ -432,8 +446,7 @@
   color: var(--of-text);
 }
 .dm-office .office-tool[aria-pressed="true"]:disabled {
-  border-style: dashed;
-  border-color: var(--of-muted);
+  border-color: transparent;
   background: color-mix(in srgb, var(--of-muted) 16%, transparent);
   color: var(--of-text-2);
   opacity: 1;
@@ -457,13 +470,17 @@
   width: auto !important;
 }
 .office-scroll {
+  grid-row: 4;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 24px 24px 96px;
 }
+.dm-office:is([data-format="docx"], [data-format="doc"]) .office-scroll {
+  background: var(--of-desk);
+}
 .office-note {
-  max-width: 760px;
+  max-width: 794px;
   margin: 0 auto 12px;
   color: var(--of-text-2);
   font-size: 12px;
@@ -516,16 +533,28 @@
   padding: 0 16px;
 }
 .office-page {
-  max-width: 760px;
-  min-height: 60vh;
+  /* A4 at 96dpi (210 x 297mm) with 25mm margins */
+  --of-text: var(--of-paper-text);
+  --of-text-2: var(--of-paper-text-2);
+  --of-muted: var(--of-paper-text-2);
+  --of-line: var(--of-paper-line);
+  --of-line-strong: var(--of-paper-line-strong);
+  --of-panel: var(--of-paper-panel);
+  --of-hover: var(--of-paper-line);
+  --of-focus: var(--of-paper-focus);
+  color-scheme: light;
+  max-width: 794px;
+  min-height: 1123px;
   margin: 0 auto;
-  padding: 48px 56px;
-  border: 1px solid var(--of-line);
-  border-radius: 12px;
-  background: var(--of-card);
+  /* 12% of the 794px sheet is the 96px margin; narrower sheets shrink it */
+  padding: clamp(24px, 12%, 96px);
+  border: 1px solid var(--of-paper-line);
+  border-radius: 2px;
+  background: var(--of-paper);
   color: var(--of-text);
-  font-size: 16px;
-  line-height: 1.7;
+  font-family: var(--of-font-body);
+  font-size: 15px;
+  line-height: 1.85;
   overflow-wrap: anywhere;
   outline: none;
   caret-color: var(--of-text);
@@ -536,7 +565,7 @@
 }
 .office-page .office-block {
   position: relative;
-  margin: 0 0 12px;
+  margin: 0 0 8px;
   white-space: pre-wrap;
   color: inherit;
 }
@@ -547,11 +576,14 @@
 .office-page h5.office-block,
 .office-page h6.office-block {
   /* 500: heavier would read as "bold" to the inline bold command */
+  font-family: var(--of-font-heading);
   font-weight: 500;
-  line-height: 1.35;
-  margin: 20px 0 8px;
+  line-height: 1.4;
+  margin: 24px 0 8px;
 }
 .office-page h1.office-block {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--of-line);
   font-size: 26px;
   letter-spacing: -0.02em;
 }
@@ -596,7 +628,8 @@
   margin: 0 0 12px;
   padding: 8px;
   border: 1px solid var(--of-line);
-  border-radius: 12px;
+  border-radius: 4px;
+  font-family: var(--of-font-heading);
   background: var(--of-panel);
   user-select: none;
   -webkit-user-select: none;
@@ -638,6 +671,21 @@
   color: var(--of-text-2);
   font-size: 14px;
   white-space: pre-wrap;
+}
+
+/* -------------------------------------------------------------- status --- */
+.office-status {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  grid-row: 5;
+  min-height: 28px;
+  padding: 0 16px max(0px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--of-line);
+  background: var(--of-panel);
+  color: var(--of-text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ------------------------------------------------------------------ AI --- */
@@ -805,12 +853,12 @@
   .office-scroll {
     padding: 12px 0 max(48px, env(safe-area-inset-bottom));
   }
+  .dm-office:is([data-format="docx"], [data-format="doc"]) .office-scroll {
+    padding: 8px 8px 48px;
+  }
   .office-page {
-    min-height: 50vh;
-    padding: 4px 16px 24px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
+    min-height: 70vh;
+    padding: 24px 20px 40px;
   }
   .office-page h1.office-block {
     font-size: 23px;
