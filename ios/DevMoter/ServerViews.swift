@@ -254,7 +254,7 @@ struct ChatView: View {
     @State private var customAnswers: [Int: String] = [:]
     @FocusState private var focused: Bool
 
-    private var base: String { "/api/opencode/session/" + (session.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? session.id) }
+    private var base: String { "/api/opencode/session/" + JSON.pathSegment(session.id) }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -409,7 +409,7 @@ struct ChatView: View {
     }
 
     private func answer(_ request: PendingQuestion) async {
-        let id = request.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? request.id
+        let id = JSON.pathSegment(request.id)
         let body = request.items.indices.map(answerList)
         do {
             try await api.post(base + "/question/\(id)/reply", ["answers": body])
@@ -423,7 +423,7 @@ struct ChatView: View {
     }
 
     private func rejectQuestion(_ request: PendingQuestion) async {
-        let id = request.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? request.id
+        let id = JSON.pathSegment(request.id)
         do {
             try await api.post(base + "/question/\(id)/reject")
             Haptics.warning()
@@ -436,7 +436,7 @@ struct ChatView: View {
     }
 
     private func reply(_ request: PendingPermission, _ decision: String) async {
-        let id = request.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? request.id
+        let id = JSON.pathSegment(request.id)
         do {
             try await api.post(base + "/permission/\(id)/reply", ["decision": decision])
             decision == "reject" ? Haptics.warning() : Haptics.success()
@@ -576,7 +576,7 @@ struct AgentRunsView: View {
     }
 
     private func act(_ run: AgentRun, _ action: String, _ body: [String: Any]) async {
-        let id = run.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? run.id
+        let id = JSON.pathSegment(run.id)
         do {
             try await api.post("/api/agent-runs/\(id)/\(action)", body)
             (body["decision"] as? String) == "accept" ? Haptics.success() : Haptics.warning()

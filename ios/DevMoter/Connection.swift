@@ -242,6 +242,10 @@ enum JSON {
         let raw = n.doubleValue
         return Date(timeIntervalSince1970: raw > 1e12 ? raw / 1000 : raw)
     }
+    static func pathSegment(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? value
+    }
+
     static func list(_ value: Any?, key: String? = nil) -> [[String: Any]] {
         if let array = value as? [[String: Any]] { return array }
         if let key, let object = value as? [String: Any], let array = object[key] as? [[String: Any]] { return array }
