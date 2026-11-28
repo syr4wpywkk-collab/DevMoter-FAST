@@ -115,11 +115,36 @@ fn to_number_from_numeric_text() {
 #[test]
 fn to_number_from_percent_text() {
     assert_eq!(Value::Text("5%".into()).to_number().unwrap(), 0.05);
+    assert_eq!(Value::Text("35%".into()).to_number().unwrap(), 35.0 / 100.0);
+    assert_eq!(
+        Value::Text("50%%".into()).to_number().unwrap(),
+        50.0 / 100.0 / 100.0
+    );
+    assert!(Value::Text("%".repeat(32767)).to_number().is_err());
+    assert_eq!(
+        Value::Text(format!("5{}", "%".repeat(32766))).to_number(),
+        Ok(0.0)
+    );
+}
+
+#[test]
+fn to_number_from_grouped_and_currency_text() {
+    for (s, n) in [
+        ("1,000", 1000.0),
+        ("$1,000", 1000.0),
+        ("-$1,234.5", -1234.5),
+        ("$-2", -2.0),
+        ("12,345,678", 12345678.0),
+    ] {
+        assert_eq!(Value::Text(s.into()).to_number(), Ok(n), "input {s:?}");
+    }
 }
 
 #[test]
 fn to_number_from_bad_text_is_value_error() {
-    for s in ["", "   ", "abc", "12a", "1,000"] {
+    for s in [
+        "", "   ", "abc", "12a", "1,00", "1,2,3", "$", "1e400", "inf", "$$5", "$-$5", "-$$5",
+    ] {
         assert_eq!(
             Value::Text(s.into()).to_number(),
             Err(CalcError::Value),
@@ -674,6 +699,25 @@ fn cell_input_from_typed() {
         CellInput::Value(Value::Text("hello".into()))
     );
     assert_eq!(CellInput::from_typed("="), CellInput::Formula("".into()));
+    for (typed, v) in [
+        ("42", Value::Number(42.0)),
+        ("-1000.5", Value::Number(-1000.5)),
+        ("5%", Value::Number(0.05)),
+        ("true", Value::Boolean(true)),
+        ("FALSE", Value::Boolean(false)),
+        ("'123", Value::Text("123".into())),
+        ("'=1", Value::Text("=1".into())),
+        ("", Value::Blank),
+        ("1/2/2024", Value::Text("1/2/2024".into())),
+        ("1e309", Value::Text("1e309".into())),
+        ("-1e309", Value::Text("-1e309".into())),
+    ] {
+        assert_eq!(
+            CellInput::from_typed(typed),
+            CellInput::Value(v),
+            "{typed:?}"
+        );
+    }
 }
 
 #[test]
