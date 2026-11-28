@@ -278,6 +278,8 @@ struct ChatView: View {
     var onSwitch: (SessionSummary) -> Void = { _ in }
     @State private var items: [TranscriptItem] = []
     @State private var scanning = false
+    /// Unsent prompts survive switching sessions (in memory, per session).
+    @MainActor private static var drafts: [String: String] = [:]
     @State private var swipe: CGFloat = 0
     @State private var cachedAt: Date?
     @State private var idle = true
@@ -334,6 +336,8 @@ struct ChatView: View {
             PromptKeyBar(draft: $draft) { scanning = true }
         }
         .task { await poll() }
+        .onAppear { if draft.isEmpty { draft = Self.drafts[session.id] ?? "" } }
+        .onChange(of: draft) { _, value in Self.drafts[session.id] = value.isEmpty ? nil : value }
     }
 
     /// Horizontal swipe on the transcript jumps to the neighbouring session (left = older).
