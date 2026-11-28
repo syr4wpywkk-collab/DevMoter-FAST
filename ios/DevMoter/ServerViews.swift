@@ -222,6 +222,7 @@ struct PendingQuestion: Identifiable {
         let question: String
         let options: [String]
         let multiple: Bool
+        let custom: Bool
     }
     let id: String
     let items: [Item]
@@ -232,7 +233,8 @@ struct PendingQuestion: Identifiable {
             Item(header: (q["header"] as? String) ?? "",
                  question: (q["question"] as? String) ?? "",
                  options: JSON.list(q["options"]).compactMap { $0["label"] as? String },
-                 multiple: (q["multiple"] as? Bool) ?? false)
+                 multiple: (q["multiple"] as? Bool) ?? false,
+                 custom: (q["custom"] as? Bool) ?? true)
         }
     }
 }
@@ -249,6 +251,7 @@ struct ChatView: View {
     @State private var permission: PendingPermission?
     @State private var question: PendingQuestion?
     @State private var answers: [Int: Set<String>] = [:]
+    @State private var customAnswers: [Int: String] = [:]
     @FocusState private var focused: Bool
 
     private var base: String { "/api/opencode/session/" + (session.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? session.id) }
@@ -332,11 +335,17 @@ struct ChatView: View {
                         }
                     }
                 }
+                if item.custom {
+                    TextField("自由に回答", text: Binding(get: { customAnswers[index] ?? "" }, set: { customAnswers[index] = $0 }))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .glassSurface(cornerRadius: 12)
+                }
             }
             HStack {
                 Button("回答する") { Task { await answer(request) } }
                     .glassButton(prominent: true)
-                    .disabled(request.items.indices.contains { answers[$0]?.isEmpty ?? true })
+                    .disabled(request.items.indices.contains { answerList($0).isEmpty })
                 Button("拒否", role: .destructive) { Task { await rejectQuestion(request) } }.glassButton()
             }
         }
@@ -361,7 +370,7 @@ struct ChatView: View {
             permission = pending.first.flatMap(PendingPermission.init)
             let questions = (try? await api.get(base + "/question")).map { JSON.list($0, key: "questions") } ?? []
             let next = questions.first.flatMap(PendingQuestion.init)
-            if next?.id != question?.id { answers = [:] }
+            if next?.id != question?.id { answers = [:]; customAnswers = [:] }
             question = next
             error = ""
         } catch is CancellationError {
@@ -392,14 +401,22 @@ struct ChatView: View {
         catch { self.error = describe(error, onUnauthorized: onUnauthorized) }
     }
 
+    private func answerList(_ index: Int) -> [String] {
+        var list = Array(answers[index] ?? [])
+        let typed = (customAnswers[index] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { list.append(typed) }
+        return list
+    }
+
     private func answer(_ request: PendingQuestion) async {
         let id = request.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? request.id
-        let body = request.items.indices.map { Array(answers[$0] ?? []) }
+        let body = request.items.indices.map(answerList)
         do {
             try await api.post(base + "/question/\(id)/reply", ["answers": body])
             Haptics.success()
             question = nil
             answers = [:]
+            customAnswers = [:]
             await refresh()
         }
         catch { self.error = describe(error, onUnauthorized: onUnauthorized) }
@@ -412,6 +429,7 @@ struct ChatView: View {
             Haptics.warning()
             question = nil
             answers = [:]
+            customAnswers = [:]
             await refresh()
         }
         catch { self.error = describe(error, onUnauthorized: onUnauthorized) }
