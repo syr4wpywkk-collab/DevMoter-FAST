@@ -11,7 +11,7 @@ import { DICTIONARIES } from "../src/i18n-core.mjs";
 test("multi-API routes remain behind the v3 owner authentication gates", () => {
   const auth = serverSource.indexOf("if (!basicAuthenticated && !ownerSession)");
   const origin = serverSource.indexOf("if (!requireSameOriginMutation(req, res, DEVMOTER_PUBLIC_ORIGIN)) return;", auth);
-  const passkey = serverSource.indexOf("PASSKEY_REQUIRED &&");
+  const passkey = serverSource.indexOf("PASSKEY_REQUIRED &&", origin);
   const llm = serverSource.indexOf('url.pathname === "/api/llm/providers"');
 
   assert.ok(auth > 0);
