@@ -1,6 +1,12 @@
 # iPhone 16 / AltStore Classic / Linux
 
-The iOS client requires iOS 17 or later and connects to an existing DevMoter server over HTTPS. It does not run the Linux server or coding agents on the phone.
+The iOS client requires iOS 17 or later and connects to an existing DevMoter server over HTTPS. It is a native SwiftUI client (no WebView): sessions, agent runs, and host status are rendered by the app from the server's JSON API. Node.js, OpenCode, coding agents, and any browser engine stay on the PC; nothing of the server runs on the phone.
+
+## Download
+
+The latest unsigned IPA built from `main` is always at [DevMoter.ipa](https://github.com/syr4wpywkk-collab/DevMoter-FAST/releases/download/ios-latest/DevMoter.ipa) (rolling `ios-latest` release, with `DevMoter.ipa.sha256`). Sign and install it with your own sideloading tool.
+
+The app posts local notifications when a session reply finishes or an agent run completes, fails, or needs approval, with matching haptics. It checks while open and through iOS background app refresh (timing is chosen by iOS; there is no push server). Built with the iOS 26 SDK, controls use Liquid Glass; iOS 17-25 fall back to standard materials.
 
 ## Build with GitHub Actions
 
@@ -13,7 +19,7 @@ The workflow compiles for a physical iPhone with signing disabled. AltStore Clas
 1. Set up AltServer on a Mac or Windows computer using the official instructions at https://altstore.io/ and install **AltStore Classic** on the connected iPhone 16. AltStore PAL is a different distribution system and is not the arbitrary-IPA installer used here.
 2. Enable Developer Mode on the iPhone if requested, and trust the developer profile in Settings if requested. Keep the phone able to reach AltServer.
 3. In AltStore Classic, open **My Apps → +** and select `DevMoter-AltStore.ipa`. Wait for signing and installation to finish.
-4. Open DevMoter, enter a profile name and the private server's HTTPS origin, then sign in. Configure Tailscale on the phone if the server is reachable only through the tailnet.
+4. Pair by QR (the only supported connection method): on the PC run `devmoter connect --origin https://<pc>.<tailnet>.ts.net`, tap **QRコードを読み取る** in the app, scan the terminal QR, and type the six-digit code shown on the phone into the PC terminal. Configure Tailscale on the phone if the server is reachable only through the tailnet.
 5. Follow AltStore's refresh requirements. Free Apple accounts usually require refresh within seven days and have app/App ID limits.
 
 ## Linux computer only
@@ -34,11 +40,11 @@ For AltStore Classic specifically, [AltServer-Linux](https://github.com/NyaMisty
 
 ## Account recognition and isolation
 
-Each connection profile has a persistent UUID and its own `WKWebsiteDataStore`. Cookies, local storage, and web settings are separate, including when two profiles point to the same host. Reopening the app retains the profile and its login state. Profile names are user-supplied labels; verified login identity is shown by the existing server's **Settings → Account** page. Removing a profile requests removal of its local web store; it does not revoke the corresponding server session. Use the server's session controls for revocation.
+Each paired PC is saved as a profile with a persistent UUID. The paired device cookie is stored per profile in the iOS Keychain (this device only) and sent only to that profile's HTTPS origin. Profiles are created only by QR pairing; there is no manual origin or link entry. Removing a profile deletes its Keychain cookie; it does not revoke the corresponding server session. Use the server's session controls for revocation. If the server rejects the cookie, the app asks you to pair again.
 
 The server remains single-owner: linked GitHub, Google, Microsoft, and passkey credentials all identify that owner. This client does not add multi-user authorization or isolate server projects, terminals, or credentials. Use separate server installations for independent owners until server-side multi-user authorization is implemented.
 
-HTTPS certificate validation is left to iOS. No HTTP fallback or certificate bypass is included. GitHub device verification links open in Safari while the client continues polling. Google and Microsoft embedded-browser policies may reject OAuth in WKWebView; use a supported sign-in method (such as GitHub device verification or local recovery) in that case. Passkeys and provider redirects require real-device verification and are not asserted to work by this wrapper.
+HTTPS certificate validation is left to iOS. No HTTP fallback or certificate bypass is included. Account linking, OAuth, and passkey management are done from the PC; the phone authenticates only with the paired device cookie.
 
 ## Verify before use
 

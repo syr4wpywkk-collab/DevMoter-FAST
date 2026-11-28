@@ -3,6 +3,8 @@
 **A self-hosted control plane for AI-assisted software engineering.**  
 Run agents and developer tools on your own machine. Operate, coordinate, and review the work from the device in your pocket.
 
+**iOS app (unsigned IPA):** [Download DevMoter.ipa](https://github.com/syr4wpywkk-collab/DevMoter-FAST/releases/download/ios-latest/DevMoter.ipa) — sign and install it with your own sideloading tool. It connects to the DevMoter server on your PC by QR pairing.
+
 [![CI](https://github.com/syr4wpywkk-collab/DevMoter-FAST/actions/workflows/ci.yml/badge.svg)](https://github.com/syr4wpywkk-collab/DevMoter-FAST/actions/workflows/ci.yml)
 
 **English** · [日本語](./README.ja.md) · [简体中文](./README.zh-CN.md)

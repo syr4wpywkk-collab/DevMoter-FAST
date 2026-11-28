@@ -3,6 +3,8 @@
 **AI開発エージェントと開発環境を、一つのコントロールプレーンへ。**  
 エージェントや開発ツールは自分のマシンで動かす。操作・連携・レビューは、手元のスマートフォンから。
 
+**iOSアプリ（未署名IPA）:** [DevMoter.ipa をダウンロード](https://github.com/syr4wpywkk-collab/DevMoter-FAST/releases/download/ios-latest/DevMoter.ipa) — 署名・インストールはお使いのサイドロードツールで行ってください。PC上のDevMoterサーバーへQRペアリングで接続します。
+
 [![CI](https://github.com/syr4wpywkk-collab/DevMoter-FAST/actions/workflows/ci.yml/badge.svg)](https://github.com/syr4wpywkk-collab/DevMoter-FAST/actions/workflows/ci.yml)
 
 [English](./README.md) · **日本語** · [简体中文](./README.zh-CN.md)
