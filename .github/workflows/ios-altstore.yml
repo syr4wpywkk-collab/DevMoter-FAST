@@ -22,6 +22,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Select newest Xcode (iOS 26 SDK enables Liquid Glass)
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcodebuild -version
       - name: Generate Xcode project
         run: |
           brew install xcodegen
@@ -37,6 +42,7 @@ jobs:
           cp -R build/ios/Build/Products/Release-iphoneos/DevMoter.app build/package/Payload/
           cd build/package
           zip -r -X ../DevMoter-AltStore.ipa Payload
+          cp ../DevMoter-AltStore.ipa ../DevMoter.ipa
       - name: Verify physical-device IPA and checksum
         run: |
           set -euo pipefail
@@ -50,11 +56,46 @@ jobs:
           unzip -t build/DevMoter-AltStore.ipa
           cd build
           shasum -a 256 DevMoter-AltStore.ipa > DevMoter-AltStore.ipa.sha256
+          shasum -a 256 DevMoter.ipa > DevMoter.ipa.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: DevMoter-AltStore
           path: |
             build/DevMoter-AltStore.ipa
             build/DevMoter-AltStore.ipa.sha256
+            build/DevMoter.ipa
+            build/DevMoter.ipa.sha256
           if-no-files-found: error
           retention-days: 14
+
+  # main builds replace the assets of the rolling `ios-latest` release, which the README links to.
+  publish:
+    needs: ipa
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: ios-latest-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: DevMoter-AltStore
+          path: dist
+      - name: Publish unsigned IPA to the ios-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test -s dist/DevMoter.ipa
+          (cd dist && shasum -a 256 -c DevMoter.ipa.sha256)
+          if ! gh release view ios-latest --repo "$REPO" >/dev/null 2>&1; then
+            gh release create ios-latest --repo "$REPO" --target "$SHA" --prerelease \
+              --title "DevMoter iOS (latest unsigned IPA)" \
+              --notes "Unsigned IPA rebuilt from main. Sign and install it with your own sideloading tool."
+          fi
+          gh release upload ios-latest --repo "$REPO" --clobber dist/DevMoter.ipa dist/DevMoter.ipa.sha256
