@@ -23,6 +23,8 @@ struct VTTerminalView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: TerminalView, coordinator: Coordinator) {
+        // SwiftTerm's CADisplayLink retains the view until it is invalidated.
+        view.updateUiClosed()
         MainActor.assumeIsolated { coordinator.session.vtSink = nil }
     }
 
