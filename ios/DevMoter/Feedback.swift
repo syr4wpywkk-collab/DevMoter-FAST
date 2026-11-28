@@ -48,9 +48,8 @@ enum ActivityWatcher {
         guard api.hasCredentials else { return .none }
         var now: [String: String] = [:]
         var titles: [String: String] = [:]
-        if let active = (try? await api.get("/api/opencode/session/active")) as? [String: Any] {
-            for key in active.keys { now["session:" + key] = "running" }
-        } else { return .none }
+        let active = (try? await api.get("/api/opencode/session/active")) as? [String: Any]
+        if let active { for key in active.keys { now["session:" + key] = "running" } }
         if let runs = try? await api.get("/api/agent-runs") {
             for run in JSON.list(runs, key: "runs").compactMap(AgentRun.init) {
                 now["run:" + run.id] = run.state
@@ -61,12 +60,24 @@ enum ActivityWatcher {
         let previous = UserDefaults.standard.dictionary(forKey: key) as? [String: String]
         UserDefaults.standard.set(now, forKey: key)
         guard let previous else { return .none }
+        if active == nil {
+            for (id, state) in previous where id.hasPrefix("session:") { now[id] = state }
+            UserDefaults.standard.set(now, forKey: key)
+        }
 
         var outcome = Outcome.none
         let host = api.profile.name
         for (id, state) in previous where id.hasPrefix("session:") && state == "running" && now[id] == nil {
-            Notifier.shared.post(title: "応答が完了しました", body: host, id: id + "-done-\(Date().timeIntervalSince1970)")
-            if outcome == .none { outcome = .success }
+            switch await sessionOutcome(api, id: String(id.dropFirst("session:".count))) {
+            case "interrupted":
+                break
+            case "failed":
+                Notifier.shared.post(title: "応答が失敗しました", body: host, id: id + "-failed-\(Date().timeIntervalSince1970)")
+                outcome = .attention
+            default:
+                Notifier.shared.post(title: "応答が完了しました", body: host, id: id + "-done-\(Date().timeIntervalSince1970)")
+                if outcome == .none { outcome = .success }
+            }
         }
         for (id, state) in now where id.hasPrefix("run:") && previous[id] != state {
             let task = titles[id] ?? ""
@@ -84,6 +95,26 @@ enum ActivityWatcher {
             }
         }
         return outcome
+    }
+
+    /// "failed", "interrupted", or "" for a normal finish, read from the end of the session context.
+    private static func sessionOutcome(_ api: DevMoterAPI, id: String) async -> String {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        guard let context = try? await api.get("/api/opencode/session/\(encoded)/context") else { return "" }
+        for item in JSON.list(context, key: "context").reversed() {
+            switch item["type"] as? String {
+            case "idle":
+                if let outcome = item["outcome"] as? String, !outcome.isEmpty { return outcome }
+            case "assistant":
+                guard let failure = item["error"] else { return "" }
+                let name = (failure as? [String: Any])?["name"] as? String ?? ""
+                return name == "MessageAbortedError" ? "interrupted" : "failed"
+            case "user":
+                return ""
+            default: break
+            }
+        }
+        return ""
     }
 
     static func checkAllProfiles() async {
