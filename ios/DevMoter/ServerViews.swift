@@ -721,8 +721,8 @@ struct HostView: View {
 
     private func load() async {
         do {
-            health = (try await api.get("/api/health")) as? [String: Any] ?? [:]
             projects = JSON.list((try? await api.cachedGet("/api/projects"))?.json, key: "projects")
+            health = (try await api.get("/api/health")) as? [String: Any] ?? [:]
             error = ""
         } catch is CancellationError {
         } catch {
