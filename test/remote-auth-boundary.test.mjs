@@ -21,12 +21,12 @@ test("webhook and explicit login endpoints are routed before the owner auth boun
   assert.ok(passkey < control);
   assert.equal(source.indexOf('url.pathname === "/api/control/events/github"', webhook + 1), -1);
 
-  // The pre-auth login exemption is exactly the two login files, served from public/.
+  // The pre-auth login exemption is exactly the login and mobile pairing files, served from public/.
   const mapStart = source.indexOf("const LOGIN_ASSETS = new Map([");
   const mapEnd = source.indexOf("]);", mapStart);
   assert.ok(mapStart >= 0 && mapStart < serverStart);
   const loginPaths = [...source.slice(mapStart, mapEnd).matchAll(/\["(\/[^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(loginPaths.sort(), ["/login.html", "/login.js"]);
+  assert.deepEqual(loginPaths.sort(), ["/login.html", "/login.js", "/pair.html", "/pair.js"]);
   assert.equal(source.indexOf("LOGIN_ASSETS.has(url.pathname)", login + 1), -1);
 
   // The pre-auth static allowlist is exact PWA paths only, and never an API route.
