@@ -34,7 +34,8 @@ struct TerminalTextView: UIViewRepresentable {
         private var lengths: [Int] = []
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            guard scrollView.isTracking || scrollView.isDecelerating, let view = scrollView as? SizingTextView else { return }
+            guard let view = scrollView as? SizingTextView, !view.isAdjusting,
+                  view.isTracking || view.isDecelerating || UIAccessibility.isVoiceOverRunning else { return }
             view.noteUserScroll()
         }
 
@@ -45,6 +46,7 @@ struct TerminalTextView: UIViewRepresentable {
             storage.beginEditing()
             if generation != buffer.generation || buffer.dropped - dropped >= lengths.count {
                 storage.setAttributedString(NSAttributedString())
+                (view as? SizingTextView)?.resumeFollowing()
                 lengths = []
                 generation = buffer.generation
                 dropped = buffer.dropped
@@ -52,6 +54,7 @@ struct TerminalTextView: UIViewRepresentable {
                 let count = buffer.dropped - dropped
                 let length = lengths.prefix(count).reduce(0, +)
                 storage.deleteCharacters(in: NSRange(location: 0, length: length))
+                (view as? SizingTextView)?.shiftAnchor(by: -length)
                 lengths.removeFirst(count)
                 dropped = buffer.dropped
             }
@@ -70,7 +73,7 @@ struct TerminalTextView: UIViewRepresentable {
             }
             storage.append(tail)
             storage.endEditing()
-            if nearBottom {
+            if nearBottom || (view as? SizingTextView)?.followsTail == true {
                 view.layoutIfNeeded()
                 (view as? SizingTextView)?.scrollToTail()
             }
@@ -84,6 +87,7 @@ struct TerminalTextView: UIViewRepresentable {
 final class SizingTextView: UITextView {
     var onLayout: ((Int, Int) -> Void)?
     private(set) var followsTail = true
+    private(set) var isAdjusting = false
     private var anchor: Int?
     private var lastSize = CGSize.zero
     private static let cell = ("M" as NSString).size(withAttributes: [.font: TerminalTheme.regular])
@@ -94,9 +98,38 @@ final class SizingTextView: UITextView {
         anchor = followsTail ? nil : closestPosition(to: top).map { offset(from: beginningOfDocument, to: $0) }
     }
 
+    /// After the screen is cleared there is no history left to read; follow new output again.
+    func resumeFollowing() {
+        followsTail = true
+        anchor = nil
+    }
+
+    /// Scrollback trimmed from the top shifts every character offset.
+    func shiftAnchor(by delta: Int) {
+        guard let current = anchor else { return }
+        let shifted = current + delta
+        if shifted < 0 { resumeFollowing() } else { anchor = shifted }
+    }
+
     func scrollToTail() {
-        let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
-        setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+        adjust {
+            // TextKit 2 only estimates the height of text it has not laid out yet, so let it
+            // lay out the end first; otherwise "bottom" lands somewhere in old output.
+            scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
+            let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+            setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+        }
+    }
+
+    private func adjust(_ body: () -> Void) {
+        isAdjusting = true
+        body()
+        isAdjusting = false
+    }
+
+    override func adjustedContentInsetDidChange() {
+        super.adjustedContentInsetDidChange()
+        if followsTail { scrollToTail() }
     }
 
     override func layoutSubviews() {
@@ -117,9 +150,13 @@ final class SizingTextView: UITextView {
         if let layout = textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
         if followsTail {
             scrollToTail()
+            // The keyboard animates the frame; settle on the final layout as well.
+            DispatchQueue.main.async { [weak self] in
+                if self?.followsTail == true { self?.scrollToTail() }
+            }
         } else if let anchor, let position = position(from: beginningOfDocument, offset: anchor) {
             let y = caretRect(for: position).minY - textContainerInset.top
-            setContentOffset(CGPoint(x: 0, y: max(-adjustedContentInset.top, y)), animated: false)
+            adjust { setContentOffset(CGPoint(x: 0, y: max(-adjustedContentInset.top, y)), animated: false) }
         }
     }
 }
