@@ -77,8 +77,18 @@ final class SizingTextView: UITextView {
     var onLayout: ((Int, Int) -> Void)?
     private static let cell = ("M" as NSString).size(withAttributes: [.font: TerminalTheme.regular])
 
+    private var lastSize = CGSize.zero
+
     override func layoutSubviews() {
+        let resized = bounds.size != lastSize
+        let atBottom = contentOffset.y + lastSize.height >= contentSize.height - 48
         super.layoutSubviews()
+        lastSize = bounds.size
+        // Rotation or the keyboard resizes the view; keep following the latest output.
+        if resized, atBottom {
+            let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+            if contentOffset.y != bottom { setContentOffset(CGPoint(x: 0, y: bottom), animated: false) }
+        }
         let width = bounds.width - textContainerInset.left - textContainerInset.right - textContainer.lineFragmentPadding * 2
         let height = bounds.height - textContainerInset.top - textContainerInset.bottom
         guard width > 0, height > 0 else { return }
@@ -267,6 +277,9 @@ struct TerminalScreen: View {
         .offlineBanner()
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
+        // toolbarColorScheme only takes effect over a visible bar background.
+        .toolbarBackground(Color(uiColor: TerminalTheme.background), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
