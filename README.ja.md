@@ -7,11 +7,11 @@
 
 [English](./README.md) · **日本語** · [简体中文](./README.zh-CN.md)
 
-> **製品世代:** v3.0.0-alpha  
+> **製品世代:** v3.1.1-alpha  
 > **リリース状態:** 開発中 / プレリリース  
 > **npm package version:** `0.2.0`（private package metadata。製品世代とは独立）
 
-DevMoter FASTは、**AIを活用したソフトウェア開発のための、オープンソース・セルフホスト・モバイルファーストなコントロールプレーン**です。
+DevMoter FASTは、**AIを活用したソフトウェア開発のための、ソース公開・セルフホスト・モバイルファーストなコントロールプレーン**です。
 
 コーディングエージェント、Projects、Gitワークフロー、変更レビュー、開発者ツール、ホスト連携を一つのワークスペースにまとめながら、実行環境と認証情報は自分が管理するマシンに保持します。
 
@@ -22,6 +22,28 @@ DevMoter FASTは、**AIを活用したソフトウェア開発のための、オ
 
 > [!WARNING]
 > 現在のセキュリティモデルは **単一所有者・ホストローカル運用** を前提としています。サーバーはlocalhostにbindし、リモートアクセスにはTailscaleなどのプライベートネットワークを利用してください。DevMoter、Agent backend、ホスト制御APIを公開インターネットへ直接公開しないでください。
+
+## v3.1.1 — コンセプトと実装状況
+
+> 仕事、開発、全てをdevmoterから離れずに
+>
+> スマホさえあればどこまでも
+>
+> 運営はデータを持たない、データを持つのはあなただけ
+
+DevMoterは、仕事と開発を一つのモバイルファーストな環境にまとめ、実行処理やプロジェクトデータを利用者が管理するホストに置くことを目指しています。3番目の文は**運営のデータ所有に関する理念**であり、すべてのデータが必ず端末内にとどまるという保証ではありません。外部AI API、OAuthログイン、GitHub等を設定した場合、各サービスに情報が送信され、そのサービスの規約・保存方針が適用される場合があります。
+
+### 新機能と開発中の機能
+
+| 機能 | 現在の実装と制限 |
+| --- | --- |
+| リモートブラウザ | **実装あり・実験的・初期状態では無効。** ホスト上の隔離されたChromiumで、登録済みプロジェクトのlocalhostライブプレビューを表示し、スマホからタップ・スクロール・文字入力・Agentからの操作奪還が可能。ローカルMCP Agentによる操作経路もあります。`DEVMOTER_BROWSER_AUTOMATION=1`、Chromium、bubblewrapが必要。**一般のWeb閲覧には対応しません。** ARM64・実機スマホ・実際のAgent連携には未検証部分があります。[詳細](./docs/REMOTE_BROWSER.md)。 |
+| データベース・プロジェクトデータ | **開発・統合状況の追加検証が必要。** ホスト側のプロジェクト状態管理や実験的ローカル索引は存在しますが、汎用データベース製品やDevMoter Baseとの統合完了を意味しません。 |
+| Office | **一部実装済み・統合は発展途上。** FASTのビルドにはOfficeエンジンの生成工程（`npm run build:office`）が存在します。ただしWord・Excel・PowerPointの完全互換や、別リポジトリのDevMoter Office・Rust Math Engineとの統合完了を意味しません。 |
+
+### 重要：セキュリティ調整中・利用には大きなリスクがあります
+
+**現在もセキュリティ監査と改善の途中です。本ソフトウェアの利用には重大なリスクが伴います。** ホスト、認証セッション、ブラウザ、依存関係、設定等に問題がある場合、ローカルファイル、リポジトリ、認証情報、ホストツールやAgent操作に不正アクセスされるおそれがあります。リモートブラウザ、データベース関連、Office、自動化などの実験的機能を安全性確認済み・本番運用可能と解釈しないでください。信頼できる単一所有者のホストで、可能な限り機密情報を含まないテストデータを使い、バックアップを取得してください。サーバーは`127.0.0.1`にバインドし、遠隔利用にはTailscale ServeなどのプライベートHTTPSを利用してください。**公開インターネットにDevMoter本体やAgentのポートを直接公開しないでください。** [セキュリティ](./SECURITY.md)・[脅威モデル](./THREAT_MODEL.md)・[リモートブラウザ](./docs/REMOTE_BROWSER.md)も参照してください。安全性の保証はありません。
 
 ## DevMoterが目指すもの
 
@@ -49,6 +71,7 @@ DevMoter FASTは、**AIを活用したソフトウェア開発のための、オ
 | Reviewed Changes | Diff提案、ファイル・Hunkレビュー、Context drift確認、明示的Apply / Commit | 実験的 |
 | Session Control | Follow-up、Handoff、Checkpoint、Fork、履歴検索、Background run制御 | 実験的 |
 | Terminal | 認証付きProject単位の永続Terminal、出力制限、再接続 | 実験的 |
+| リモートブラウザ | ProjectのloopbackライブプレビューをホストのChromiumで開いてスマホへ映像配信。タップ・スクロール・IME入力・ユーザーによる操作の奪還、`devmoter browser-mcp` 経由のAgent操作 | 実験的・オプトイン（`DEVMOTER_BROWSER_AUTOMATION=1`）・プレビューのオリジン限定 |
 | API Chat / Routing | Provider / Model設定、Reasoning制御、添付、Routing / Failover | 実験的 |
 | Qwen Code | AI選択欄からローカルQwen Code CLIとチャット（ストリーミング、停止、端末内の履歴、モデル選択、「APIを追加」）、ローカル連携の起動カード | 実験的・ローカルにQwen Code CLIが必要・UIは既定で非表示（フィーチャーフラグ） |
 | Developer Workflows | Skills、Rules、MCP管理、任意ACP、Extension、検証・レビュー設定 | 機能ごとに異なる |
@@ -159,11 +182,15 @@ Repository由来のファイルは信頼できない入力として扱います�
 
 Developer Workflowsでは、Skills、Rules、MCP server、任意ACP Adapter、Extension declaration、検証Command、読み取り専用AI Reviewを明示的に管理します。詳細は [Developer workflows](./docs/developer-workflows.md) を参照してください。
 
+### リモートブラウザ
+
+ホストで `DEVMOTER_BROWSER_AUTOMATION=1` を設定し、Chromium / Chrome と bubblewrap があれば、☰ の **ブラウザ** タブにProjectのloopbackライブプレビューを表示したサンドボックス内のChromiumが映り、タップ・スクロール・IME入力で操作できます。Codex の Agent Run（または手動設定したMCP client）は、Project単位の短命トークンで `devmoter browser-mcp` から同じセッションを操作でき、オーナーはその操作を見ながらいつでも操作を取り戻せます。読み込めるのはプレビューのオリジンだけで、セッションごとに新しいプロファイルを使って停止時に削除し、CDPは非公開のpipeに閉じ、すべての操作を監査ログに記録します。一般Web閲覧はできません。ARM64、Debianの `chromium` パッケージ、実際のCodex / OpenCodeからのMCP起動は未検証で、CIは実Chromiumテストをskipします。詳細は [Remote browser](./docs/REMOTE_BROWSER.md) を参照してください。
+
 ## Host Protocol / Platform support
 
 認証済みの`GET /api/host` endpointは、バージョン付きCapability snapshotを返します。ClientはOS名から対応機能を推測せず、広告されたCapability stateに従う必要があります。
 
-Host Protocol v1は **Capability discoveryの契約** です。既存のすべてのAPIを置き換える共通実行APIではありません。Adapterによって未対応・部分対応の機能があります。現行ドキュメントではLinux対応、制約付きWSL動作、未実装のnative macOS adapterが明記されています。Secret Vaultにも管理API上の制限があり、Provider / Agentへの一般的なSecret injection機構としてはまだ統合されていません。
+Host Protocol v1は **Capability discoveryの契約** です。既存のすべてのAPIを置き換える共通実行APIではありません。Adapterによって未対応・部分対応の機能があります。`browser` は、リモートブラウザのオプトイン、Chromium / Chrome、bubblewrapがすべて揃ったときだけ `available` になります。現行ドキュメントではLinux対応、制約付きWSL動作、未実装のnative macOS adapterが明記されています。Secret Vaultにも管理API上の制限があり、Provider / Agentへの一般的なSecret injection機構としてはまだ統合されていません。
 
 正確な仕様と制限は [Host Protocol v1](./docs/HOST_PROTOCOL.md) を参照してください。
 
@@ -277,6 +304,7 @@ CIは自動テストを担当します。Chromebook / CrostiniやiPhoneの挙動
 | [Developer workflows](./docs/developer-workflows.md) | Skills、Rules、MCP、ACP、Extension、検証・Review |
 | [iOS / AltStore](./docs/ios-altstore.md) | iOS clientのBuild / Install |
 | [Linux to iPhone](./docs/iphone-linux.ja.md) | LinuxからiPhoneへの導入手順 |
+| [Remote browser](./docs/REMOTE_BROWSER.md) | リモートブラウザの設定、Agent連携、制限、運用手順 |
 | [Browser automation sandbox](./docs/BROWSER_AUTOMATION_SANDBOX.md) | Browser automationの境界 |
 | [Remote-control security](./docs/remote-control-security.md) | Host registryとAutomationの安全性 |
 | [Release smoke](./RELEASE_SMOKE.md) | 手動Release validation |
@@ -297,7 +325,17 @@ Issue、互換性報告、ドキュメント改善、Pull Requestを歓迎しま
 
 ## License
 
-MIT。詳細は [LICENSE](./LICENSE) を参照してください。
+ライセンスはフォルダーごとに分かれています。
+
+| パス | ライセンス |
+|---|---|
+| 下の各フォルダー以外すべて | [PolyForm Strict 1.0.0](./LICENSE) |
+| `base/`（DevMoter Base） | [PolyForm Strict 1.0.0](./base/LICENSE) |
+| `base/engines/<名前>/` | 各エンジンの上流ライセンス（PostgreSQL License、SQLite はパブリックドメイン、DuckDB は MIT、Valkey は BSD-3-Clause）。[`base/engines/UPSTREAM.md`](./base/engines/UPSTREAM.md) を参照 |
+| `math-engine/`（DevMoter Calc Engine） | 独占的ライセンス（All rights reserved）。[`math-engine/LICENSE`](./math-engine/LICENSE) を参照 |
+| `vendor/<名前>/`、`deepseek-harness-mobile/` | そのフォルダー内のライセンスファイル |
+
+PolyForm Strict 1.0.0 は非商用目的の利用だけを許可し、再配布と、改変・派生物の作成を許可しません。この変更より前に公開された版は、公開時の MIT License のままです。
 
 ---
 

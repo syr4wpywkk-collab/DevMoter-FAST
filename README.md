@@ -7,11 +7,11 @@ Run agents and developer tools on your own machine. Operate, coordinate, and rev
 
 **English** · [日本語](./README.ja.md) · [简体中文](./README.zh-CN.md)
 
-> **Product generation:** v3.0.0-alpha  
+> **Product generation:** v3.1.1-alpha  
 > **Release status:** pre-release / active development  
 > **npm package version:** `0.2.0` (private package metadata; independent of the product generation)
 
-DevMoter FAST is an **open-source, self-hosted, mobile-first control plane for AI-assisted software engineering**. It brings coding agents, projects, Git workflows, reviews, developer tools, and host integrations into one coordinated workspace while keeping execution and credentials on the machine you control.
+DevMoter FAST is a **source-available, self-hosted, mobile-first control plane for AI-assisted software engineering**. It brings coding agents, projects, Git workflows, reviews, developer tools, and host integrations into one coordinated workspace while keeping execution and credentials on the machine you control.
 
 This is a new product generation—not simply a remote chat client with more buttons. DevMoter is designed to become the operational layer between you, your coding agents, your repositories, and the host that runs them.
 
@@ -20,6 +20,28 @@ This is a new product generation—not simply a remote chat client with more but
 
 > [!WARNING]
 > The current security model is **single-owner and host-local**. Keep the server bound to localhost and use a private network such as Tailscale for remote access. Do not expose DevMoter, agent backends, or host-control endpoints directly to the public internet.
+
+## v3.1.1 — Product vision and implementation status
+
+> 仕事、開発、全てをdevmoterから離れずに
+>
+> スマホさえあればどこまでも
+>
+> 運営はデータを持たない、データを持つのはあなただけ
+
+DevMoter aims to be a single mobile-first workspace for work and software development, with execution and owner-controlled project data on your own host. The third statement expresses the **operator's intended data-ownership principle**, not a guarantee that no data ever leaves the host: when you configure third-party AI APIs, OAuth sign-in, GitHub, or other integrations, information may be transmitted to those providers under their own policies. DevMoter does not claim to operate those external services or control their retention.
+
+### New and evolving capabilities
+
+| Capability | Current status and limitations |
+| --- | --- |
+| Remote browser | **Implemented, experimental, opt-in.** Sandboxed host Chromium streams a registered project's loopback live preview to the mobile UI. Owner taps, scrolls, types and takes control from an agent; a locally configured MCP agent may operate the same session. Requires `DEVMOTER_BROWSER_AUTOMATION=1`, Chromium and bubblewrap. **Not a general internet browser.** ARM64, real mobile devices and real agent integration still need validation. See [remote browser](./docs/REMOTE_BROWSER.md). |
+| Database / project data | **Under development / integration status not established by this README.** DevMoter has host-owned project state and experimental local indexing, but a general-purpose database product or completed DevMoter Base integration must not be inferred from those features. |
+| Office | **Partially implemented, integration still evolving.** The FAST build includes an Office engine bundling step (`npm run build:office`), and Office-related code is present. This does not establish complete Word/Excel/PowerPoint compatibility or that the separate DevMoter Office and Rust Math Engine products are fully integrated. |
+
+### High-risk alpha software — read before use
+
+**Security review and hardening are ongoing. Using this software can expose you to substantial risks**, including unauthorized access to local files, repositories, credentials, host tools and agent actions if the host, session, browser, dependencies or configuration are compromised. Experimental browser, database-related, Office and automation surfaces must not be assumed secure or production-ready. Use only on a trusted single-owner host with disposable/non-sensitive test data where possible; back up your files, keep the server on `127.0.0.1`, and use private HTTPS such as Tailscale Serve for remote access. **Do not expose the server, coding-agent ports or control APIs to the public internet.** Review [Security](./SECURITY.md), [Threat model](./THREAT_MODEL.md) and [Remote browser](./docs/REMOTE_BROWSER.md). No security guarantee is made.
 
 ## The idea
 
@@ -47,6 +69,7 @@ The goal:
 | Reviewed Changes | Diff proposals, file/hunk review, drift checks, explicit apply and commit flows | Experimental |
 | Session control | Follow-ups, handoff, checkpoints, forks, transcript search and background-run controls | Experimental |
 | Terminal | Authenticated, project-scoped persistent terminal with bounded replay and reconnect | Experimental |
+| Remote browser | Host Chromium streamed to the phone for the project's loopback live preview: tap, scroll, IME text, user takeover, and agent control through `devmoter browser-mcp` | Experimental; opt-in (`DEVMOTER_BROWSER_AUTOMATION=1`), preview origin only |
 | API Chat and routing | Configurable providers/models, reasoning controls, attachments and routing/failover | Experimental |
 | Qwen Code | Local Qwen Code CLI chat in the AI selector (streaming, stop, per-device chat history, model selection, "Add API"), plus a Local Integrations launch card | Experimental; requires a locally installed Qwen Code CLI; UI hidden by default (feature flag) |
 | Developer workflows | Skills, rules, MCP management, optional ACP, extensions and configured verification/review workflows | Mixed; see docs |
@@ -153,11 +176,15 @@ The persistent terminal is authenticated and project-scoped, with bounded output
 
 Developer workflows include explicit controls for skills, rules, MCP servers, optional ACP adapters, extension declarations, verification commands, and read-only AI review. See [Developer workflows](./docs/developer-workflows.md).
 
+### Remote browser
+
+With `DEVMOTER_BROWSER_AUTOMATION=1`, a Chromium/Chrome binary and bubblewrap on the host, the ☰ **Browser** tab streams a sandboxed host Chromium showing the project's loopback live preview, and accepts taps, scrolling and IME text. A Codex Agent Run (or a manually configured MCP client) can drive the same session through `devmoter browser-mcp` with a short-lived, project-scoped token; the owner sees agent actions and can take control back at any time. Only the preview origin loads, each session uses a fresh profile that is deleted on stop, CDP stays on a private pipe, and every action is audited. General web browsing is not available. ARM64, the Debian `chromium` package and real Codex/OpenCode MCP launches are unverified, and CI skips the real-Chromium tests. See [Remote browser](./docs/REMOTE_BROWSER.md).
+
 ## Host protocol and platform support
 
 The authenticated `GET /api/host` endpoint exposes a versioned capability snapshot. Clients must use the advertised capability state rather than infer support from the operating system.
 
-Host Protocol v1 is a **discovery contract**, not a universal replacement for all existing APIs. Some capability families are unavailable or only partially implemented on particular adapters. For example, the current documentation identifies Linux support, constrained WSL behavior, and an unimplemented native macOS adapter. The Secret Vault management surface also has documented limits and is not yet a general provider/agent secret-injection system.
+Host Protocol v1 is a **discovery contract**, not a universal replacement for all existing APIs. Some capability families are unavailable or only partially implemented on particular adapters; `browser` is `available` only when the remote browser opt-in, a Chromium/Chrome binary and bubblewrap are all present. For example, the current documentation identifies Linux support, constrained WSL behavior, and an unimplemented native macOS adapter. The Secret Vault management surface also has documented limits and is not yet a general provider/agent secret-injection system.
 
 See [Host Protocol v1](./docs/HOST_PROTOCOL.md) for the exact contract and limitations.
 
@@ -278,6 +305,7 @@ CI covers automated checks. Chromebook/Crostini and iPhone behavior still requir
 | [Developer workflows](./docs/developer-workflows.md) | Skills, rules, MCP, ACP, extensions, verification and review |
 | [iOS / AltStore](./docs/ios-altstore.md) | iOS client build and installation |
 | [Linux to iPhone](./docs/iphone-linux.ja.md) | Linux-based iPhone installation walkthrough |
+| [Remote browser](./docs/REMOTE_BROWSER.md) | Remote browser setup, agent access, limits and operating procedures |
 | [Browser automation sandbox](./docs/BROWSER_AUTOMATION_SANDBOX.md) | Browser automation boundary |
 | [Remote-control security](./docs/remote-control-security.md) | Host registry and automation security |
 | [Release smoke](./RELEASE_SMOKE.md) | Manual release validation |
@@ -298,7 +326,17 @@ Issues, compatibility reports, documentation improvements, and pull requests are
 
 ## License
 
-MIT. See [LICENSE](./LICENSE).
+The repository is licensed per folder:
+
+| Path | License |
+|---|---|
+| everything outside the folders below | [PolyForm Strict 1.0.0](./LICENSE) |
+| `base/` (DevMoter Base) | [PolyForm Strict 1.0.0](./base/LICENSE) |
+| `base/engines/<name>/` | each engine's upstream license (PostgreSQL License, SQLite public domain, DuckDB MIT, Valkey BSD-3-Clause); see [`base/engines/UPSTREAM.md`](./base/engines/UPSTREAM.md) |
+| `math-engine/` (DevMoter Calc Engine) | proprietary, all rights reserved; see [`math-engine/LICENSE`](./math-engine/LICENSE) |
+| `vendor/<name>/`, `deepseek-harness-mobile/` | the license file in that folder |
+
+PolyForm Strict 1.0.0 allows noncommercial use only and does not allow distributing the software or making changes or new works based on it. Releases published before this change keep the MIT License they were published under.
 
 ---
 
