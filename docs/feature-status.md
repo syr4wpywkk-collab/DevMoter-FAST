@@ -311,7 +311,7 @@
 
 - **成熟度**: 実験的・実機検証が必要（`Experimental; device validation required`）
 - **根拠となる API ルート**:
-  - ネイティブ SwiftUI クライアント（WebView なし）が既存サーバーの JSON API を直接利用します: `/api/mobile-login/begin|redeem`（QR ペアリング）、`/api/opencode/session*`（一覧・作成・context・prompt・interrupt・permission）、`/api/agent-runs*`（一覧・承認・停止）、`/api/health`、`/api/projects`、`/api/projects/<id>/files|preview|file`（ファイル閲覧・Markdown 保存）、`/api/terminal/sessions*`（PTY を WebSocket `devmoter-terminal.v1` で表示・入力、`after` で再接続再開）。iOS 側の追加機能: コマンド用キーボードバー、TextKit/Metal（`drawingGroup`）ターミナル描画、コードビュー/エディタ、SQLite 応答キャッシュによるオフライン閲覧、ブロック Markdown、Vision OCR、セッション切り替えスワイプ、ProMotion 120Hz。Node.js / OpenCode / ブラウザエンジンは PC 側に残り、iPhone では動きません。
+  - ネイティブ SwiftUI クライアント（WebView なし）が既存サーバーの JSON API を直接利用します: `/api/mobile-login/begin|redeem`（QR ペアリング）、`/api/opencode/session*`（一覧・作成・context・prompt・interrupt・permission）、`/api/agent-runs*`（一覧・承認・停止）、`/api/health`、`/api/projects`、`/api/projects/<id>/files|preview|file`（ファイル閲覧・Markdown 保存）、`/api/terminal/sessions*`（PTY を WebSocket `devmoter-terminal.v1` で表示・入力、`after` で再接続再開）。iOS 側の追加機能: コマンド用キーボードバー、TextKit/Metal（`drawingGroup`）ターミナル描画、vim/top などの全画面アプリ用 VT エミュレーション（SwiftTerm、代替画面で自動切替）、コードビュー/エディタ、SQLite 応答キャッシュによるオフライン閲覧、ブロック Markdown、Vision OCR、セッション切り替えスワイプ、ProMotion 120Hz。Node.js / OpenCode / ブラウザエンジンは PC 側に残り、iPhone では動きません。
 - **対応するテストファイル**:
   - サーバー側ペアリングは `test/mobile-login.test.mjs`。iOS 側の自動テストはなく、`.github/workflows/ios-altstore.yml` の `xcodegen` / `xcodebuild` と未署名 IPA 生成（`main` では `ios-latest` リリースへ `DevMoter.ipa` を公開）のみ。
 - **実装ファイル**:

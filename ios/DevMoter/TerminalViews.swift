@@ -9,12 +9,14 @@ struct TerminalTextView: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(usingTextLayoutManager: true)
+        let view = SizingTextView(usingTextLayoutManager: true)
+        view.onLayout = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
         view.isEditable = false
         view.isSelectable = true
         view.backgroundColor = TerminalTheme.background
         view.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         view.alwaysBounceVertical = true
+        view.delegate = context.coordinator
         view.dataDetectorTypes = []
         view.accessibilityLabel = "ターミナル出力"
         return view
@@ -26,17 +28,25 @@ struct TerminalTextView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
         private var generation = -1
         private var dropped = 0
         private var lengths: [Int] = []
 
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard let view = scrollView as? SizingTextView, !view.isAdjusting,
+                  view.isTracking || view.isDecelerating || UIAccessibility.isVoiceOverRunning else { return }
+            view.noteUserScroll()
+        }
+
         func render(_ buffer: TerminalBuffer, into view: UITextView) {
             let storage = view.textStorage
-            let nearBottom = view.contentOffset.y + view.bounds.height >= view.contentSize.height - 48
+            let nearBottom = (view as? SizingTextView)?.followsTail
+                ?? (view.contentOffset.y + view.bounds.height >= view.contentSize.height - 48)
             storage.beginEditing()
             if generation != buffer.generation || buffer.dropped - dropped >= lengths.count {
                 storage.setAttributedString(NSAttributedString())
+                (view as? SizingTextView)?.resumeFollowing()
                 lengths = []
                 generation = buffer.generation
                 dropped = buffer.dropped
@@ -44,6 +54,7 @@ struct TerminalTextView: UIViewRepresentable {
                 let count = buffer.dropped - dropped
                 let length = lengths.prefix(count).reduce(0, +)
                 storage.deleteCharacters(in: NSRange(location: 0, length: length))
+                (view as? SizingTextView)?.shiftAnchor(by: -length)
                 lengths.removeFirst(count)
                 dropped = buffer.dropped
             }
@@ -62,11 +73,111 @@ struct TerminalTextView: UIViewRepresentable {
             }
             storage.append(tail)
             storage.endEditing()
-            if nearBottom {
+            if nearBottom || (view as? SizingTextView)?.followsTail == true {
                 view.layoutIfNeeded()
-                let bottom = max(0, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
-                view.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                (view as? SizingTextView)?.scrollToTail()
             }
+        }
+    }
+}
+
+/// Reports how many terminal cells fit so the PC's PTY wraps at the visible width, and keeps
+/// the reading position (latest output, or where the user scrolled to) across rotation and
+/// keyboard changes.
+final class SizingTextView: UITextView {
+    var onLayout: ((Int, Int) -> Void)?
+    private(set) var followsTail = true
+    private(set) var isAdjusting = false
+    private var anchor: Int?
+    private var lastSize = CGSize.zero
+    private static let cell = ("M" as NSString).size(withAttributes: [.font: TerminalTheme.regular])
+
+    /// TextKit 2 only estimates the height of text it has not laid out, which put "bottom" and the
+    /// reading position in old output. Lay out everything (incremental after the first pass) and
+    /// use the exact height.
+    private var documentHeight: CGFloat {
+        guard let layout = textLayoutManager else { return contentSize.height }
+        layout.ensureLayout(for: layout.documentRange)
+        let height = layout.usageBoundsForTextContainer.height + textContainerInset.top + textContainerInset.bottom
+        if abs(contentSize.height - height) > 0.5 { contentSize.height = height }
+        return height
+    }
+
+    func noteUserScroll() {
+        followsTail = contentOffset.y + bounds.height >= documentHeight - 48
+        let top = CGPoint(x: textContainerInset.left, y: contentOffset.y + textContainerInset.top)
+        anchor = followsTail ? nil : closestPosition(to: top).map { offset(from: beginningOfDocument, to: $0) }
+    }
+
+    /// After the screen is cleared there is no history left to read; follow new output again.
+    func resumeFollowing() {
+        followsTail = true
+        anchor = nil
+    }
+
+    /// Scrollback trimmed from the top shifts every character offset.
+    func shiftAnchor(by delta: Int) {
+        guard let current = anchor else { return }
+        let shifted = current + delta
+        anchor = max(0, shifted)
+    }
+
+    func scrollToTail() {
+        adjust {
+            let bottom = max(-adjustedContentInset.top, documentHeight - bounds.height + adjustedContentInset.bottom)
+            setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+        }
+    }
+
+    private func adjust(_ body: () -> Void) {
+        isAdjusting = true
+        body()
+        isAdjusting = false
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        NotificationCenter.default.removeObserver(self)
+        guard window != nil else { return }
+        // The keyboard resizes the view in an animation; settle on the tail once it ends.
+        for name in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardSettled), name: name, object: nil)
+        }
+    }
+
+    @objc private func keyboardSettled() {
+        if followsTail { scrollToTail() }
+    }
+
+    override func adjustedContentInsetDidChange() {
+        super.adjustedContentInsetDidChange()
+        if followsTail { scrollToTail() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != lastSize, !isAdjusting {
+            lastSize = bounds.size
+            restorePosition()
+        }
+        let width = bounds.width - textContainerInset.left - textContainerInset.right - textContainer.lineFragmentPadding * 2
+        let height = bounds.height - textContainerInset.top - textContainerInset.bottom
+        guard width > 0, height > 0 else { return }
+        let cols = Int(width / Self.cell.width), rows = Int(height / TerminalTheme.regular.lineHeight)
+        MainActor.assumeIsolated { onLayout?(cols, rows) }
+    }
+
+    private func restorePosition() {
+        _ = documentHeight
+        if followsTail {
+            scrollToTail()
+            // The keyboard animates the frame; settle on the final layout as well.
+            DispatchQueue.main.async { [weak self] in
+                if self?.followsTail == true { self?.scrollToTail() }
+            }
+        } else if let anchor, let position = position(from: beginningOfDocument, offset: anchor) {
+            let y = caretRect(for: position).minY - textContainerInset.top
+            adjust { setContentOffset(CGPoint(x: 0, y: max(-adjustedContentInset.top, y)), animated: false) }
         }
     }
 }
@@ -173,7 +284,10 @@ struct TerminalInputField: UIViewRepresentable {
         @MainActor
         func handle(_ key: BarKey, field: UITextField?) {
             switch key.action {
-            case .send(let bytes): parent.session.send(bytes)
+            case .send(let bytes):
+                if bytes == "\u{03}", !parent.keyMode { field?.text = "" }
+                syncLine(field)
+                parent.session.send(bytes)
             case .insert(let text):
                 if parent.keyMode { parent.session.send(text) } else { field?.insertText(text) }
             case .dismiss: field?.resignFirstResponder()
@@ -181,9 +295,20 @@ struct TerminalInputField: UIViewRepresentable {
             }
         }
 
+        /// Line mode edits locally; before keys that act on the remote line (Tab completion,
+        /// history arrows, Ctrl combos) hand the typed text to the shell so both sides agree.
+        @MainActor
+        private func syncLine(_ field: UITextField?) {
+            guard !parent.keyMode, let field, let text = field.text, !text.isEmpty else { return }
+            parent.session.send(text)
+            field.text = ""
+        }
+
         func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
             MainActor.assumeIsolated {
                 if let control = bar?.consumeControl(for: string) {
+                    if control == "\u{03}", !parent.keyMode { field.text = "" }
+                    syncLine(field)
                     parent.session.send(control)
                     return false
                 }
@@ -210,34 +335,47 @@ struct TerminalInputField: UIViewRepresentable {
 struct TerminalScreen: View {
     @StateObject var session: TerminalSession
     @AppStorage("terminal.metal") private var metal = false
+    @AppStorage("terminal.vt") private var vt = false
     @State private var keyMode = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
             Group {
-                if metal { MetalTerminalView(session: session) } else { TerminalTextView(session: session) }
+                if fullScreen { VTTerminalView(session: session) }
+                else if metal { MetalTerminalView(session: session) } else { TerminalTextView(session: session) }
             }
             .overlay(alignment: .top) { statusBanner }
-            Divider()
-            HStack(spacing: 8) {
-                Text(keyMode ? "⌨" : "$").font(.body.monospaced()).foregroundStyle(.secondary)
-                TerminalInputField(session: session, keyMode: $keyMode)
-                    .frame(height: 36)
+            if !fullScreen {
+                Divider()
+                HStack(spacing: 8) {
+                    Text(keyMode ? "⌨" : "$").font(.body.monospaced()).foregroundStyle(.secondary)
+                    TerminalInputField(session: session, keyMode: $keyMode)
+                        .frame(height: 36)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 4)
+                .background(.bar)
             }
-            .padding(.horizontal)
-            .padding(.vertical, 4)
-            .background(.bar)
         }
+        .background(Color(uiColor: TerminalTheme.background).ignoresSafeArea())
         .offlineBanner()
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
+        // toolbarColorScheme only takes effect over a visible bar background.
+        .toolbarBackground(Color(uiColor: TerminalTheme.background), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
+            // iOS 26 can drop the inline title after rotation; draw it explicitly.
+            ToolbarItem(placement: .principal) {
+                Text(session.title).font(.headline).lineLimit(1).foregroundStyle(.white)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu("表示", systemImage: "ellipsis.circle") {
-                    Toggle("キー入力モード", systemImage: "keyboard", isOn: $keyMode)
-                    Toggle("Metal描画", systemImage: "cpu", isOn: $metal)
+                    Toggle("全画面ターミナル（VT）", systemImage: "rectangle.inset.filled", isOn: $vt)
+                    Toggle("キー入力モード", systemImage: "keyboard", isOn: $keyMode).disabled(fullScreen)
+                    Toggle("Metal描画", systemImage: "cpu", isOn: $metal).disabled(fullScreen)
                     Button("出力をコピー", systemImage: "doc.on.doc") { UIPasteboard.general.string = session.buffer.plainText }
                     Button("ターミナルを終了", systemImage: "xmark.octagon", role: .destructive) {
                         Task { await session.terminate(); dismiss() }
@@ -248,6 +386,9 @@ struct TerminalScreen: View {
         .onAppear { session.start() }
         .onDisappear { session.stop() }
     }
+
+    /// vim/top/less switch to the alternate screen; show them with full VT emulation.
+    private var fullScreen: Bool { vt || session.alternateScreen }
 
     @ViewBuilder
     private var statusBanner: some View {
