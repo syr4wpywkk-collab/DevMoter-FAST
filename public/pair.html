@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>DevMoter FAST — 接続</title>
+<style>
+body { font: 16px system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; }
+main { width: min(85%, 400px); padding: 24px; border: 1px solid #888; border-radius: 18px; }
+button { width: 100%; padding: 14px; font: inherit; border-radius: 10px; cursor: pointer; }
+#code { font: bold 36px monospace; letter-spacing: .18em; text-align: center; }
+</style>
+<script src="/pair.js" defer></script>
+</head>
+<body><main>
+<h1>DevMoter FAST</h1>
+<p>このサーバーと端末をペアリングします。接続を許可するのはホスト側のターミナルです。</p>
+<p id="origin"></p>
+<button id="connect" type="button" disabled>接続をリクエスト</button>
+<p id="message" role="status" aria-live="polite"></p>
+<p id="code" hidden></p>
+<p><a href="/login.html">通常のログインに戻る</a></p>
+</main></body></html>
