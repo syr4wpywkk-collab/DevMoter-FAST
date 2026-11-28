@@ -268,11 +268,12 @@ struct CodeFileView: View {
     private func save() async {
         saving = true
         defer { saving = false }
+        let submitted = text
         do {
-            try await api.put("/api/projects/\(JSON.pathSegment(projectId))/file", ["path": path, "content": text])
-            saved = text
+            try await api.put("/api/projects/\(JSON.pathSegment(projectId))/file", ["path": path, "content": submitted])
+            saved = submitted
             if var preview = (api.cached(endpoint) as? [String: Any])?["preview"] as? [String: Any] {
-                preview["content"] = text
+                preview["content"] = submitted
                 api.updateCache(endpoint, with: ["preview": preview])
             }
             Haptics.success()

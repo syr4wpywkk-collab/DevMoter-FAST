@@ -9,7 +9,8 @@ struct TerminalTextView: UIViewRepresentable {
     @ObservedObject var session: TerminalSession
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView(usingTextLayoutManager: true)
+        let view = SizingTextView(usingTextLayoutManager: true)
+        view.onLayout = { [weak session] cols, rows in session?.resize(cols: cols, rows: rows) }
         view.isEditable = false
         view.isSelectable = true
         view.backgroundColor = TerminalTheme.background
@@ -68,6 +69,21 @@ struct TerminalTextView: UIViewRepresentable {
                 view.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
             }
         }
+    }
+}
+
+/// Reports how many terminal cells fit so the PC's PTY wraps at the visible width.
+final class SizingTextView: UITextView {
+    var onLayout: ((Int, Int) -> Void)?
+    private static let cell = ("M" as NSString).size(withAttributes: [.font: TerminalTheme.regular])
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let width = bounds.width - textContainerInset.left - textContainerInset.right - textContainer.lineFragmentPadding * 2
+        let height = bounds.height - textContainerInset.top - textContainerInset.bottom
+        guard width > 0, height > 0 else { return }
+        let cols = Int(width / Self.cell.width), rows = Int(height / TerminalTheme.regular.lineHeight)
+        MainActor.assumeIsolated { onLayout?(cols, rows) }
     }
 }
 
@@ -173,7 +189,10 @@ struct TerminalInputField: UIViewRepresentable {
         @MainActor
         func handle(_ key: BarKey, field: UITextField?) {
             switch key.action {
-            case .send(let bytes): parent.session.send(bytes)
+            case .send(let bytes):
+                if bytes == "\u{03}", !parent.keyMode { field?.text = "" }
+                syncLine(field)
+                parent.session.send(bytes)
             case .insert(let text):
                 if parent.keyMode { parent.session.send(text) } else { field?.insertText(text) }
             case .dismiss: field?.resignFirstResponder()
@@ -181,9 +200,20 @@ struct TerminalInputField: UIViewRepresentable {
             }
         }
 
+        /// Line mode edits locally; before keys that act on the remote line (Tab completion,
+        /// history arrows, Ctrl combos) hand the typed text to the shell so both sides agree.
+        @MainActor
+        private func syncLine(_ field: UITextField?) {
+            guard !parent.keyMode, let field, let text = field.text, !text.isEmpty else { return }
+            parent.session.send(text)
+            field.text = ""
+        }
+
         func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
             MainActor.assumeIsolated {
                 if let control = bar?.consumeControl(for: string) {
+                    if control == "\u{03}", !parent.keyMode { field.text = "" }
+                    syncLine(field)
                     parent.session.send(control)
                     return false
                 }
