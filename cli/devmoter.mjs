@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { runBrowserMcp } from "./browser-mcp.mjs";
 import { issueTerminalPairing } from "./pairing-qr.mjs";
+import { connectMobile, localMobileTarget } from "./mobile-login.mjs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +27,8 @@ function usage() {
     "",
     "Usage:",
     "  devmoter status [--json]",
-    "  devmoter pair [--origin <https-origin>] [--device-token-file <path>]   (interactive mobile QR)",
+    "  devmoter pair [--origin <https-origin>] [--device-token-file <path>]   (existing login required)",
+    "  devmoter connect --origin <https-origin>   (host-approved mobile sign-in; local CLI only)",
     "  devmoter projects [--json]",
     "  devmoter open <project> [--browser] [--json]",
     "  devmoter sessions [--project <id|name>] [--agent <name>] [--status <state>] [--backend <name>] [--json]",
@@ -261,6 +263,21 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     } catch (error) {
       stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
       return EXIT.USAGE;
+    }
+  }
+
+  if (command === "connect") {
+    try {
+      if (positional.length || options.json || options["stream-json"] || options["device-token-file"]) throw new Error("connect requires an interactive host terminal");
+      const baseUrl = options.url || env.DEVMOTER_URL || "http://127.0.0.1:" + (env.POCKET_PORT || 8787);
+      const publicOrigin = options.origin || env.DEVMOTER_PUBLIC_ORIGIN;
+      localMobileTarget(baseUrl, publicOrigin);
+      const auth = await resolveCliAuth({ ...options, url: baseUrl }, env);
+      await connectMobile({ baseUrl, publicOrigin, auth, stdin: deps.stdin || process.stdin, stdout, fetchImpl: deps.fetchImpl });
+      return EXIT.OK;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+      return EXIT.SERVER;
     }
   }
 

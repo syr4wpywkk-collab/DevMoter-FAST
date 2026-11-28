@@ -59,16 +59,22 @@ public final class MainActivity extends Activity {
             if (raw == null || raw.length() > 1024) return null;
             URI u = new URI(raw.trim());
             String fragment = u.getRawFragment();
-            if (fragment == null || !fragment.matches("devmoter-pair=[A-Za-z0-9_-]{43}")) return null;
-            String base = validatedOrigin(raw.trim().substring(0, raw.trim().indexOf('#')));
-            return base == null ? null : base + "/#" + fragment;
+            if (fragment == null || !fragment.matches("devmoter-(pair|connect)=[A-Za-z0-9_-]{43}")) return null;
+            boolean hostLogin = fragment.startsWith("devmoter-connect=");
+            String root = raw.trim().substring(0, raw.trim().indexOf('#'));
+            if (hostLogin) {
+                if (!"/pair.html".equals(u.getRawPath()) || u.getRawQuery() != null || !root.endsWith("/pair.html")) return null;
+                root = root.substring(0, root.length() - "/pair.html".length());
+            }
+            String base = validatedOrigin(root);
+            return base == null ? null : base + (hostLogin ? "/pair.html#" : "/#") + fragment;
         } catch (Exception e) { return null; }
     }
 
     private void reviewPairing(String raw) {
         String link = pairingLink(raw);
         if (link == null) { showStatus("有効なDevMoter HTTPS接続リンクではありません。"); return; }
-        String next = link.substring(0, link.indexOf("/#"));
+        String next = link.substring(0, link.contains("/pair.html#") ? link.indexOf("/pair.html#") : link.indexOf("/#"));
         new AlertDialog.Builder(this).setTitle("接続先を確認")
             .setMessage(next + "\n信頼している自分のサーバーか確認してください。接続先変更時はWebセッションを消去します。")
             .setNegativeButton("キャンセル", null)
@@ -183,10 +189,11 @@ public final class MainActivity extends Activity {
 
     private void connectTo(String next, String link) {
         if (switching) return;
-        pendingPairing = link;
+        boolean hostLogin = link != null && link.contains("/pair.html#devmoter-connect=");
+        pendingPairing = hostLogin ? null : link;
         pairingDeadline = android.os.SystemClock.elapsedRealtime() + 300000L;
-        pairButton.setVisibility(link == null ? View.GONE : View.VISIBLE);
-        if (next.equals(origin)) { loadHome(); return; }
+        pairButton.setVisibility(pendingPairing == null ? View.GONE : View.VISIBLE);
+        if (next.equals(origin)) { loadConnection(link, hostLogin); return; }
         switching = true;
         destroyWebView();
         WebStorage.getInstance().deleteAllData();
@@ -197,8 +204,15 @@ public final class MainActivity extends Activity {
             getPreferences(MODE_PRIVATE).edit().putString("origin", origin).apply();
             newWebView();
             switching = false;
-            loadHome();
+            loadConnection(link, hostLogin);
         });
+    }
+
+    private void loadConnection(String link, boolean hostLogin) {
+        if (hostLogin && sameOrigin(Uri.parse(link))) {
+            status.setVisibility(View.GONE);
+            web.loadUrl(link);
+        } else loadHome();
     }
 
     @SuppressWarnings("deprecation")

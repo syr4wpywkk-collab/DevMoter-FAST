@@ -35,17 +35,24 @@ struct PairingLink {
     let origin: URL
     let url: URL
     let expiresAt: Date
+    var isHostLogin: Bool { url.path == "/pair.html" }
 
     static func parse(_ input: String) -> PairingLink? {
         let raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard raw.utf8.count <= 1024,
               var components = URLComponents(string: raw),
               let fragment = components.percentEncodedFragment,
-              fragment.range(of: "^devmoter-pair=[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else { return nil }
+              fragment.range(of: "^devmoter-(pair|connect)=[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else { return nil }
+        let hostLogin = fragment.hasPrefix("devmoter-connect=")
+        if hostLogin {
+            guard components.percentEncodedPath == "/pair.html" else { return nil }
+            components.path = "/"
+        }
         components.fragment = nil
         guard let base = components.url,
               let origin = ConnectionProfile.validatedOrigin(base.absoluteString),
               var link = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
+        if hostLogin { link.path = "/pair.html" }
         link.fragment = fragment
         guard let url = link.url else { return nil }
         return PairingLink(origin: origin, url: url, expiresAt: Date().addingTimeInterval(300))
@@ -102,7 +109,7 @@ struct ProfilesView: View {
                     SecureField("接続リンク（QRの内容）", text: $pairingInput)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     Button("接続リンクを確認") { let input = pairingInput; pairingInput = ""; reviewPairing(input) }
-                    Text("接続先を確認し、所有者ログイン後にペアリングを続けます。").font(.footnote)
+                    Text("ホスト接続QRなら、確認コードをターミナルで承認してサインインできます。従来のQRはログイン後に登録します。").font(.footnote)
                 }
                 Section("接続先を追加") {
                     TextField("プロファイル名", text: $name)
@@ -280,7 +287,7 @@ struct ServerView: View {
                 Text(error).font(.footnote).foregroundStyle(.red).padding()
             }
             if isLoading { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 4) }
-            if let pairing {
+            if let pairing, !pairing.isHostLogin {
                 HStack {
                     Text("ログイン後に信頼登録を続けてください。").font(.caption)
                     Spacer()
@@ -323,7 +330,11 @@ struct ServerWebView: UIViewRepresentable {
         view.uiDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true
         view.isInspectable = false
-        view.load(URLRequest(url: profile.origin))
+        if let pairing, pairing.isHostLogin, pairing.expiresAt > Date(), profile.matchesOrigin(pairing.url) {
+            view.load(URLRequest(url: pairing.url))
+        } else {
+            view.load(URLRequest(url: profile.origin))
+        }
         return view
     }
 
