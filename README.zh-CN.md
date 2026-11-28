@@ -2,6 +2,8 @@
 
 **把编程代理装进一个口袋大小的控制平面。📱**
 
+**iOS 应用（未签名 IPA）：** [下载 DevMoter.ipa](https://github.com/syr4wpywkk-collab/DevMoter-FAST/releases/download/ios-latest/DevMoter.ipa) — 请使用你自己的侧载工具签名并安装。应用通过二维码配对连接 PC 上的 DevMoter server。
+
 [![CI](https://github.com/syr4wpywkk-collab/DevMoter-FAST/actions/workflows/ci.yml/badge.svg)](https://github.com/syr4wpywkk-collab/DevMoter-FAST/actions/workflows/ci.yml)
 
 [English](./README.md) · [日本語](./README.ja.md) · **简体中文**
