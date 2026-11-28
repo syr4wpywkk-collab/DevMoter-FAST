@@ -37,10 +37,10 @@ export class HostAgentRuntime {
     this.connectEvents();
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
-        this.connectEvents();
         this.resume();
         return;
       }
+      // A background tab holds no stream: HTTP/1.1 allows only six per host (#772).
       if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
       this.events?.close();
@@ -133,6 +133,7 @@ export class HostAgentRuntime {
   // One request per return to the tab: another tab may have registered this device.
   private resume() {
     const wasBlocked = this.deviceBlocked;
+    if (!wasBlocked) this.connectEvents();
     void this.refresh().then(() => {
       if (!wasBlocked) return;
       this.deviceBlocked = false;
