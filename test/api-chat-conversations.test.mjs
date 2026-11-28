@@ -267,6 +267,26 @@ test("#349: while a reply is pending the send button is Stop and cancels only th
   assert.equal(send.getAttribute("aria-label"), "Send");
 });
 
+test("manual stop takes effect immediately and ignores a late provider response", async t => {
+  const ui = await harness(t);
+  const send = ui.root.querySelector("#apiSend");
+  const request = ui.submit("Stop before the provider answers");
+  await settle();
+  assert.equal(send.getAttribute("aria-label"), "Stop");
+
+  ui.root.querySelector("#apiForm").dispatchEvent(new ui.window.Event("submit", { bubbles: true, cancelable: true }));
+  await settle();
+
+  assert.equal(request.init.signal.aborted, true);
+  assert.equal(send.getAttribute("aria-label"), "Send", "stop is not blocked on provider settlement");
+  assert.equal(ui.root.querySelector("#apiStatus").textContent, "Stopped");
+
+  request.resolve({ message: { content: "LATE RESPONSE AFTER STOP" } });
+  await settle();
+  assert.ok(!ui.root.querySelector("#apiTranscript").textContent.includes("LATE RESPONSE AFTER STOP"));
+  assert.equal(ui.root.querySelectorAll(".api-message.assistant").length, 0);
+});
+
 test("API conversations restore raw messages and provider choices with safe Markdown and exact copy", async t => {
   const ui = await harness(t);
   const form = ui.root.querySelector("#apiForm");

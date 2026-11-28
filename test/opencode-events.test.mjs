@@ -29,6 +29,29 @@ test("normalizes current OpenCode message.part.updated events", () => {
   assert.equal(mergeOpenCodeStreamText("stale live text", event), "Hello");
 });
 
+test("normalizes the session id nested in a v1 message.part.updated part", () => {
+  // OpenCode 1.x emits { part, delta? }; the part itself carries sessionID.
+  // Without reading it, a delayed event from the previously selected session
+  // looks session-less and can render into the newly selected session.
+  const event = normalizeOpenCodeEvent({
+    type: "message.part.updated",
+    properties: {
+      part: {
+        id: "part-1",
+        sessionID: "session-1",
+        messageID: "message-1",
+        type: "text",
+        text: "Hello"
+      },
+      delta: "Hello"
+    }
+  });
+
+  assert.equal(event.sessionID, "session-1");
+  assert.equal(event.messageID, "message-1");
+  assert.equal(event.partID, "part-1");
+});
+
 test("normalizes current OpenCode message.part.delta events", () => {
   const event = normalizeOpenCodeEvent({
     type: "message.part.delta",
