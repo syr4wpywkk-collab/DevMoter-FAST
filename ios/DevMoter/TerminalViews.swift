@@ -16,6 +16,7 @@ struct TerminalTextView: UIViewRepresentable {
         view.backgroundColor = TerminalTheme.background
         view.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         view.alwaysBounceVertical = true
+        view.delegate = context.coordinator
         view.dataDetectorTypes = []
         view.accessibilityLabel = "ターミナル出力"
         return view
@@ -27,14 +28,20 @@ struct TerminalTextView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    final class Coordinator {
+    final class Coordinator: NSObject, UITextViewDelegate {
         private var generation = -1
         private var dropped = 0
         private var lengths: [Int] = []
 
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard scrollView.isTracking || scrollView.isDecelerating, let view = scrollView as? SizingTextView else { return }
+            view.noteUserScroll()
+        }
+
         func render(_ buffer: TerminalBuffer, into view: UITextView) {
             let storage = view.textStorage
-            let nearBottom = view.contentOffset.y + view.bounds.height >= view.contentSize.height - 48
+            let nearBottom = (view as? SizingTextView)?.followsTail
+                ?? (view.contentOffset.y + view.bounds.height >= view.contentSize.height - 48)
             storage.beginEditing()
             if generation != buffer.generation || buffer.dropped - dropped >= lengths.count {
                 storage.setAttributedString(NSAttributedString())
@@ -65,35 +72,55 @@ struct TerminalTextView: UIViewRepresentable {
             storage.endEditing()
             if nearBottom {
                 view.layoutIfNeeded()
-                let bottom = max(0, view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom)
-                view.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                (view as? SizingTextView)?.scrollToTail()
             }
         }
     }
 }
 
-/// Reports how many terminal cells fit so the PC's PTY wraps at the visible width.
+/// Reports how many terminal cells fit so the PC's PTY wraps at the visible width, and keeps
+/// the reading position (latest output, or where the user scrolled to) across rotation and
+/// keyboard changes.
 final class SizingTextView: UITextView {
     var onLayout: ((Int, Int) -> Void)?
+    private(set) var followsTail = true
+    private var anchor: Int?
+    private var lastSize = CGSize.zero
     private static let cell = ("M" as NSString).size(withAttributes: [.font: TerminalTheme.regular])
 
-    private var lastSize = CGSize.zero
+    func noteUserScroll() {
+        followsTail = contentOffset.y + bounds.height >= contentSize.height - 48
+        let top = CGPoint(x: textContainerInset.left, y: contentOffset.y + textContainerInset.top)
+        anchor = followsTail ? nil : closestPosition(to: top).map { offset(from: beginningOfDocument, to: $0) }
+    }
+
+    func scrollToTail() {
+        let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
+        setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+    }
 
     override func layoutSubviews() {
-        let resized = bounds.size != lastSize
-        let atBottom = contentOffset.y + lastSize.height >= contentSize.height - 48
         super.layoutSubviews()
-        lastSize = bounds.size
-        // Rotation or the keyboard resizes the view; keep following the latest output.
-        if resized, atBottom {
-            let bottom = max(-adjustedContentInset.top, contentSize.height - bounds.height + adjustedContentInset.bottom)
-            if contentOffset.y != bottom { setContentOffset(CGPoint(x: 0, y: bottom), animated: false) }
+        if bounds.size != lastSize {
+            lastSize = bounds.size
+            restorePosition()
         }
         let width = bounds.width - textContainerInset.left - textContainerInset.right - textContainer.lineFragmentPadding * 2
         let height = bounds.height - textContainerInset.top - textContainerInset.bottom
         guard width > 0, height > 0 else { return }
         let cols = Int(width / Self.cell.width), rows = Int(height / TerminalTheme.regular.lineHeight)
         MainActor.assumeIsolated { onLayout?(cols, rows) }
+    }
+
+    private func restorePosition() {
+        // TextKit 2 estimates unlaid-out text; lay it out so offsets match the new width.
+        if let layout = textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
+        if followsTail {
+            scrollToTail()
+        } else if let anchor, let position = position(from: beginningOfDocument, offset: anchor) {
+            let y = caretRect(for: position).minY - textContainerInset.top
+            setContentOffset(CGPoint(x: 0, y: max(-adjustedContentInset.top, y)), animated: false)
+        }
     }
 }
 
@@ -282,6 +309,10 @@ struct TerminalScreen: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
+            // iOS 26 can drop the inline title after rotation; draw it explicitly.
+            ToolbarItem(placement: .principal) {
+                Text(session.title).font(.headline).lineLimit(1).foregroundStyle(.white)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Menu("表示", systemImage: "ellipsis.circle") {
                     Toggle("全画面ターミナル（VT）", systemImage: "rectangle.inset.filled", isOn: $vt)
