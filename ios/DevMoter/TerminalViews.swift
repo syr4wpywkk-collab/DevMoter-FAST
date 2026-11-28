@@ -272,6 +272,7 @@ struct TerminalHomeView: View {
     let api: DevMoterAPI
     let onUnauthorized: () -> Void
     @State private var projects: [[String: Any]] = []
+    @State private var kept: [[String: Any]] = []
     @State private var persistent = false
     @State private var opening: String?
     @State private var error = ""
@@ -285,6 +286,23 @@ struct TerminalHomeView: View {
                     Toggle("tmuxで保持する", isOn: $persistent)
                 } footer: {
                     Text("保持するとアプリを閉じてもPC側でシェルが残ります。PCにtmuxが必要です。")
+                }
+                if !kept.isEmpty {
+                    Section("保持中のターミナル") {
+                        ForEach(kept.indices, id: \.self) { index in
+                            let item = kept[index]
+                            let id = JSON.string(item["id"]) ?? ""
+                            let title = (item["projectName"] as? String) ?? (item["name"] as? String) ?? "ターミナル"
+                            Button {
+                                Task { await reattach(id: id, title: title) }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(title).foregroundStyle(.primary)
+                                    Text((item["name"] as? String) ?? id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
                 }
                 Section("プロジェクトで開く") {
                     ForEach(projects.indices, id: \.self) { index in
@@ -315,12 +333,36 @@ struct TerminalHomeView: View {
             .navigationDestination(for: TerminalRoute.self) { TerminalScreen(session: $0.session) }
             .refreshable { await load() }
             .task { await load() }
+            .onChange(of: path) { old, new in
+                // A one-off shell closes when its screen is popped; tmux-kept ones stay for reattach.
+                for route in old where !new.contains(route) && !route.session.persistent {
+                    Task { await route.session.terminate() }
+                }
+                if new.count < old.count { Task { await load() } }
+            }
+        }
+    }
+
+    private func reattach(id: String, title: String) async {
+        do {
+            _ = try await api.post("/api/terminal/sessions/" + JSON.pathSegment(id) + "/claim", [:],
+                                   headers: ["x-devmoter-terminal-entry": "explicit"])
+            path.append(TerminalRoute(session: TerminalSession(api: api, id: id, title: title, token: nil, persistent: true)))
+        } catch let failure as APIError {
+            await load()
+            if failure.isUnauthorized { onUnauthorized() }
+            error = failure.message
+        } catch {
+            await load()
+            self.error = error.localizedDescription
         }
     }
 
     private func load() async {
         do {
             projects = JSON.list(try await api.cachedGet("/api/projects").json, key: "projects")
+            kept = JSON.list(try? await api.get("/api/terminal/sessions"), key: "sessions")
+                .filter { ($0["persistent"] as? Bool) == true && ($0["closed"] as? Bool) != true }
             error = ""
         } catch is CancellationError {
         } catch let failure as APIError {

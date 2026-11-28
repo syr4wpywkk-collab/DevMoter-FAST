@@ -11,6 +11,7 @@ final class TerminalSession: ObservableObject {
     let api: DevMoterAPI
     let id: String
     let title: String
+    let persistent: Bool
     private let token: String?
     @Published private(set) var phase = Phase.connecting
     @Published private(set) var revision = 0
@@ -24,11 +25,12 @@ final class TerminalSession: ObservableObject {
     private var size = (cols: 80, rows: 24)
     private var closedByUser = false
 
-    init(api: DevMoterAPI, id: String, title: String, token: String?) {
+    init(api: DevMoterAPI, id: String, title: String, token: String?, persistent: Bool) {
         self.api = api
         self.id = id
         self.title = title
         self.token = token
+        self.persistent = persistent
     }
 
     static func create(api: DevMoterAPI, projectId: String, persistent: Bool) async throws -> TerminalSession {
@@ -38,7 +40,7 @@ final class TerminalSession: ObservableObject {
             throw APIError(status: 0, message: "ターミナルを作成できませんでした。")
         }
         let name = (session["projectName"] as? String) ?? (session["name"] as? String) ?? "ターミナル"
-        return TerminalSession(api: api, id: id, title: name, token: created["token"] as? String)
+        return TerminalSession(api: api, id: id, title: name, token: created["token"] as? String, persistent: persistent)
     }
 
     private var base: String { "/api/terminal/sessions/" + JSON.pathSegment(id) }
