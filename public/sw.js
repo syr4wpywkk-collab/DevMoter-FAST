@@ -1,4 +1,4 @@
-const CACHE = "devmoter-fast-v22";
+const CACHE = "devmoter-fast-v23";
 const SHELL = ["/", "/manifest.webmanifest"];
 
 function isSameOriginUrl(url) {
@@ -42,7 +42,7 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (!isSameOriginUrl(url)) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/login.html" || url.pathname === "/login.js") return;
+  if (url.pathname.startsWith("/api/") || url.pathname === "/login.html" || url.pathname === "/login.js" || url.pathname === "/pair.html" || url.pathname === "/pair.js") return;
 
   event.respondWith(
     fetch(request, { cache: "no-store" })
