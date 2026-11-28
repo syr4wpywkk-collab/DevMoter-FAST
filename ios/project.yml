@@ -8,6 +8,8 @@ targets:
     type: application
     platform: iOS
     sources: [DevMoter]
+    dependencies:
+      - sdk: libsqlite3.tbd
     info:
       path: DevMoter/Info.plist
       properties:
@@ -15,6 +17,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.devmoter.fast.refresh]
+        CADisableMinimumFrameDurationOnPhone: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.devmoter.fast
