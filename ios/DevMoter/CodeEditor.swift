@@ -133,6 +133,7 @@ struct ProjectFilesView: View {
         var components = URLComponents()
         components.path = "/api/projects/\(JSON.pathSegment(projectId))/files"
         components.queryItems = [URLQueryItem(name: "path", value: path)]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.string ?? ""
     }
 
@@ -204,6 +205,7 @@ struct CodeFileView: View {
         var components = URLComponents()
         components.path = "/api/projects/\(JSON.pathSegment(projectId))/preview"
         components.queryItems = [URLQueryItem(name: "path", value: path)]
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.string ?? ""
     }
 
