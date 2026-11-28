@@ -331,7 +331,7 @@ struct TerminalHomeView: View {
             .overlay {
                 if projects.isEmpty && error.isEmpty { ContentUnavailableView("プロジェクトがありません", systemImage: "folder") }
             }
-            .offlineBanner()
+            .offlineBanner(root: true)
             .navigationTitle("ターミナル")
             .navigationDestination(for: TerminalRoute.self) { TerminalScreen(session: $0.session) }
             .refreshable { await load() }
