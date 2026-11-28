@@ -934,7 +934,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     if (status.hidden) return;
     const texts = [...page.querySelectorAll<HTMLElement>(".office-block")].map((el) => el.textContent || "");
     const cells = [...page.querySelectorAll<HTMLElement>(".office-locked td")].map((el) => el.textContent || "");
-    const chars = [...texts, ...cells].join("").replace(/\s/g, "").length;
+    const chars = [...[...texts, ...cells].join("").replace(/\s/g, "")].length;
     const paragraphs = texts.filter((text) => text.trim()).length;
     get("[data-status-chars]").textContent = t("office.status.chars", { count: chars.toLocaleString(localeTag()) });
     get("[data-status-paragraphs]").textContent = t("office.status.paragraphs", { count: paragraphs.toLocaleString(localeTag()) });
