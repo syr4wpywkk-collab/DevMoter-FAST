@@ -26,12 +26,13 @@ struct CodeTextView: UIViewRepresentable {
         let bar = KeyboardBarView(keys: BarKey.code)
         bar.onKey = { [weak view] key in
             switch key.action {
-            case .insert(let snippet): view?.insertText(snippet)
+            case .insert(let snippet): if view?.isEditable == true { view?.insertText(snippet) }
             case .dismiss: view?.resignFirstResponder()
             default: break
             }
         }
-        view.inputAccessoryView = bar
+        context.coordinator.bar = bar
+        view.inputAccessoryView = editable ? bar : nil
         view.text = text
         context.coordinator.highlight(view)
         return view
@@ -39,7 +40,11 @@ struct CodeTextView: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
-        view.isEditable = editable
+        if view.isEditable != editable {
+            view.isEditable = editable
+            view.inputAccessoryView = editable ? context.coordinator.bar : nil
+            view.reloadInputViews()
+        }
         if view.text != text {
             view.text = text
             context.coordinator.highlight(view)
@@ -50,6 +55,7 @@ struct CodeTextView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: CodeTextView
+        var bar: KeyboardBarView?
         private var pending: DispatchWorkItem?
         init(_ parent: CodeTextView) { self.parent = parent }
 
