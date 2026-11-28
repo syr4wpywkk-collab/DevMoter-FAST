@@ -546,7 +546,8 @@
   max-width: 794px;
   min-height: 1123px;
   margin: 0 auto;
-  padding: 96px;
+  /* 12% of the 794px sheet is the 96px margin; narrower sheets shrink it */
+  padding: clamp(24px, 12%, 96px);
   border: 1px solid var(--of-paper-line);
   border-radius: 2px;
   background: var(--of-paper);
