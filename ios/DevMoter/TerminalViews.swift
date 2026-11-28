@@ -108,7 +108,7 @@ final class SizingTextView: UITextView {
     func shiftAnchor(by delta: Int) {
         guard let current = anchor else { return }
         let shifted = current + delta
-        if shifted < 0 { resumeFollowing() } else { anchor = shifted }
+        anchor = max(0, shifted)
     }
 
     func scrollToTail() {
