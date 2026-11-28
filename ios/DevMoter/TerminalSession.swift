@@ -24,6 +24,7 @@ final class TerminalSession: ObservableObject {
 
     private var lastSeq = 0
     private var pending = ""
+    private var escapeTail = ""
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void, Never>?
     private var link: CADisplayLink?
@@ -170,12 +171,15 @@ final class TerminalSession: ObservableObject {
         vtSink?(bytes[...])
     }
 
+    // Output chunks can split an escape sequence, so the end of the previous chunk is searched too.
     private func trackAlternateScreen(_ chunk: String) {
-        guard chunk.contains("\u{1b}[?") else { return }
+        let text = escapeTail + chunk
+        escapeTail = String(text.suffix(7))
+        guard text.contains("\u{1b}[?") else { return }
         var latest: (String.Index, Bool)?
         for mode in ["1049", "1047", "47"] {
             for (suffix, on) in [("h", true), ("l", false)] {
-                if let range = chunk.range(of: "\u{1b}[?" + mode + suffix, options: .backwards),
+                if let range = text.range(of: "\u{1b}[?" + mode + suffix, options: .backwards),
                    latest == nil || range.lowerBound > latest!.0 {
                     latest = (range.lowerBound, on)
                 }
