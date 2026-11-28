@@ -17,6 +17,8 @@ struct ServerRootView: View {
                     Label("再ペアリングが必要です", systemImage: "qrcode")
                 } description: {
                     Text("PCで devmoter connect を実行し、ホーム画面からQRコードを読み取り直してください。")
+                } actions: {
+                    HomeButton().glassButton(prominent: true)
                 }
             } else {
                 TabView {
@@ -29,8 +31,6 @@ struct ServerRootView: View {
                 }
             }
         }
-        .navigationTitle(profile.name)
-        .navigationBarTitleDisplayMode(.inline)
         .task {
             Notifier.shared.requestAuthorization()
             while !Task.isCancelled && !signedOut {
@@ -47,6 +47,19 @@ struct ServerRootView: View {
     private func unauthorized() {
         api.signOut()
         signedOut = true
+    }
+}
+
+private struct HomeButton: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        Button("ホーム", systemImage: "house") { dismiss() }
+    }
+}
+
+private extension View {
+    func homeToolbar() -> some View {
+        toolbar { ToolbarItem(placement: .topBarLeading) { HomeButton() } }
     }
 }
 
@@ -111,6 +124,7 @@ struct SessionsView: View {
                 }
             }
             .navigationTitle("セッション")
+            .homeToolbar()
             .navigationDestination(for: SessionSummary.self) { ChatView(api: api, session: $0, onUnauthorized: onUnauthorized) }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -509,6 +523,7 @@ struct AgentRunsView: View {
                 }
             }
             .navigationTitle("エージェント")
+            .homeToolbar()
             .refreshable { await load() }
             .task {
                 while !Task.isCancelled {
@@ -592,6 +607,7 @@ struct HostView: View {
                 }
             }
             .navigationTitle("PC")
+            .homeToolbar()
             .refreshable { await load() }
             .task { await load() }
         }

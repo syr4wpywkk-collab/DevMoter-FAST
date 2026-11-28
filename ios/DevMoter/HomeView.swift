@@ -4,22 +4,26 @@ import AVFoundation
 
 struct HomeView: View {
     @EnvironmentObject private var store: ProfileStore
-    @State private var path: [ConnectionProfile] = []
+    @State private var openProfile: ConnectionProfile?
     @State private var showScanner = false
     @State private var pairing: PairingLink?
     @State private var connectedProfile: ConnectionProfile?
     @State private var error = ""
 
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             List {
                 if !store.profiles.isEmpty {
                     Section("接続済みのPC") {
                         ForEach(store.profiles) { profile in
-                            NavigationLink(value: profile) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(profile.name)
-                                    Text(profile.origin.absoluteString).font(.caption).foregroundStyle(.secondary)
+                            Button { Haptics.tap(); openProfile = profile } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(profile.name).foregroundStyle(.primary)
+                                        Text(profile.origin.absoluteString).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                                 }
                             }
                         }
@@ -53,7 +57,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("DevMoter")
-            .navigationDestination(for: ConnectionProfile.self) { ServerRootView(profile: $0) }
+            .fullScreenCover(item: $openProfile) { ServerRootView(profile: $0) }
             .sheet(isPresented: $showScanner) {
                 NavigationStack {
                     PairingScanner(onCode: { raw in
@@ -71,7 +75,7 @@ struct HomeView: View {
                 }
             }
             .sheet(item: $pairing, onDismiss: {
-                if let profile = connectedProfile { connectedProfile = nil; path = [profile] }
+                if let profile = connectedProfile { connectedProfile = nil; openProfile = profile }
             }) { link in
                 PairingView(link: link) { origin, cookies in
                     let profile = store.upsert(origin: origin)
