@@ -15,7 +15,12 @@ final class TerminalSession: ObservableObject {
     private let token: String?
     @Published private(set) var phase = Phase.connecting
     @Published private(set) var revision = 0
+    @Published private(set) var alternateScreen = false
     let buffer = TerminalBuffer()
+    /// Raw output kept so the VT view can rebuild the screen when it is opened mid-session.
+    private(set) var history: [UInt8] = []
+    var vtSink: ((ArraySlice<UInt8>) -> Void)?
+    private static let historyLimit = 512 * 1024
 
     private var lastSeq = 0
     private var pending = ""
@@ -150,7 +155,33 @@ final class TerminalSession: ObservableObject {
             pending = ""
         }
         buffer.feed(chunk)
+        record(Array(chunk.utf8))
+        trackAlternateScreen(chunk)
         revision &+= 1
+    }
+
+    private func record(_ bytes: [UInt8]) {
+        history.append(contentsOf: bytes)
+        if history.count > Self.historyLimit {
+            var cut = history.count - Self.historyLimit * 3 / 4
+            if let newline = history[cut...].firstIndex(of: 0x0a) { cut = newline + 1 }
+            history.removeSubrange(..<cut)
+        }
+        vtSink?(bytes[...])
+    }
+
+    private func trackAlternateScreen(_ chunk: String) {
+        guard chunk.contains("\u{1b}[?") else { return }
+        var latest: (String.Index, Bool)?
+        for mode in ["1049", "1047", "47"] {
+            for (suffix, on) in [("h", true), ("l", false)] {
+                if let range = chunk.range(of: "\u{1b}[?" + mode + suffix, options: .backwards),
+                   latest == nil || range.lowerBound > latest!.0 {
+                    latest = (range.lowerBound, on)
+                }
+            }
+        }
+        if let latest, latest.1 != alternateScreen { alternateScreen = latest.1 }
     }
 
     // MARK: Input

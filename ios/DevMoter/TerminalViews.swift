@@ -210,24 +210,28 @@ struct TerminalInputField: UIViewRepresentable {
 struct TerminalScreen: View {
     @StateObject var session: TerminalSession
     @AppStorage("terminal.metal") private var metal = false
+    @AppStorage("terminal.vt") private var vt = false
     @State private var keyMode = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 0) {
             Group {
-                if metal { MetalTerminalView(session: session) } else { TerminalTextView(session: session) }
+                if fullScreen { VTTerminalView(session: session) }
+                else if metal { MetalTerminalView(session: session) } else { TerminalTextView(session: session) }
             }
             .overlay(alignment: .top) { statusBanner }
-            Divider()
-            HStack(spacing: 8) {
-                Text(keyMode ? "⌨" : "$").font(.body.monospaced()).foregroundStyle(.secondary)
-                TerminalInputField(session: session, keyMode: $keyMode)
-                    .frame(height: 36)
+            if !fullScreen {
+                Divider()
+                HStack(spacing: 8) {
+                    Text(keyMode ? "⌨" : "$").font(.body.monospaced()).foregroundStyle(.secondary)
+                    TerminalInputField(session: session, keyMode: $keyMode)
+                        .frame(height: 36)
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 4)
+                .background(.bar)
             }
-            .padding(.horizontal)
-            .padding(.vertical, 4)
-            .background(.bar)
         }
         .offlineBanner()
         .navigationTitle(session.title)
@@ -236,8 +240,9 @@ struct TerminalScreen: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu("表示", systemImage: "ellipsis.circle") {
-                    Toggle("キー入力モード", systemImage: "keyboard", isOn: $keyMode)
-                    Toggle("Metal描画", systemImage: "cpu", isOn: $metal)
+                    Toggle("全画面ターミナル（VT）", systemImage: "rectangle.inset.filled", isOn: $vt)
+                    Toggle("キー入力モード", systemImage: "keyboard", isOn: $keyMode).disabled(fullScreen)
+                    Toggle("Metal描画", systemImage: "cpu", isOn: $metal).disabled(fullScreen)
                     Button("出力をコピー", systemImage: "doc.on.doc") { UIPasteboard.general.string = session.buffer.plainText }
                     Button("ターミナルを終了", systemImage: "xmark.octagon", role: .destructive) {
                         Task { await session.terminate(); dismiss() }
@@ -248,6 +253,9 @@ struct TerminalScreen: View {
         .onAppear { session.start() }
         .onDisappear { session.stop() }
     }
+
+    /// vim/top/less switch to the alternate screen; show them with full VT emulation.
+    private var fullScreen: Bool { vt || session.alternateScreen }
 
     @ViewBuilder
     private var statusBanner: some View {
