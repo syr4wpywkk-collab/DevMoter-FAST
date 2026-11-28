@@ -29,13 +29,14 @@ function joinItems(items) {
   return text;
 }
 async function extractText(data) {
-  const doc = await getDocument({
+  const loadingTask = getDocument({
     data,
     isEvalSupported: false,
     standardFontDataUrl,
     // Avoids requiring system font/canvas packages under Node.
     disableFontFace: true
-  }).promise;
+  });
+  const doc = await loadingTask.promise;
   try {
     const meta = await doc.getMetadata().catch(() => null);
     const info = meta?.info ?? {};
@@ -63,7 +64,7 @@ async function extractText(data) {
     }
     return { pageCount: doc.numPages, metadata, pages };
   } finally {
-    await doc.destroy();
+    await loadingTask.destroy();
   }
 }
 

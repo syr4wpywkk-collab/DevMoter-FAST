@@ -73,13 +73,14 @@ function joinItems(items: ExtractedItem[]): string {
 }
 
 export async function extractText(data: Uint8Array): Promise<ExtractResult> {
-  const doc = await getDocument({
+  const loadingTask = getDocument({
     data,
     isEvalSupported: false,
     standardFontDataUrl,
     // Avoids requiring system font/canvas packages under Node.
     disableFontFace: true,
-  }).promise;
+  });
+  const doc = await loadingTask.promise;
 
   try {
     const meta = await doc.getMetadata().catch(() => null);
@@ -114,6 +115,6 @@ export async function extractText(data: Uint8Array): Promise<ExtractResult> {
 
     return { pageCount: doc.numPages, metadata, pages };
   } finally {
-    await doc.destroy();
+    await loadingTask.destroy();
   }
 }
