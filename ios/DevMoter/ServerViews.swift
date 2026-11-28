@@ -144,6 +144,7 @@ struct SessionsView: View {
                 ChatView(api: api, session: session, onUnauthorized: onUnauthorized,
                          previous: neighbor(of: session, by: -1), next: neighbor(of: session, by: 1),
                          onSwitch: { path = [$0] })
+                .id(session.id)
             }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
