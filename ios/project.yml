@@ -20,4 +20,4 @@ targets:
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: Connect to your private DevMoter server.
         MARKETING_VERSION: '0.2.0'
         INFOPLIST_KEY_NSCameraUsageDescription: Scan a DevMoter connection QR code on your trusted server.
-        CURRENT_PROJECT_VERSION: '3'
+        CURRENT_PROJECT_VERSION: '4'
