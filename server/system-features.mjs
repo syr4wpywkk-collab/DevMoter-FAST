@@ -724,6 +724,7 @@ export function createSystemFeatures({
     isDeviceActive,
     isLocalBootstrapRequest,
     bootstrapDevice,
+    issueMobileLoginDevice: () => issueDevice("Paired mobile device"),
     listDevices,
     createPairing,
     claimPairing,
