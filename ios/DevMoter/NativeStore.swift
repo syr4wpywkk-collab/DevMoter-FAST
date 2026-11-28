@@ -83,6 +83,8 @@ extension DevMoterAPI {
     }
 
     func cached(_ path: String) -> Any? { ResponseCache.shared.load(profile: profile.id, key: path)?.json }
+
+    func updateCache(_ path: String, with json: Any) { ResponseCache.shared.store(json, profile: profile.id, key: path) }
 }
 
 /// Network path + server reachability, shown as an offline banner and used to resume streams.
