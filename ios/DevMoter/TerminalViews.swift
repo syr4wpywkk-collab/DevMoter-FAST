@@ -263,6 +263,7 @@ struct TerminalScreen: View {
                 .background(.bar)
             }
         }
+        .background(Color(uiColor: TerminalTheme.background).ignoresSafeArea())
         .offlineBanner()
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
