@@ -114,6 +114,10 @@ final class Connectivity: ObservableObject {
         DispatchQueue.main.async { if !self.serverReachable { self.serverReachable = true } }
     }
 
+    func serverDown() {
+        DispatchQueue.main.async { self.serverReachable = false }
+    }
+
     func failed(_ error: URLError) {
         guard Self.isTransient(error) else { return }
         DispatchQueue.main.async { self.serverReachable = false }
