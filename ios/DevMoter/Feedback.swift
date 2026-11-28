@@ -99,7 +99,7 @@ enum ActivityWatcher {
 
     /// "failed", "interrupted", or "" for a normal finish, read from the end of the session context.
     private static func sessionOutcome(_ api: DevMoterAPI, id: String) async -> String {
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id
+        let encoded = JSON.pathSegment(id)
         guard let context = try? await api.get("/api/opencode/session/\(encoded)/context") else { return "" }
         for item in JSON.list(context, key: "context").reversed() {
             switch item["type"] as? String {
