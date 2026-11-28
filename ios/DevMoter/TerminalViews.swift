@@ -229,6 +229,7 @@ struct TerminalScreen: View {
             .padding(.vertical, 4)
             .background(.bar)
         }
+        .offlineBanner()
         .navigationTitle(session.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
@@ -330,6 +331,7 @@ struct TerminalHomeView: View {
             .overlay {
                 if projects.isEmpty && error.isEmpty { ContentUnavailableView("プロジェクトがありません", systemImage: "folder") }
             }
+            .offlineBanner()
             .navigationTitle("ターミナル")
             .navigationDestination(for: TerminalRoute.self) { TerminalScreen(session: $0.session) }
             .refreshable { await load() }
