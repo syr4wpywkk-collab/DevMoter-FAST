@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { AcpAdapter, createAgentAdapterRegistry, normalizeAcpEnvPassthrough } from "./acp-adapter.mjs";
 import { errorMessage } from "./error-message.mjs";
+import { assertExternalBackendExecutionAllowed } from "./advanced-features.mjs";
+import { verificationExecutionPlan } from "./verification-sandbox.mjs";
 
 const execFileAsync = promisify(execFile);
 const TERMINAL = new Set(["completed", "failed", "cancelled", "canceled", "interrupted", "aborted"]);
@@ -24,6 +26,7 @@ const DANGEROUS_MCP_ENV_KEYS = new Set([
   "PROMPT_COMMAND"
 ]);
 const SECRET_KEY = /(secret|token|password|api[_-]?key|authorization|credential)/i;
+const MASKED_ENV_VALUE = "••••••••";
 const MAX_DIFF = 220000;
 const MAX_RULE = 65536;
 const MAX_SKILL = 65536;
@@ -178,6 +181,29 @@ export function maskSecrets(value) {
     out[key] = SECRET_KEY.test(key) && item ? "••••••••" : maskSecrets(item);
   }
   return out;
+}
+
+// All MCP environment values are private configuration, irrespective of their names.
+function maskMcpServer(server) {
+  return {
+    ...maskSecrets(server),
+    env: Object.fromEntries(Object.entries(server.env).map(([key, value]) => [
+      key, value === "" ? "" : MASKED_ENV_VALUE
+    ]))
+  };
+}
+
+function maskWorkflowSettings(settings) {
+  return {
+    ...maskSecrets(settings),
+    mcp: { servers: settings.mcp.servers.map(maskMcpServer) }
+  };
+}
+
+function restoreMcpEnvValue(key, value, existingEnv = {}) {
+  if (value !== MASKED_ENV_VALUE) return value;
+  if (!Object.hasOwn(existingEnv, key)) throw new Error("Masked MCP environment value has no saved value");
+  return existingEnv[key];
 }
 
 export function validateExtensionManifest(input) {
@@ -497,7 +523,7 @@ function adapterInventory(settings) {
   return createAgentAdapterRegistry(settings);
 }
 
-export function createDevWorkflowService({ homeDir, codex, projectResolver, configDir, pollMs = 700 }) {
+export function createDevWorkflowService({ homeDir, codex, projectResolver, configDir, pollMs = 700, sandboxEnv = process.env, sandboxSpawn, verificationRun = run }) {
   const settingsPath = join(configDir, "dev-workflows.json");
 
   async function readSettings() {
@@ -636,7 +662,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
       negotiation: negotiateAdapter(adapters, "", []),
       mcp: settings.mcp.servers
         .filter(server => server.scope === "global" || server.projectId === project.id)
-        .map(maskSecrets)
+        .map(maskMcpServer)
     };
   }
 
@@ -664,10 +690,24 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
         break;
       }
       const startedAt = Date.now();
+      let plan;
       try {
-        const result = await run(command.command, command.args, {
-          cwd: project.path,
-          timeoutMs: Math.max(1, Math.min(command.timeoutMs, remainingMs))
+        plan = await verificationExecutionPlan({
+          projectPath: project.path,
+          command: command.command,
+          args: command.args,
+          env: sandboxEnv,
+          spawn: sandboxSpawn
+        });
+        const executionBudget = deadline - Date.now();
+        if (executionBudget <= 0) {
+          timedOut = true;
+          break;
+        }
+        const result = await verificationRun(plan.command, plan.args, {
+          cwd: plan.cwd,
+          env: plan.env,
+          timeoutMs: Math.max(1, Math.min(command.timeoutMs, executionBudget))
         });
         const stdout = clip(result.stdout, 96000);
         const stderr = clip(result.stderr, 48000);
@@ -676,6 +716,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
           name: command.name,
           ok: true,
           exitCode: 0,
+          executionMode: plan.mode,
           durationMs: Date.now() - startedAt,
           stdout: stdout.text,
           stderr: stderr.text,
@@ -689,6 +730,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
           name: command.name,
           ok: false,
           exitCode: Number(error?.code) || 1,
+          executionMode: plan?.mode || "blocked",
           durationMs: Date.now() - startedAt,
           stdout: stdout.text,
           stderr: stderr.text,
@@ -707,6 +749,8 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
   }
 
   async function agentTurn({ prompt, cwd, model, readOnly, deadlineMs }) {
+    // Review and repair are external Codex execution paths, too.
+    assertExternalBackendExecutionAllowed("codex", { env: sandboxEnv, ...(sandboxSpawn ? { spawn: sandboxSpawn } : {}) });
     const params = cwd ? { cwd } : {};
     if (model) params.model = model;
     // Declining approvals alone does not stop writes the Codex sandbox already permits.
@@ -1073,7 +1117,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
     if (server.scope === "project" && server.projectId !== String(input.projectId || "")) {
       throw new Error("MCP server is outside the selected project scope");
     }
-    if (!server.enabled) return { ok: false, state: "disabled", server: maskSecrets(server) };
+    if (!server.enabled) return { ok: false, state: "disabled", server: maskMcpServer(server) };
 
     if (server.transport === "http") {
       try {
@@ -1087,14 +1131,14 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
           ok: response.status < 500,
           state: response.status < 500 ? "reachable" : "error",
           status: response.status,
-          server: maskSecrets(server)
+          server: maskMcpServer(server)
         };
       } catch (error) {
         return {
           ok: false,
           state: "error",
           error: errorMessage(error),
-          server: maskSecrets(server)
+          server: maskMcpServer(server)
         };
       }
     }
@@ -1105,14 +1149,14 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
         ok: true,
         state: "executable-found",
         executable: found.stdout.trim(),
-        server: maskSecrets(server)
+        server: maskMcpServer(server)
       };
     } catch (error) {
       return {
         ok: false,
         state: "missing",
         error: errorMessage(error),
-        server: maskSecrets(server)
+        server: maskMcpServer(server)
       };
     }
   }
@@ -1226,8 +1270,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
     if (plain(payload.env)) {
       merged.env = Object.assign({}, existing?.env || {});
       for (const [key, value] of Object.entries(payload.env)) {
-        if (value === "••••••••" && key in merged.env) continue;
-        merged.env[key] = value;
+        merged.env[key] = restoreMcpEnvValue(key, value, existing?.env);
       }
     }
 
@@ -1235,7 +1278,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
     if (existingIndex >= 0) settings.mcp.servers[existingIndex] = normalized;
     else settings.mcp.servers.push(normalized);
     await writeSettings(settings);
-    return { server: maskSecrets(normalized), created: existingIndex < 0 };
+    return { server: maskMcpServer(normalized), created: existingIndex < 0 };
   }
 
   async function setMcpEnabled(input) {
@@ -1245,7 +1288,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
     if (!server) throw new Error("MCP server not found");
     server.enabled = Boolean(input.enabled);
     await writeSettings(settings);
-    return { server: maskSecrets(server) };
+    return { server: maskMcpServer(server) };
   }
 
   async function removeMcpServer(input) {
@@ -1261,21 +1304,18 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
   return {
     async getSettings(options = {}) {
       const settings = await readSettings();
-      return options.masked === false ? settings : maskSecrets(settings);
+      return options.masked === false ? settings : maskWorkflowSettings(settings);
     },
     async updateSettings(value) {
       const current = await readSettings();
       const next = normalizeDevWorkflowSettings(deepMerge(current, value));
       for (const server of next.mcp.servers) {
         const existing = current.mcp.servers.find(item => item.id === server.id);
-        if (!existing || !plain(server.env) || !plain(existing.env)) continue;
         for (const [key, envValue] of Object.entries(server.env)) {
-          if (envValue === "••••••••" && key in existing.env) {
-            server.env[key] = existing.env[key];
-          }
+          server.env[key] = restoreMcpEnvValue(key, envValue, existing?.env);
         }
       }
-      return maskSecrets(await writeSettings(next));
+      return maskWorkflowSettings(await writeSettings(next));
     },
     capabilities,
     sessionContext,

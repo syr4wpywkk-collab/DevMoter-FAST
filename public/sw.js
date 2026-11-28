@@ -86,7 +86,7 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (!isSameOriginUrl(url)) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/login.html" || url.pathname === "/login.js") return;
+  if (url.pathname.startsWith("/api/") || url.pathname === "/login.html" || url.pathname === "/login.js" || url.pathname === "/pair.html" || url.pathname === "/pair.js") return;
 
   event.respondWith(networkFirst(request));
 });
