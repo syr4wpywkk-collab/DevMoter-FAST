@@ -12,8 +12,7 @@ struct VTTerminalView: UIViewRepresentable {
         view.nativeBackgroundColor = .black
         view.nativeForegroundColor = UIColor(white: 0.9, alpha: 1)
         view.terminalDelegate = context.coordinator
-        view.feed(byteArray: session.history[...])
-        session.vtSink = { [weak view] bytes in view?.feed(byteArray: bytes) }
+        context.coordinator.view = view
         DispatchQueue.main.async { _ = view.becomeFirstResponder() }
         return view
     }
@@ -32,13 +31,33 @@ struct VTTerminalView: UIViewRepresentable {
 
     final class Coordinator: NSObject, TerminalViewDelegate {
         var session: TerminalSession
+        weak var view: TerminalView?
+        private var replayed = false
+        private var replaying = false
         init(session: TerminalSession) { self.session = session }
 
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            MainActor.assumeIsolated { session.resize(cols: newCols, rows: newRows) }
+            MainActor.assumeIsolated {
+                session.resize(cols: newCols, rows: newRows)
+                if !replayed, newCols >= 20, newRows >= 5 { replayHistory() }
+            }
+        }
+
+        /// Rebuild the screen once the view has its real size, so wrapped history is not lost.
+        /// Replies to queries in old output (cursor position, device attributes) would land in
+        /// the current shell, so they are dropped while replaying.
+        @MainActor
+        private func replayHistory() {
+            guard let view else { return }
+            replayed = true
+            replaying = true
+            view.feed(byteArray: session.history[...])
+            replaying = false
+            session.vtSink = { [weak view] bytes in view?.feed(byteArray: bytes) }
         }
 
         func send(source: TerminalView, data: ArraySlice<UInt8>) {
+            guard !replaying else { return }
             let text = String(decoding: data, as: UTF8.self)
             MainActor.assumeIsolated { session.send(text) }
         }
