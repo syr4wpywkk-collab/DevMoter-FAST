@@ -205,6 +205,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
         <div class="office-toolbar" role="toolbar" aria-label="${esc(t("office.toolbarAria"))}" data-toolbar hidden>${tools}</div>
         <form class="office-link-form" data-link-form hidden><input type="url" inputmode="url" data-link-input placeholder="https://" aria-label="${esc(t("office.linkUrlAria"))}" autocomplete="off"><button type="submit">${esc(t("office.linkApply"))}</button><button type="button" data-link-remove>${esc(t("office.linkRemove"))}</button><button type="button" data-link-cancel>${esc(t("common.cancel"))}</button></form>
         <div class="office-scroll"><p class="office-note" data-note hidden></p><article class="office-page" data-page aria-label="${esc(t("office.bodyAria"))}" role="textbox" aria-multiline="true" spellcheck="true" hidden></article><div class="office-deck" data-deck hidden></div><div class="office-sheet" data-sheet hidden><div class="office-fbar"><span class="office-fbar-cell" data-fcell></span><input class="office-fbar-input" data-finput type="text" spellcheck="false" autocomplete="off" aria-label="${esc(t("office.formulaBarAria"))}"><button type="button" data-grid-save disabled>${esc(t("common.save"))}</button></div><div class="office-grid-scroll"><table class="office-grid" data-grid role="grid" aria-label="${esc(t("office.gridAria"))}"></table></div><div class="office-sheet-tabs" data-sheet-tabs role="tablist" aria-label="${esc(t("office.sheetTabsAria"))}"></div></div><section class="office-pdf" data-pdf aria-label="${esc(t("office.pdf.viewerAria"))}" hidden></section><div class="office-empty" data-empty data-empty-state="pick"><div class="office-empty-card"><div class="office-empty-icon" data-empty-icon aria-hidden="true" hidden>${ICONS.doc}</div><p class="office-empty-message" data-empty-message>${esc(t("office.emptyDocPrompt"))}</p><div class="office-empty-actions" data-empty-actions hidden><button type="button" class="office-primary" data-empty-new>${esc(t("office.createNew"))}</button><button type="button" data-empty-open>${esc(t("office.openFile"))}</button></div></div></div></div>
+        <footer class="office-status" data-status aria-label="${esc(t("office.statusAria"))}" hidden><span data-status-chars></span><span data-status-paragraphs></span></footer>
       </main>
       <aside class="office-ai" aria-label="${esc(t("office.tab.ai"))}">
         <h2>${esc(t("office.tab.ai"))}</h2>
@@ -927,6 +928,16 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   const availableProviders = () => providers.filter((p) => p.ready && p.models.length > 0);
   const selectedProvider = () => availableProviders().find((p) => p.id === provider.value);
   const aiReady = () => availableProviders().length > 0;
+  const renderStatus = () => {
+    const status = get("[data-status]");
+    status.hidden = page.hidden || !doc;
+    if (status.hidden) return;
+    const texts = [...page.querySelectorAll<HTMLElement>(".office-block")].map((el) => el.textContent || "");
+    const chars = texts.join("").replace(/\s/g, "").length;
+    const paragraphs = texts.filter((text) => text.trim()).length;
+    get("[data-status-chars]").textContent = t("office.status.chars", { count: chars.toLocaleString(localeTag()) });
+    get("[data-status-paragraphs]").textContent = t("office.status.paragraphs", { count: paragraphs.toLocaleString(localeTag()) });
+  };
   const controls = () => {
     get<HTMLButtonElement>("[data-new]").disabled = busy;
     get<HTMLButtonElement>("[data-upload-open]").disabled = busy;
@@ -948,6 +959,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     renderEmptyState();
     renderAiSetup();
     updateToolbar();
+    renderStatus();
   };
   root.querySelector("[data-toolbar]")!.addEventListener("pointerdown", (e) => {
     // keep the caret (and the iOS keyboard) in the page while tapping a tool
