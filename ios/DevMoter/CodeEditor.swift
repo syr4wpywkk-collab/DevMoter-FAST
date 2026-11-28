@@ -164,12 +164,16 @@ struct ProjectFilesView: View {
         .task { await load() }
     }
 
+    private static func entries(_ json: Any) -> [[String: Any]] {
+        JSON.list((json as? [String: Any])?["browser"], key: "entries")
+    }
+
     private func load() async {
         defer { loading = false }
-        if entries.isEmpty, let cached = api.cached(endpoint) { entries = JSON.list(cached, key: "entries") }
+        if entries.isEmpty, let cached = api.cached(endpoint) { entries = Self.entries(cached) }
         do {
             let result = try await api.cachedGet(endpoint)
-            entries = JSON.list(result.json, key: "entries")
+            entries = Self.entries(result.json)
             cachedAt = result.cachedAt
             error = ""
         } catch is CancellationError {
@@ -227,10 +231,10 @@ struct CodeFileView: View {
 
     private func load() async {
         defer { loaded = true }
-        if let cached = api.cached(endpoint) as? [String: Any] { apply(cached) }
+        if let cached = (api.cached(endpoint) as? [String: Any])?["preview"] as? [String: Any] { apply(cached) }
         do {
             let result = try await api.cachedGet(endpoint)
-            if let json = result.json as? [String: Any] { apply(json) }
+            if let json = (result.json as? [String: Any])?["preview"] as? [String: Any] { apply(json) }
             cachedAt = result.cachedAt
             error = ""
         } catch let failure as APIError {
