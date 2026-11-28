@@ -263,6 +263,10 @@ struct CodeFileView: View {
         do {
             try await api.put("/api/projects/\(JSON.pathSegment(projectId))/file", ["path": path, "content": text])
             saved = text
+            if var preview = (api.cached(endpoint) as? [String: Any])?["preview"] as? [String: Any] {
+                preview["content"] = text
+                api.updateCache(endpoint, with: ["preview": preview])
+            }
             Haptics.success()
         } catch let failure as APIError {
             Haptics.error()
