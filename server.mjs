@@ -33,6 +33,7 @@ import { installTerminalWebSocketEndpoint } from "./server/terminal-websocket.mj
 import { createProjectIndex } from "./server/project-index.mjs";
 import { createSafetyService } from "./server/safety.mjs";
 import { createSystemFeatures, deviceSessionCookie } from "./server/system-features.mjs";
+import { createMobileLoginHandler, configuredMobileOrigin } from "./server/mobile-login.mjs";
 import { createHostAdapter } from "./server/host/adapters.mjs";
 import { createAutomationApi, AUTOMATION_API_VERSION } from "./server/automation-api.mjs";
 import { createUploadRegistry } from "./server/upload-registry.mjs";
@@ -152,7 +153,9 @@ const DIST = fileURLToPath(new URL("./dist/", import.meta.url));
 // straight from public/: sign-in works before the first build, and in tests.
 const LOGIN_ASSETS = new Map([
   ["/login.html", fileURLToPath(new URL("./public/login.html", import.meta.url))],
-  ["/login.js", fileURLToPath(new URL("./public/login.js", import.meta.url))]
+  ["/login.js", fileURLToPath(new URL("./public/login.js", import.meta.url))],
+  ["/pair.html", fileURLToPath(new URL("./public/pair.html", import.meta.url))],
+  ["/pair.js", fileURLToPath(new URL("./public/pair.js", import.meta.url))]
 ]);
 const HOME_DIR = process.env.HOME || process.cwd();
 const UPLOAD_DIR = process.env.POCKET_UPLOAD_DIR || join(HOME_DIR, ".local", "state", "opencode-pocket", "uploads");
@@ -161,7 +164,9 @@ const externalAuth = new ExternalAuth({
   configDir: PROJECT_CONFIG_DIR,
   githubClientId: process.env.DEVMOTER_GITHUB_CLIENT_ID || "",
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
-  sessionTtlMs: AUTH_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000
+  sessionTtlMs: AUTH_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000,
+  pairedDeviceActive: id => systemFeatures.isDeviceActive(id),
+  pairedDeviceMatches: async (id, req) => (await systemFeatures.authenticate(req, { optional: true }))?.id === id
 });
 const oidcAuth = new OidcAuth({
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
@@ -346,6 +351,18 @@ const systemFeatures = createSystemFeatures({
     browserSocketTickets.revokeDevice(deviceId);
     browserAgentTokens.revokeDevice(deviceId);
     void advancedApi.remoteBrowser.stopDevice(deviceId);
+  }
+});
+const mobileLogin = createMobileLoginHandler({
+  origin: configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN),
+  enabled: !PASSKEY_REQUIRED && isLoopbackHost(HOST),
+  localRequest: req => systemFeatures.isLocalBootstrapRequest(req),
+  clientIp: createClientIpResolver({ trustedProxies: DEVMOTER_TRUSTED_PROXIES }),
+  readJson, json, jsonWithCookie,
+  issueSession: async req => {
+    const issued = await systemFeatures.issueMobileLoginDevice();
+    const session = await externalAuth.createSession(req, { provider: "paired-device", subject: issued.device.id, name: "Paired mobile device" }, { assurance: "paired-device" });
+    return [session.cookie, deviceSessionCookie(req, issued.token, undefined, { publicOrigin: DEVMOTER_PUBLIC_ORIGIN, trustedProxies: DEVMOTER_TRUSTED_PROXIES })];
   }
 });
 const toolsAiStore = createRunStore({ filePath: join(PROJECT_CONFIG_DIR, "tools-ai-runs.json") });
@@ -1022,6 +1039,7 @@ async function githubOpen(req, res) {
   const repo = String(payload?.repo || "");
   const branch = String(payload?.branch || "");
   const result = await openGithubRepo(HOME_DIR, await githubProjectsApi(), owner, repo, branch);
+  if (result?.path) for (const follow of openCodeEventFollowers) follow(result.path);
   json(res, 200, result);
 }
 
@@ -3279,6 +3297,8 @@ const server = http.createServer(async (req, res) => {
       req.basicAuthStatus = basic.status;
     }
 
+
+    if (await mobileLogin(req, res, url)) return;
 
     if (
       url.pathname.startsWith("/api/auth/") &&
