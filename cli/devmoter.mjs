@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { runBrowserMcp } from "./browser-mcp.mjs";
+import { issueTerminalPairing } from "./pairing-qr.mjs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ function usage() {
     "",
     "Usage:",
     "  devmoter status [--json]",
+    "  devmoter pair [--origin <https-origin>] [--device-token-file <path>]   (interactive mobile QR)",
     "  devmoter projects [--json]",
     "  devmoter open <project> [--browser] [--json]",
     "  devmoter sessions [--project <id|name>] [--agent <name>] [--status <state>] [--backend <name>] [--json]",
@@ -268,6 +270,22 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   } catch (error) {
     stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
     return EXIT.USAGE;
+  }
+
+  if (command === "pair") {
+    try {
+      if (positional.length || options.json || options["stream-json"]) throw new Error("pair requires an interactive terminal and does not support JSON output");
+      const deviceToken = options["device-token-file"] ? await readPasswordFile(String(options["device-token-file"])) : "";
+      await issueTerminalPairing({
+        baseUrl: options.url || env.DEVMOTER_URL || "http://127.0.0.1:8787",
+        publicOrigin: options.origin || env.DEVMOTER_PUBLIC_ORIGIN,
+        auth, deviceToken, stdout, fetchImpl: deps.fetchImpl
+      });
+      return EXIT.OK;
+    } catch (error) {
+      stderr.write((error instanceof Error ? error.message : String(error)) + "\n");
+      return EXIT.SERVER;
+    }
   }
 
   let client;
