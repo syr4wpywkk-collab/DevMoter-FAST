@@ -52,7 +52,7 @@ function json(body, status = 200) {
   });
 }
 
-function providerHarness({ provider = "google", claims = {}, tenant = "common", wrongSignature = false, publicOrigin = PUBLIC_ORIGIN, expectedRedirectOrigin = PUBLIC_ORIGIN } = {}) {
+function providerHarness({ provider = "microsoft", claims = {}, tenant = "common", wrongSignature = false, publicOrigin = PUBLIC_ORIGIN, expectedRedirectOrigin = PUBLIC_ORIGIN } = {}) {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const wrongSigningKey = wrongSignature ? generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey : privateKey;
   const publicJwk = publicKey.export({ format: "jwk" });
@@ -124,7 +124,7 @@ function providerHarness({ provider = "google", claims = {}, tenant = "common", 
   return { auth, clientId, fetchCalls, setNonce(value) { harnessNonce = value; } };
 }
 
-async function begin(harness, provider = "google", options = {}) {
+async function begin(harness, provider = "microsoft", options = {}) {
   const started = await harness.auth.start(request(), provider, options);
   const authorizationUrl = new URL(started.authorizationUrl);
   const state = authorizationUrl.searchParams.get("state");
@@ -147,7 +147,7 @@ function oidcOwnerResolver(external) {
   return (ownerId, id, host) => external.sessionById(ownerId, id, new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, ""));
 }
 
-test("Google start uses OIDC code flow, random state, nonce, S256 PKCE and browser binding", async () => {
+test("Microsoft start uses OIDC code flow, random state, nonce, S256 PKCE and browser binding", async () => {
   const harness = providerHarness();
   const flow = await begin(harness);
   const query = flow.authorizationUrl.searchParams;
@@ -163,48 +163,48 @@ test("Google start uses OIDC code flow, random state, nonce, S256 PKCE and brows
   assert.equal(harness.auth.flows.size, 1);
 });
 
-test("Google callback validates a signed identity and consumes the one-time flow", async () => {
+test("Microsoft callback validates a signed identity and consumes the one-time flow", async () => {
   const harness = providerHarness();
   const flow = await begin(harness);
-  const result = await harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${encodeURIComponent(flow.state)}&code=authorization-code`, "https://login.dev.test"));
+  const result = await harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${encodeURIComponent(flow.state)}&code=authorization-code`, "https://login.dev.test"));
   assert.equal(result.intent, "login");
-  assert.equal(result.identity.provider, "google");
+  assert.equal(result.identity.provider, "microsoft");
   assert.equal(result.identity.subject, "subject-42");
-  assert.equal(result.identity.issuer, GOOGLE_ISSUER);
+  assert.match(result.identity.issuer, /^https:\/\/login\.microsoftonline\.com\/[0-9a-f-]{36}\/v2\.0$/);
   assert.equal(result.identity.email, "owner@example.test");
   assert.match(result.clearCookie, /Max-Age=0/);
   assert.equal(JSON.stringify(result).includes("transient-access-token"), false);
-  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=again`, "https://login.dev.test")));
+  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=again`, "https://login.dev.test")));
 });
 
 test("state mismatch and missing browser binding reject OAuth callbacks before token exchange", async () => {
   const harness = providerHarness();
   const flow = await begin(harness);
-  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "google", new URL("/api/auth/google/callback?state=attacker&code=code", "https://login.dev.test")), error => error?.status === 400);
-  await assert.rejects(() => harness.auth.callback(request(), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 400);
+  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "microsoft", new URL("/api/auth/microsoft/callback?state=attacker&code=code", "https://login.dev.test")), error => error?.status === 400);
+  await assert.rejects(() => harness.auth.callback(request(), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 400);
   assert.equal(harness.fetchCalls.filter(call => call.url.endsWith("/token")).length, 0);
 });
 
 test("OIDC library rejects an ID token with wrong audience", async () => {
   const harness = providerHarness({ claims: { aud: "another-client" } });
   const flow = await begin(harness);
-  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401 && !String(error.message).includes("another-client"));
+  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401 && !String(error.message).includes("another-client"));
 });
 
 test("OIDC library rejects ID tokens with the wrong nonce or expired timestamp", async () => {
   const wrongNonce = providerHarness({ claims: { nonce: "attacker-nonce" } });
   const nonceFlow = await begin(wrongNonce);
-  await assert.rejects(() => wrongNonce.auth.callback(request(nonceFlow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${nonceFlow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
+  await assert.rejects(() => wrongNonce.auth.callback(request(nonceFlow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${nonceFlow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
 
   const expired = providerHarness({ claims: { extra: { exp: Math.floor(Date.now() / 1000) - 60 } } });
   const expiredFlow = await begin(expired);
-  await assert.rejects(() => expired.auth.callback(request(expiredFlow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${expiredFlow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
+  await assert.rejects(() => expired.auth.callback(request(expiredFlow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${expiredFlow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
 });
 
 test("OIDC ID-token signature is verified against issuer JWKS before identity is returned", async () => {
   const harness = providerHarness({ wrongSignature: true });
   const flow = await begin(harness);
-  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=code`, PUBLIC_ORIGIN)), error => error?.status === 401);
+  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=code`, PUBLIC_ORIGIN)), error => error?.status === 401);
   assert.ok(harness.fetchCalls.some(call => call.url.endsWith("/keys")), "issuer JWKS was fetched for signature verification");
 });
 
@@ -212,9 +212,9 @@ test("link intent captures and revalidates the same live owner session", async (
   let active = { id: "session-1", ownerId: "owner-1" };
   const harness = providerHarness();
   harness.auth.getOwnerSessionById = async (ownerId, sessionId) => active?.ownerId === ownerId && active?.id === sessionId ? active : null;
-  const flow = await begin(harness, "google", { intent: "link", ownerSession: { id: "session-1", ownerId: "owner-1" } });
+  const flow = await begin(harness, "microsoft", { intent: "link", ownerSession: { id: "session-1", ownerId: "owner-1" } });
   active = null;
-  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
+  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
   assert.equal(harness.fetchCalls.filter(call => call.url.endsWith("/token")).length, 0);
 });
 
@@ -228,15 +228,15 @@ test("successful account link result is bound to its owner and session and check
     if (String(url).endsWith("/token")) active = null;
     return response;
   };
-  const flow = await begin(harness, "google", { intent: "link", ownerSession: { id: "session-2", ownerId: "owner-2" } });
-  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
+  const flow = await begin(harness, "microsoft", { intent: "link", ownerSession: { id: "session-2", ownerId: "owner-2" } });
+  await assert.rejects(() => harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=code`, "https://login.dev.test")), error => error?.status === 401);
 });
 
 test("linked identity result carries the bound owner, session and host", async () => {
   const harness = providerHarness();
   harness.auth.getOwnerSessionById = async (ownerId, sessionId, host) => ({ id: sessionId, ownerId, host });
-  const flow = await begin(harness, "google", { intent: "link", ownerSession: { id: "session-3", ownerId: "owner-3" } });
-  const result = await harness.auth.callback(request(flow.cookieValue), "google", new URL(`/api/auth/google/callback?state=${flow.state}&code=code`, "https://login.dev.test"));
+  const flow = await begin(harness, "microsoft", { intent: "link", ownerSession: { id: "session-3", ownerId: "owner-3" } });
+  const result = await harness.auth.callback(request(flow.cookieValue), "microsoft", new URL(`/api/auth/microsoft/callback?state=${flow.state}&code=code`, "https://login.dev.test"));
   assert.equal(result.intent, "link");
   assert.equal(result.ownerId, "owner-3");
   assert.equal(result.sessionId, "session-3");
@@ -245,7 +245,7 @@ test("linked identity result carries the bound owner, session and host", async (
 
 test("unauthenticated link start is rejected", async () => {
   const harness = providerHarness();
-  await assert.rejects(() => harness.auth.start(request(), "google", { intent: "link" }), error => error?.status === 401);
+  await assert.rejects(() => harness.auth.start(request(), "microsoft", { intent: "link" }), error => error?.status === 401);
 });
 
 test("Microsoft common tenant uses tenant-specific issuer verification and returns verified tid", async () => {
@@ -272,8 +272,8 @@ test("Microsoft invalid tid and wrong issuer are rejected", async () => {
 });
 
 test("external hosts require explicit public origin and forwarded headers are ignored", async () => {
-  const auth = new OidcAuth({ googleClientId: "id", googleClientSecret: "secret" });
-  await assert.rejects(() => auth.start({ headers: { host: "evil.test", "x-forwarded-host": "login.dev.test", "x-forwarded-proto": "https" }, socket: { remoteAddress: "10.0.0.5" } }, "google"), error => error?.status === 503);
+  const auth = new OidcAuth({ microsoftClientId: "id", microsoftClientSecret: "secret" });
+  await assert.rejects(() => auth.start({ headers: { host: "evil.test", "x-forwarded-host": "login.dev.test", "x-forwarded-proto": "https" }, socket: { remoteAddress: "10.0.0.5" } }, "microsoft"), error => error?.status === 503);
 });
 
 test("flow registry expires stale flows and enforces a bounded size", async () => {
@@ -287,12 +287,12 @@ test("flow registry expires stale flows and enforces a bounded size", async () =
   harness.auth.cleanup();
   assert.equal(harness.auth.flows.size, 0);
   for (let index = 0; index < 129; index += 1) {
-    await harness.auth.start(request(), "google");
+    await harness.auth.start(request(), "microsoft");
   }
   assert.equal(harness.auth.flows.size, 128);
 });
 
-test("Google and Microsoft OIDC link and login use one persistent DevMoter owner session", async t => {
+test("Microsoft OIDC link and login use one persistent DevMoter owner session", async t => {
   const configDir = await mkdtemp(join(tmpdir(), "devmoter-oidc-owner-"));
   t.after(() => rm(configDir, { recursive: true, force: true }));
   const recovery = { username: "devmoter", password: "correct-horse-battery-staple" };
@@ -304,7 +304,7 @@ test("Google and Microsoft OIDC link and login use one persistent DevMoter owner
   let previousMicrosoftHarness = null;
   let previousMicrosoftLogin = null;
 
-  for (const provider of ["google", "microsoft"]) {
+  for (const provider of ["microsoft"]) {
     const harness = providerHarness({ provider, tenant: "common" });
     harness.auth.getOwnerSessionById = oidcOwnerResolver(ownerAuth);
     assert.ok(await ownerAuth.sessionById(ownerId, ownerSession.id, "login.dev.test"));
@@ -387,25 +387,25 @@ test("unbound and wrong provider identities cannot log in or become linked impli
   const ownerAuth = new ExternalAuth({ configDir, publicOrigin: PUBLIC_ORIGIN });
   const local = await ownerAuth.localLogin(request(), recovery, recovery);
   const ownerSession = { id: local.session.id, ownerId: local.session.ownerId };
-  const harness = providerHarness({ provider: "google", claims: { subject: "unbound-subject" } });
+  const harness = providerHarness({ provider: "microsoft", claims: { subject: "unbound-subject" } });
   harness.auth.getOwnerSessionById = oidcOwnerResolver(ownerAuth);
 
   // A login ceremony may produce a real, verified OIDC identity, but only link intent plus an
   // active owner session can add it to the registry.
-  const unboundFlow = await begin(harness, "google");
-  const unboundResult = await callback(harness, "google", unboundFlow);
+  const unboundFlow = await begin(harness, "microsoft");
+  const unboundResult = await callback(harness, "microsoft", unboundFlow);
   await assert.rejects(() => ownerAuth.acceptOidc(request(), unboundResult), error => error?.status === 403);
-  assert.equal((await ownerAuth.load()).providers.google, null);
+  assert.equal((await ownerAuth.load()).providers.microsoft, null);
 
-  const linkedFlow = await begin(harness, "google", { intent: "link", ownerSession });
-  const linkedResult = await callback(harness, "google", linkedFlow);
+  const linkedFlow = await begin(harness, "microsoft", { intent: "link", ownerSession });
+  const linkedResult = await callback(harness, "microsoft", linkedFlow);
   await ownerAuth.acceptOidc(request(cookiePair(local.cookie)), linkedResult);
 
-  const wrongIdentity = providerHarness({ provider: "google", claims: { subject: "somebody-else" } });
-  const wrongFlow = await begin(wrongIdentity, "google");
-  const wrongResult = await callback(wrongIdentity, "google", wrongFlow);
+  const wrongIdentity = providerHarness({ provider: "microsoft", claims: { subject: "somebody-else" } });
+  const wrongFlow = await begin(wrongIdentity, "microsoft");
+  const wrongResult = await callback(wrongIdentity, "microsoft", wrongFlow);
   await assert.rejects(() => ownerAuth.acceptOidc(request(), wrongResult), error => error?.status === 403);
-  assert.equal((await ownerAuth.load()).providers.google.subject, "unbound-subject");
+  assert.equal((await ownerAuth.load()).providers.microsoft.subject, "unbound-subject");
 });
 
 test("trustedOrigin allowlist matrix covers public origin, loopback, lookalikes, and socket checks", () => {
@@ -534,9 +534,9 @@ test("OidcAuth allows flows on both public origin and loopback while keeping hos
     headers: { host: "localhost:8787", ...(cookie ? { cookie } : {}) },
     socket: { remoteAddress: "127.0.0.1" }
   });
-  const localStart = await localHarness.auth.start(localReq(), "google");
+  const localStart = await localHarness.auth.start(localReq(), "microsoft");
   const localAuthUrl = new URL(localStart.authorizationUrl);
-  assert.equal(localAuthUrl.searchParams.get("redirect_uri"), `${localOrigin}/api/auth/google/callback`);
+  assert.equal(localAuthUrl.searchParams.get("redirect_uri"), `${localOrigin}/api/auth/microsoft/callback`);
   assert.equal(/;\s*Secure(?:;|$)/i.test(localStart.setCookie), false);
   localHarness.setNonce(localAuthUrl.searchParams.get("nonce"));
   const localCookie = cookiePair(localStart.setCookie);
@@ -546,34 +546,34 @@ test("OidcAuth allows flows on both public origin and loopback while keeping hos
   await assert.rejects(
     () => localHarness.auth.callback(
       { headers: { host: "login.dev.test", cookie: localCookie }, socket: { remoteAddress: "10.0.0.5" } },
-      "google",
-      new URL(`/api/auth/google/callback?state=${encodeURIComponent(localState)}&code=code`, PUBLIC_ORIGIN)
+      "microsoft",
+      new URL(`/api/auth/microsoft/callback?state=${encodeURIComponent(localState)}&code=code`, PUBLIC_ORIGIN)
     ),
     error => error?.status === 400
   );
 
   // Loopback flow still enforces browser-binding cookie before token exchange.
-  const localBindingFlow = await localHarness.auth.start(localReq(), "google");
+  const localBindingFlow = await localHarness.auth.start(localReq(), "microsoft");
   const localBindingUrl = new URL(localBindingFlow.authorizationUrl);
   await assert.rejects(
     () => localHarness.auth.callback(
       localReq(),
-      "google",
-      new URL(`/api/auth/google/callback?state=${encodeURIComponent(localBindingUrl.searchParams.get("state"))}&code=code`, localOrigin)
+      "microsoft",
+      new URL(`/api/auth/microsoft/callback?state=${encodeURIComponent(localBindingUrl.searchParams.get("state"))}&code=code`, localOrigin)
     ),
     error => error?.status === 400
   );
 
   // Fresh flow on localhost completes end-to-end on localhost even when publicOrigin is configured.
-  const localFlow2 = await localHarness.auth.start(localReq(), "google");
+  const localFlow2 = await localHarness.auth.start(localReq(), "microsoft");
   const localAuthUrl2 = new URL(localFlow2.authorizationUrl);
   localHarness.setNonce(localAuthUrl2.searchParams.get("nonce"));
   const localResult = await localHarness.auth.callback(
     localReq(cookiePair(localFlow2.setCookie)),
-    "google",
-    new URL(`/api/auth/google/callback?state=${encodeURIComponent(localAuthUrl2.searchParams.get("state"))}&code=code`, localOrigin)
+    "microsoft",
+    new URL(`/api/auth/microsoft/callback?state=${encodeURIComponent(localAuthUrl2.searchParams.get("state"))}&code=code`, localOrigin)
   );
-  assert.equal(localResult.identity.provider, "google");
+  assert.equal(localResult.identity.provider, "microsoft");
   assert.equal(localResult.identity.subject, "subject-42");
 
   // Flow on the configured public origin also completes when Host matches (even over a non-loopback proxy hop).
@@ -582,32 +582,32 @@ test("OidcAuth allows flows on both public origin and loopback while keeping hos
     headers: { host: "login.dev.test", ...(cookie ? { cookie } : {}) },
     socket: { remoteAddress: "10.0.0.5" }
   });
-  const publicStart = await publicHarness.auth.start(remotePublicReq(), "google");
+  const publicStart = await publicHarness.auth.start(remotePublicReq(), "microsoft");
   const publicAuthUrl = new URL(publicStart.authorizationUrl);
-  assert.equal(publicAuthUrl.searchParams.get("redirect_uri"), `${PUBLIC_ORIGIN}/api/auth/google/callback`);
+  assert.equal(publicAuthUrl.searchParams.get("redirect_uri"), `${PUBLIC_ORIGIN}/api/auth/microsoft/callback`);
   assert.match(publicStart.setCookie, /;\s*Secure(?:;|$)/);
   publicHarness.setNonce(publicAuthUrl.searchParams.get("nonce"));
   const publicResult = await publicHarness.auth.callback(
     remotePublicReq(cookiePair(publicStart.setCookie)),
-    "google",
-    new URL(`/api/auth/google/callback?state=${encodeURIComponent(publicAuthUrl.searchParams.get("state"))}&code=code`, PUBLIC_ORIGIN)
+    "microsoft",
+    new URL(`/api/auth/microsoft/callback?state=${encodeURIComponent(publicAuthUrl.searchParams.get("state"))}&code=code`, PUBLIC_ORIGIN)
   );
-  assert.equal(publicResult.identity.provider, "google");
+  assert.equal(publicResult.identity.provider, "microsoft");
   assert.equal(publicResult.identity.subject, "subject-42");
 
   // Starting or calling back with a lookalike host or spoofed forwarded host is rejected with 503.
   await assert.rejects(
     () => publicHarness.auth.start(
       { headers: { host: "login.dev.test.evil.test", "x-forwarded-host": "login.dev.test" }, socket: { remoteAddress: "127.0.0.1" } },
-      "google"
+      "microsoft"
     ),
     error => error?.status === 503
   );
   await assert.rejects(
     () => publicHarness.auth.callback(
       { headers: { host: "login.dev.test.evil.test", "x-forwarded-host": "login.dev.test" }, socket: { remoteAddress: "127.0.0.1" } },
-      "google",
-      new URL("/api/auth/google/callback?state=any&code=code", PUBLIC_ORIGIN)
+      "microsoft",
+      new URL("/api/auth/microsoft/callback?state=any&code=code", PUBLIC_ORIGIN)
     ),
     error => error?.status === 503
   );
