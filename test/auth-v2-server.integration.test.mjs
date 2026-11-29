@@ -461,6 +461,14 @@ test("local recovery works from the PC's loopback page when a public HTTPS origi
     assert.equal(login.status, 200);
     const status = await (await fetch(`${origin}/api/auth/status`)).json();
     assert.equal(status.mobileQrLogin, true);
+    const githubLink = await fetch(`${origin}/api/auth/github/start`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", cookie: cookieFrom(login) },
+      body: JSON.stringify({ intent: "link" })
+    });
+    assert.notEqual((await githubLink.json()).error, "Cross-origin mutation rejected", "the GitHub link after recovery is not blocked by the public origin");
+    const logout = await fetch(`${origin}/api/auth/logout`, { method: "POST", headers: { origin, "content-type": "application/json", cookie: cookieFrom(login) }, body: "{}" });
+    assert.equal(logout.status, 200);
     const crossOrigin = await fetch(`${origin}/api/auth/local/login`, {
       method: "POST",
       headers: { origin: "https://attacker.example", "content-type": "application/json" },
