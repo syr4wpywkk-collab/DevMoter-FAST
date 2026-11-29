@@ -35,6 +35,7 @@ import { createProjectIndex } from "./server/project-index.mjs";
 import { createSafetyService } from "./server/safety.mjs";
 import { createSystemFeatures, deviceSessionCookie } from "./server/system-features.mjs";
 import { createMobileLoginHandler, configuredMobileOrigin } from "./server/mobile-login.mjs";
+import { createAuthAudit } from "./server/auth-audit.mjs";
 import { createHostAdapter } from "./server/host/adapters.mjs";
 import { createAutomationApi, AUTOMATION_API_VERSION } from "./server/automation-api.mjs";
 import { createUploadRegistry } from "./server/upload-registry.mjs";
@@ -352,6 +353,18 @@ const systemFeatures = createSystemFeatures({
     void advancedApi.remoteBrowser.stopDevice(deviceId);
   }
 });
+let authAuditErrorLogged = false;
+const authAudit = createAuthAudit({
+  url: process.env.DEVMOTER_BASE_URL || "",
+  apiKey: process.env.DEVMOTER_BASE_API_KEY || "",
+  database: process.env.DEVMOTER_BASE_DATABASE || "app",
+  onError: error => {
+    if (authAuditErrorLogged) return;
+    authAuditErrorLogged = true;
+    console.error("Sign-in history could not reach DevMoter Base", redactLog(errorMessage(error)));
+  }
+});
+const auditSignIn = (req, method, outcome) => { void authAudit.record({ method, outcome, local: systemFeatures.isLocalBootstrapRequest(req) }); };
 const MOBILE_QR_LOGIN = Boolean(!PASSKEY_REQUIRED && isLoopbackHost(HOST) && configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN));
 const mobileLogin = createMobileLoginHandler({
   origin: configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN),
@@ -362,6 +375,7 @@ const mobileLogin = createMobileLoginHandler({
   issueSession: async req => {
     const issued = await systemFeatures.issueMobileLoginDevice();
     const session = await externalAuth.createSession(req, { provider: "paired-device", subject: issued.device.id, name: "Paired mobile device" }, { assurance: "paired-device" });
+    auditSignIn(req, "paired-device", "success");
     return [session.cookie, deviceSessionCookie(req, issued.token, undefined, { publicOrigin: DEVMOTER_PUBLIC_ORIGIN, trustedProxies: DEVMOTER_TRUSTED_PROXIES })];
   }
 });
@@ -1555,6 +1569,7 @@ async function externalAuthRoute(req, res, url) {
       const result = await oidcAuth.callback(req, callback[1], url);
       res.setHeader("set-cookie", result.clearCookie);
       const session = await externalAuth.acceptOidc(req, result);
+      auditSignIn(req, callback[1], "success");
       res.writeHead(302, { "location": "/login.html?signin=success", "cache-control": "no-store", "set-cookie": [session.cookie, result.clearCookie] });
       res.end(); return true;
     }
@@ -1570,6 +1585,7 @@ async function externalAuthRoute(req, res, url) {
         String(payload?.password ?? "")
       );
       if (decision.status === "locked") {
+        auditSignIn(req, "local", "locked");
         res.writeHead(429, {
           "content-type": "application/json; charset=utf-8",
           "cache-control": "no-store",
@@ -1579,9 +1595,11 @@ async function externalAuthRoute(req, res, url) {
         return true;
       }
       if (decision.status !== "ok") {
+        auditSignIn(req, "local", "failure");
         throw Object.assign(new Error("Invalid recovery username or password"), { status: 401 });
       }
       const result = await externalAuth.localLogin(req, payload, AUTH_CONFIG);
+      auditSignIn(req, "local", "success");
       jsonWithCookie(res, 200, { ok: true, identity: result.identity }, result.cookie); return true;
     }
     if (req.method === "GET" && url.pathname === "/api/auth/account") {
@@ -1592,7 +1610,8 @@ async function externalAuthRoute(req, res, url) {
       const status = await authStatus(req);
       json(res, 200, { ownerId, providers: Object.fromEntries(["github", "microsoft"].map(provider => [provider, { ...status.providers[provider], identity: state.providers[provider] }])),
         passkey: { available: pk.enabled, credentialCount: pk.credentialCount }, localRecovery: true,
-        sessions: await externalAuth.sessions.list({ ownerId, currentToken: externalAuth.token(req) }) }); return true;
+        sessions: await externalAuth.sessions.list({ ownerId, currentToken: externalAuth.token(req) }),
+        signInHistory: await authAudit.history() }); return true;
     }
     const start = url.pathname.match(/^\/api\/auth\/(github|microsoft)\/start$/);
     if (req.method === "POST" && start) {
@@ -1629,7 +1648,10 @@ async function externalAuthRoute(req, res, url) {
       jsonWithCookie(res, 200, { authorizationUrl: result.authorizationUrl }, result.setCookie); return true;
     }
     if (req.method === "POST" && url.pathname === "/api/auth/github/poll") {
-      const result = await externalAuth.pollGithub(req, (await readJson(req, 64 * 1024))?.flowId);
+      let result;
+      try { result = await externalAuth.pollGithub(req, (await readJson(req, 64 * 1024))?.flowId); }
+      catch (error) { auditSignIn(req, "github", "failure"); throw error; }
+      if (result.status === "complete") auditSignIn(req, "github", "success");
       const { cookie: cookies, ...payload } = result;
       if (cookies) jsonWithCookie(res, 200, payload, cookies); else json(res, 200, payload);
       return true;
@@ -1665,6 +1687,7 @@ async function externalAuthRoute(req, res, url) {
     json(res, 404, { error: "Unknown authentication endpoint" });
   } catch (error) {
     if (callback) {
+      auditSignIn(req, callback[1], "failure");
       if (error.clearCookie) res.setHeader("set-cookie", error.clearCookie);
       res.writeHead(302, { location: `/login.html?auth_error=${callback[1]}`, "cache-control": "no-store" }); res.end();
     } else {
@@ -1699,7 +1722,10 @@ async function passkeyRoute(req, res, url) {
       return true;
     }
     if (req.method === "POST" && url.pathname === "/api/auth/passkey/login/verify") {
-      const result = await passkeys.verifyLogin(req, await readJson(req, 256 * 1024));
+      let result;
+      try { result = await passkeys.verifyLogin(req, await readJson(req, 256 * 1024)); }
+      catch (error) { auditSignIn(req, "passkey", "failure"); throw error; }
+      auditSignIn(req, "passkey", "success");
       res.setHeader("set-cookie", result.cookie);
       json(res, 200, { ok: true });
       return true;

@@ -422,6 +422,20 @@ export function mountSettingsPanel() {
       '</div>';
   }
 
+  function renderSignInHistory(history: Json | undefined) {
+    if (!history?.enabled) return `<div class="devmoter-settings-empty">${escapeHtml(t("settings.account.historyDisabled"))}</div>`;
+    if (!history.available) return `<div class="devmoter-settings-empty">${escapeHtml(t("settings.account.historyUnavailable"))}</div>`;
+    const events = Array.isArray(history.events) ? history.events : [];
+    const summary = `<div class="devmoter-settings-device"><span><strong>${escapeHtml(t("settings.account.historySummary", { failures: Number(history.last24h?.failures || 0), locks: Number(history.last24h?.locks || 0) }))}</strong></span></div>`;
+    if (!events.length) return summary + `<div class="devmoter-settings-empty">${escapeHtml(t("settings.account.historyEmpty"))}</div>`;
+    return summary + events.map((event: Json) => {
+      const outcome = ["success", "failure", "locked"].includes(event.outcome) ? event.outcome : "failure";
+      return '<div class="devmoter-settings-device"><span><strong>' +
+        escapeHtml(t(`settings.account.historyOutcome.${outcome}`) + " · " + String(event.method || "")) +
+        '</strong><small>' + escapeHtml(formatDateTime(event.at) + " · " + t(event.source === "local" ? "settings.account.historySourceLocal" : "settings.account.historySourceRemote")) +
+        '</small></span></div>';
+    }).join("");
+  }
   function renderSessions(sessions: Json[]) {
     if (!sessions.length) return `<div class="devmoter-settings-empty">${escapeHtml(t("settings.account.noSessions"))}</div>`;
     return sessions.map(session => {
@@ -482,6 +496,7 @@ export function mountSettingsPanel() {
       <section class="devmoter-settings-section"><h2>${escapeHtml(t("settings.account.sessionsHeading"))}</h2><div class="devmoter-settings-card">${renderSessions(sessions)}</div>
         ${sessions.some((session: Json) => !session.current) ? `<div class="devmoter-settings-actions"><button type="button" data-action="account:revoke-others">${escapeHtml(t("settings.account.revokeOthers"))}</button></div>` : ""}
       </section>
+      <section class="devmoter-settings-section"><h2>${escapeHtml(t("settings.account.historyHeading"))}</h2><div class="devmoter-settings-card">${renderSignInHistory(accountData?.signInHistory)}</div></section>
       <div class="devmoter-settings-card devmoter-settings-logout-card">
         ${row("logout", t("settings.root.logout"), { action: "logout", danger: true })}
       </div>

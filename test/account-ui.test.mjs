@@ -47,6 +47,7 @@ function harness({ githubLinked = true } = {}) {
       },
       passkey: { available: true },
       localRecovery: true,
+      signInHistory: { enabled: true, available: true, last24h: { failures: 2, locks: 1 }, events: [{ at: Date.parse("2026-01-03T00:00:00Z"), method: "local", outcome: "locked", source: "remote" }] },
       sessions: [
         { id: "current-session", current: true, provider: "github", host: "devmoter.example", createdAt: Date.parse("2026-01-01T00:00:00Z"), lastUsedAt: Date.parse("2026-01-02T00:00:00Z"), expiresAt: Date.parse("2026-02-01T00:00:00Z") },
         { id: "old-session", current: false, provider: "github", identity: { login: "old-device" }, host: "old.example", createdAt: "2025-01-01T00:00:00Z", lastUsedAt: "2025-01-02T00:00:00Z", expiresAt: "2025-02-01T00:00:00Z" }
@@ -100,6 +101,9 @@ test("account page shows configured sign-in methods, recovery, passkey and safe 
     assert.match(scroll.textContent, /パスキー/);
     assert.match(scroll.textContent, /ローカル復旧/);
     assert.match(scroll.textContent, /old.example/);
+    assert.match(scroll.textContent, /サインイン履歴/);
+    assert.match(scroll.textContent, /失敗 2 回、ロック 1 回/);
+    assert.match(scroll.textContent, /ロック · local/);
     assert.ok(scroll.textContent.includes(jaI18n.formatDateTime("2026-01-01T00:00:00Z")));
     // A provider this host cannot use offers its setup guide as a button, not a disabled connect button.
     assert.equal(scroll.querySelector('[data-action="account:connect"][data-provider="microsoft"]'), null);
