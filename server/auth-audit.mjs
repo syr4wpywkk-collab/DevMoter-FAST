@@ -61,11 +61,14 @@ export function createAuthAudit({ url = "", apiKey = "", database = "app", fetch
         await ensureTable();
         const since = now() - DAY_MS;
         // Separate queries: Base leaves out the result of a statement that returned no rows.
-        const events = (await query(`SELECT at, method, outcome, source FROM ${TABLE} ORDER BY id DESC LIMIT ?1`, [Math.max(1, Math.min(100, Number(limit) || 20))]))?.results?.[0];
+        const recent = (await query(`SELECT id, at, method, outcome, source FROM ${TABLE} ORDER BY id DESC LIMIT ?1`, [Math.max(1, Math.min(100, Number(limit) || 20))]))?.results?.[0]?.rows || [];
+        // Remote failures can fill the recent list, so this PC's failures and lockouts are always added.
+        const local = (await query(`SELECT id, at, method, outcome, source FROM ${TABLE} WHERE source = 'local' AND outcome != 'success' ORDER BY id DESC LIMIT 10`))?.results?.[0]?.rows || [];
+        const rows = [...new Map([...recent, ...local].map(row => [Number(row.id), row])).values()].sort((a, b) => Number(b.id) - Number(a.id));
         const totals = (await query(`SELECT COUNT(CASE WHEN outcome = 'failure' THEN 1 END) AS failures, COUNT(CASE WHEN outcome = 'locked' THEN 1 END) AS locks FROM ${TABLE} WHERE at >= ?1`, [since]))?.results?.[0];
         return {
           enabled: true, available: true,
-          events: (events?.rows || []).map(row => ({ at: Number(row.at), method: String(row.method), outcome: String(row.outcome), source: String(row.source) })),
+          events: rows.map(row => ({ at: Number(row.at), method: String(row.method), outcome: String(row.outcome), source: String(row.source) })),
           last24h: { failures: Number(totals?.rows?.[0]?.failures || 0), locks: Number(totals?.rows?.[0]?.locks || 0) }
         };
       } catch (error) { onError(error); return { enabled: true, available: false }; }

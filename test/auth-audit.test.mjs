@@ -77,3 +77,14 @@ test("Base being down never throws and reports the history as unavailable", asyn
   assert.equal(errors.length, 2);
   assert.deepEqual(await createAuthAudit().history(), { enabled: false });
 });
+
+test("this PC's lockouts stay in the list even when remote failures fill the recent rows", async () => {
+  const remote = Array.from({ length: 20 }, (_, i) => ({ id: 100 - i, at: 100 - i, method: "passkey", outcome: "failure", source: "remote" }));
+  const base = fakeBase(({ sql }) => sql.startsWith("CREATE") ? { results: [] }
+    : sql.includes("source = 'local'") ? { results: [{ rows: [{ id: 3, at: 3, method: "local", outcome: "locked", source: "local" }] }] }
+    : sql.includes("ORDER BY") ? { results: [{ rows: remote }] }
+    : { results: [{ rows: [{ failures: 20, locks: 1 }] }] });
+  const history = await createAuthAudit({ url: "http://127.0.0.1:8790", fetchImpl: base.fetchImpl }).history();
+  assert.equal(history.events.length, 21);
+  assert.deepEqual(history.events.at(-1), { at: 3, method: "local", outcome: "locked", source: "local" });
+});
