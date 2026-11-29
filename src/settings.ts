@@ -410,7 +410,7 @@ export function mountSettingsPanel() {
     wireRows();
   }
 
-  function providerButton(provider: "github" | "google" | "microsoft", label: string, configured: boolean, linked: boolean, identity: Json | null = {}) {
+  function providerButton(provider: "github" | "microsoft", label: string, configured: boolean, linked: boolean, identity: Json | null = {}) {
     const displayIdentity = identity?.login || identity?.email || identity?.name || t("settings.account.connected");
     return '<div class="devmoter-settings-device"><span><strong>' + escapeHtml(label) + '</strong><small>' +
       (linked ? escapeHtml(displayIdentity) : configured ? escapeHtml(t("settings.account.notConnected")) : escapeHtml(t("settings.account.unavailableHost"))) +
@@ -459,7 +459,6 @@ export function mountSettingsPanel() {
     const providers = accountData?.providers || {};
     const sessions = Array.isArray(accountData?.sessions) ? accountData.sessions : [];
     const providerRows = providerButton("github", "GitHub", Boolean(providers.github?.configured), Boolean(providers.github?.linked), providers.github?.identity) +
-      providerButton("google", "Google", Boolean(providers.google?.configured), Boolean(providers.google?.linked), providers.google?.identity) +
       providerButton("microsoft", "Microsoft", Boolean(providers.microsoft?.configured), Boolean(providers.microsoft?.linked), providers.microsoft?.identity);
     const passkey = accountData?.passkey || {};
     const ownerId = String(accountData?.ownerId || "");

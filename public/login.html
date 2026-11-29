@@ -35,6 +35,7 @@
     input { padding:0 12px; border:1px solid #c9d4ce; background:#ffffff; color:#1a211d; }
     input:focus { outline:3px solid #255f5344; border-color:#255f53; }
     .recovery { margin-top:12px; }
+    .hint { margin:12px 0 4px; color:#435049; font-size:13px; line-height:1.45; }
     .message { min-height:20px; margin:14px 2px 0; color:#435049; font-size:13px; line-height:1.45; text-align:center; }
     .message.error { color:#b42318; }.message.ok { color:#1f6e4a; }
     .device { margin-top:14px; padding:14px; border:1px solid #d6dfda; border-radius:13px; background:#f4f6f4; }
@@ -61,7 +62,7 @@
       .divider::before,.divider::after { background-color:#36403b; }
       details { border-color:#36403b; }
       summary,label { color:#cad6d0; } input,.code,.lang-select { color:#ecefed; background:#29312d; border-color:#424e48; }
-      .device { background:#1e2521; border-color:#3a443f; }.device p,.message { color:#b2beb8; }
+      .device { background:#1e2521; border-color:#3a443f; }.device p,.message,.hint { color:#b2beb8; }
       .message.error { color:#ee958e; }.message.ok { color:#81c995; }
     }
     @media(max-width:340px) { body { padding-left:12px; padding-right:12px; } .card { padding:14px; } }
@@ -85,10 +86,18 @@
         <div class="device-actions"><a id="verifyLink" class="action" target="_blank" rel="noopener noreferrer" data-i18n="openGithub">Open GitHub</a><button id="copyCode" class="copy" type="button" data-i18n="copyCode">Copy code</button></div>
       </div>
       <div id="otherOptionsDivider" class="divider" data-i18n="otherOptions">Other options</div>
-      <details id="recovery"><summary id="recoverySummary" data-i18n="useLocalRecovery">Use local recovery</summary>
-        <label for="username" data-i18n="usernameLabel">Username</label><input id="username" autocomplete="username" value="devmoter" />
-        <label for="password" data-i18n="recoveryPasswordLabel">Recovery password</label><input id="password" type="password" autocomplete="current-password" />
-        <button id="localLogin" class="recovery" type="button" data-i18n="continueRecovery">Continue with recovery</button>
+      <div id="mobileQr" class="device" hidden><p data-i18n="mobileQrPrompt">On a phone, sign in with a QR code: run devmoter mobile-login on the PC and scan the code it shows.</p></div>
+      <div id="passkeyOffer" class="device" hidden>
+        <p data-i18n="passkeyOfferPrompt">Sign in faster next time with a Passkey on this device.</p>
+        <div class="device-actions"><button id="registerPasskey" class="primary" type="button" data-i18n="registerPasskey">Register Passkey</button><button id="skipPasskey" class="copy" type="button" data-i18n="notNow">Not now</button></div>
+      </div>
+      <details id="recovery"><summary id="recoverySummary" data-i18n="useLocalRecovery">Can't sign in?</summary>
+        <form id="recoveryForm">
+          <label for="username" data-i18n="usernameLabel">Username</label><input id="username" name="username" autocomplete="username" value="devmoter" />
+          <label for="password" data-i18n="recoveryPasswordLabel">Recovery password</label><input id="password" name="password" type="password" autocomplete="current-password" />
+          <button id="localLogin" class="recovery" type="submit" data-i18n="continueRecovery">Continue with recovery</button>
+        </form>
+        <p id="recoveryRemote" class="hint" data-i18n="recoveryRemoteOnly" hidden>Local recovery works only on the PC that runs DevMoter. Open DevMoter on that PC at 127.0.0.1.</p>
       </details>
       <p id="message" class="message" role="status" aria-live="polite"></p>
     </section>

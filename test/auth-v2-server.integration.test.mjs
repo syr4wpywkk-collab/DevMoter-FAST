@@ -14,7 +14,6 @@ const recoveryPassword = "auth-v2-recovery-fixture-123";
 const recovery = { username: "devmoter", password: recoveryPassword };
 const providerEnv = {
   DEVMOTER_GOOGLE_CLIENT_ID: "google-test-client-id",
-  DEVMOTER_GOOGLE_CLIENT_SECRET: "google-test-client-secret",
   DEVMOTER_MICROSOFT_CLIENT_ID: "microsoft-test-client-id",
   DEVMOTER_MICROSOFT_CLIENT_SECRET: "microsoft-test-client-secret",
   DEVMOTER_MICROSOFT_TENANT: "common"
@@ -218,9 +217,10 @@ test("public auth status and passkey login routes preserve auth, origin, and pro
     assert.equal(statusResponse.status, 200);
     const status = await statusResponse.json();
     assert.equal(status.authenticated, false);
-    assert.equal(status.providers.google.configured, true);
+    assert.equal(status.providers.google, undefined, "Google sign-in was removed");
+    assert.deepEqual(status.localRecovery, { available: true, username: "devmoter" });
+    assert.equal(status.passkeySuggested, false);
     assert.equal(status.providers.microsoft.configured, true);
-    assert.equal(JSON.stringify(status).includes(providerEnv.DEVMOTER_GOOGLE_CLIENT_SECRET), false);
     assert.equal(JSON.stringify(status).includes(providerEnv.DEVMOTER_MICROSOFT_CLIENT_SECRET), false);
 
     const passkeyStatus = await fetch(`${origin}/api/auth/passkey/status`);
@@ -232,19 +232,27 @@ test("public auth status and passkey login routes preserve auth, origin, and pro
     });
     assert.equal(passkeyLoginOptions.status, 400, "no credential should produce an ordinary ceremony error, not auth 401");
 
-    const unboundLogin = await fetch(`${origin}/api/auth/google/start`, {
+    const googleLogin = await fetch(`${origin}/api/auth/google/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify({ intent: "login" })
     });
-    assert.equal(unboundLogin.status, 403);
+    assert.equal(googleLogin.status, 404);
+    const remoteRecovery = await fetch(`${origin}/api/auth/local/login`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", "x-forwarded-for": "203.0.113.7" },
+      body: JSON.stringify(recovery)
+    });
+    assert.equal(remoteRecovery.status, 403, "local recovery is refused for proxied (remote) requests");
+    const remoteStatus = await (await fetch(`${origin}/api/auth/status`, { headers: { "x-forwarded-for": "203.0.113.7" } })).json();
+    assert.deepEqual(remoteStatus.localRecovery, { available: false });
     const unboundMicrosoftLogin = await fetch(`${origin}/api/auth/microsoft/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify({ intent: "login" })
     });
     assert.equal(unboundMicrosoftLogin.status, 403);
-    const unauthenticatedLink = await fetch(`${origin}/api/auth/google/start`, {
+    const unauthenticatedLink = await fetch(`${origin}/api/auth/microsoft/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify({ intent: "link" })
