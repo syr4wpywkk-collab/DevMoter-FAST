@@ -17,17 +17,16 @@ function makeDom(status, search = "") {
   return dom;
 }
 
-test("login screen renders configured providers and makes an available passkey primary", async t => {
+test("login screen makes GitHub the primary method and offers a registered passkey next", async t => {
   const dom = makeDom({ authenticated: false, providers: {
     passkey: { configured: true, linked: true, available: true },
     github: { configured: true, linked: true, available: true },
-    google: { configured: true, linked: true, available: true },
     microsoft: { configured: false, linked: false, available: false }
   } });
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
   const buttons = [...dom.window.document.querySelectorAll("#providers button")];
-  assert.deepEqual(buttons.map(button => button.dataset.provider), ["passkey", "github", "google"]);
+  assert.deepEqual(buttons.map(button => button.dataset.provider), ["github", "passkey"]);
   assert.equal(buttons[0].classList.contains("primary"), true);
   assert.equal(dom.window.document.querySelector("#recovery").open, false);
   assert.equal(dom.window.document.querySelector("#providers").textContent.includes("Coming soon"), false);
@@ -37,7 +36,7 @@ test("login screen renders configured providers and makes an available passkey p
 test("configured but unlinked methods stay off the login screen and open recovery", async t => {
   const dom = makeDom({ authenticated: false, providers: {
     passkey: { available: false }, github: { configured: true, linked: false },
-    google: { configured: true, linked: false }, microsoft: { configured: true, linked: false }
+    microsoft: { configured: true, linked: false }
   } });
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -51,7 +50,7 @@ test("configured but unlinked methods stay off the login screen and open recover
 test("only linked OAuth methods are offered next to each other", async t => {
   const dom = makeDom({ authenticated: false, providers: {
     passkey: { available: false }, github: { configured: true, linked: true },
-    google: { configured: true, linked: false }, microsoft: { configured: false, linked: false }
+    microsoft: { configured: false, linked: false }
   } });
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -63,7 +62,7 @@ test("only linked OAuth methods are offered next to each other", async t => {
 
 test("OAuth success query cannot bypass an outstanding Passkey check", async t => {
   const dom = makeDom({ authenticated: false, stepUpRequired: true, providers: {
-    passkey: { available: true }, google: { configured: true, linked: true }
+    passkey: { available: true }, microsoft: { configured: true, linked: true }
   } }, "?signin=success");
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -75,7 +74,7 @@ test("OAuth success query cannot bypass an outstanding Passkey check", async t =
 test("local recovery sign-in that still needs a Passkey stays on login and offers only the Passkey check", async t => {
   const dom = new JSDOM(source, { url: "https://devmoter.test/login.html", runScripts: "outside-only", pretendToBeVisual: true });
   t.after(() => dom.window.close());
-  const providers = { passkey: { available: true }, github: { configured: true, linked: true }, google: { configured: true, linked: true } };
+  const providers = { passkey: { available: true }, github: { configured: true, linked: true }, microsoft: { configured: true, linked: true } };
   const requests = [];
   let signedIn = false;
   dom.window.fetch = async (path, init = {}) => {
@@ -105,7 +104,7 @@ test("local recovery sign-in that still needs a Passkey stays on login and offer
 
 test("login screen hides all unconfigured providers and opens recovery", async t => {
   const dom = makeDom({ authenticated: false, providers: {
-    passkey: { available: false }, github: { configured: false }, google: { configured: false }, microsoft: { configured: false }
+    passkey: { available: false }, github: { configured: false }, microsoft: { configured: false }
   } });
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -126,4 +125,77 @@ test("recovery and responsive/accessibility UI avoid setup secrets and horizonta
   assert.match(source, /:focus-visible/);
   assert.match(source, /min-height:\s*48px/);
   assert.match(source, /max-width:\s*340px/);
+});
+
+test("remote desktop browsers see recovery only as a pointer to the PC", async t => {
+  const dom = makeDom({ authenticated: false, localRecovery: { available: false }, providers: {
+    passkey: { available: false }, github: { configured: true, linked: false }
+  } });
+  t.after(() => dom.window.close());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#recovery").open, true);
+  assert.equal(document.querySelector("#recoveryForm").hidden, true);
+  assert.equal(document.querySelector("#recoveryRemote").hidden, false);
+  assert.match(document.querySelector("#message").textContent, /only on the PC/);
+});
+
+test("local recovery uses the configured username and its summary reads as a fallback", async t => {
+  const dom = makeDom({ authenticated: false, localRecovery: { available: true, username: "owner" }, providers: {
+    passkey: { available: false }, github: { configured: true, linked: true }
+  } });
+  t.after(() => dom.window.close());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.equal(document.querySelector("#username").value, "owner");
+  assert.equal(document.querySelector("#recoveryForm").hidden, false);
+  assert.equal(document.querySelector("#recoverySummary").textContent, "Can't sign in?");
+});
+
+test("phones away from the PC are told to sign in with the QR code only", async t => {
+  const dom = new JSDOM(source, { url: "https://devmoter.test/login.html", runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  dom.window.matchMedia = query => ({ matches: query === "(pointer: coarse)" });
+  dom.window.fetch = async () => ({ ok: true, async json() { return { authenticated: false, localRecovery: { available: false }, providers: {
+    passkey: { available: true }, github: { configured: true, linked: true }
+  } }; } });
+  dom.window.eval(scriptSource);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.equal(document.querySelectorAll("#providers button").length, 0);
+  assert.equal(document.querySelector("#mobileQr").hidden, false);
+  assert.equal(document.querySelector("#recovery").hidden, true);
+});
+
+test("a suggested passkey is offered after sign-in instead of redirecting, and Not now remembers the choice", async t => {
+  const dom = new JSDOM(source, { url: "https://devmoter.test/login.html", runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  dom.window.PublicKeyCredential = function PublicKeyCredential() {};
+  dom.window.fetch = async () => ({ ok: true, async json() { return { authenticated: true, passkeySuggested: true, providers: { passkey: { available: true } } }; } });
+  const redirects = [];
+  dom.window.__redirects = redirects;
+  dom.window.eval(scriptSource.replace(/location\.replace\(/g, "__redirect(").replace(/^/, "const __redirect = target => window.__redirects.push(target);\n"));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.deepEqual(redirects, []);
+  assert.equal(document.querySelector("#passkeyOffer").hidden, false);
+  document.querySelector("#skipPasskey").click();
+  assert.deepEqual(redirects, ["/"]);
+  assert.equal(dom.window.localStorage.getItem("devmoter-passkey-offer-skipped"), "1");
+});
+
+test("a locked recovery attempt says how long to wait", async t => {
+  const dom = new JSDOM(source, { url: "https://devmoter.test/login.html", runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  dom.window.fetch = async path => path === "/api/auth/local/login"
+    ? { ok: false, status: 429, headers: { get: name => name === "retry-after" ? "600" : null }, async json() { return { error: "Too many authentication attempts. Try again later." }; } }
+    : { ok: true, async json() { return { authenticated: false, providers: { github: { configured: true, linked: true } } }; } };
+  dom.window.eval(scriptSource);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const document = dom.window.document;
+  document.querySelector("#password").value = "recovery-secret";
+  document.querySelector("#localLogin").click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.match(document.querySelector("#message").textContent, /Try again in 10 min/);
 });

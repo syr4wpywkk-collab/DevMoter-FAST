@@ -11,7 +11,7 @@
         copied: "Copied",
         copyCodeManual: "Select and copy the code above.",
         otherOptions: "Other options",
-        useLocalRecovery: "Use local recovery",
+        useLocalRecovery: "Can't sign in?",
         setupRecoverySummary: "Set up a sign-in method with local recovery",
         usernameLabel: "Username",
         recoveryPasswordLabel: "Recovery password",
@@ -20,12 +20,16 @@
         passkey: "Continue with a passkey",
         verifyPasskey: "Verify with Passkey",
         github: "Continue with GitHub",
-        google: "Continue with Google",
         microsoft: "Continue with Microsoft",
         providerNamePasskey: "Passkey",
         stepUpRequired: "This host requires an additional Passkey check.",
         noProvidersRecovery: "Use local recovery to sign in and set up a sign-in method.",
-        oauthErrGoogle: "Google sign-in could not be completed.",
+        recoveryRemoteOnly: "Local recovery works only on the PC that runs DevMoter. Open DevMoter on that PC at 127.0.0.1.",
+        mobileQrPrompt: "On a phone, sign in with a QR code: run devmoter mobile-login on the PC and scan the code it shows.",
+        passkeyOfferPrompt: "Sign in faster next time with a Passkey on this device.",
+        registerPasskey: "Register Passkey",
+        notNow: "Not now",
+        errLocked: "Too many attempts. Try again in {minutes} min.",
         oauthErrMicrosoft: "Microsoft sign-in could not be completed.",
         oauthErrUnlinked: "That account is not connected to this DevMoter owner.",
         oauthErrExpired: "That sign-in link expired. Please try again.",
@@ -59,7 +63,7 @@
         copied: "コピーしました",
         copyCodeManual: "上のコードを選択してコピーしてください。",
         otherOptions: "その他の方法",
-        useLocalRecovery: "ローカル復旧を使う",
+        useLocalRecovery: "ログインできないとき",
         setupRecoverySummary: "ローカル復旧でサインイン方法を設定",
         usernameLabel: "ユーザー名",
         recoveryPasswordLabel: "復旧パスワード",
@@ -68,12 +72,16 @@
         passkey: "パスキーで続ける",
         verifyPasskey: "パスキーで確認",
         github: "GitHub で続ける",
-        google: "Google で続ける",
         microsoft: "Microsoft で続ける",
         providerNamePasskey: "パスキー",
         stepUpRequired: "このホストでは追加のパスキー確認が必要です。",
         noProvidersRecovery: "ローカル復旧でサインインして、サインイン方法を設定してください。",
-        oauthErrGoogle: "Google サインインを完了できませんでした。",
+        recoveryRemoteOnly: "ローカル復旧は DevMoter を動かしている PC でだけ使えます。その PC で 127.0.0.1 から DevMoter を開いてください。",
+        mobileQrPrompt: "スマホは QR コードでサインインします。PC で devmoter mobile-login を実行し、表示された QR を読み取ってください。",
+        passkeyOfferPrompt: "次回からこの端末の Passkey ですぐにサインインできます。",
+        registerPasskey: "Passkey を登録",
+        notNow: "あとで",
+        errLocked: "試行回数が多すぎます。{minutes} 分後にもう一度お試しください。",
         oauthErrMicrosoft: "Microsoft サインインを完了できませんでした。",
         oauthErrUnlinked: "そのアカウントはこの DevMoter 所有者に連携されていません。",
         oauthErrExpired: "サインインリンクの有効期限が切れました。もう一度お試しください。",
@@ -107,7 +115,7 @@
         copied: "已复制",
         copyCodeManual: "请选中并复制上方的代码。",
         otherOptions: "其他选项",
-        useLocalRecovery: "使用本地恢复登录",
+        useLocalRecovery: "无法登录？",
         setupRecoverySummary: "使用本地恢复设置登录方式",
         usernameLabel: "用户名",
         recoveryPasswordLabel: "恢复密码",
@@ -116,12 +124,16 @@
         passkey: "使用通行密钥继续",
         verifyPasskey: "使用通行密钥验证",
         github: "使用 GitHub 继续",
-        google: "使用 Google 继续",
         microsoft: "使用 Microsoft 继续",
         providerNamePasskey: "通行密钥",
         stepUpRequired: "此主机需要额外的通行密钥验证。",
         noProvidersRecovery: "请使用本地恢复登录并设置一种登录方式。",
-        oauthErrGoogle: "无法完成 Google 登录。",
+        recoveryRemoteOnly: "本地恢复只能在运行 DevMoter 的电脑上使用。请在那台电脑上通过 127.0.0.1 打开 DevMoter。",
+        mobileQrPrompt: "手机通过二维码登录：在电脑上运行 devmoter mobile-login，然后扫描显示的二维码。",
+        passkeyOfferPrompt: "下次可以用此设备上的通行密钥更快登录。",
+        registerPasskey: "注册通行密钥",
+        notNow: "以后再说",
+        errLocked: "尝试次数过多，请在 {minutes} 分钟后重试。",
         oauthErrMicrosoft: "无法完成 Microsoft 登录。",
         oauthErrUnlinked: "该账户尚未关联到此 DevMoter 所有者。",
         oauthErrExpired: "该登录链接已过期，请重试。",
@@ -155,7 +167,7 @@
         copied: "已複製",
         copyCodeManual: "請選取並複製上方的驗證碼。",
         otherOptions: "其他選項",
-        useLocalRecovery: "使用本機復原登入",
+        useLocalRecovery: "無法登入？",
         setupRecoverySummary: "使用本機復原設定登入方式",
         usernameLabel: "使用者名稱",
         recoveryPasswordLabel: "復原密碼",
@@ -164,12 +176,16 @@
         passkey: "使用密碼金鑰繼續",
         verifyPasskey: "使用密碼金鑰驗證",
         github: "使用 GitHub 繼續",
-        google: "使用 Google 繼續",
         microsoft: "使用 Microsoft 繼續",
         providerNamePasskey: "密碼金鑰",
         stepUpRequired: "此主機需要額外的密碼金鑰驗證。",
         noProvidersRecovery: "請使用本機復原登入並設定一種登入方式。",
-        oauthErrGoogle: "無法完成 Google 登入。",
+        recoveryRemoteOnly: "本機復原只能在執行 DevMoter 的電腦上使用。請在那台電腦上透過 127.0.0.1 開啟 DevMoter。",
+        mobileQrPrompt: "手機透過 QR 碼登入：在電腦上執行 devmoter mobile-login，然後掃描顯示的 QR 碼。",
+        passkeyOfferPrompt: "下次可以用此裝置上的通行金鑰更快登入。",
+        registerPasskey: "註冊通行金鑰",
+        notNow: "稍後再說",
+        errLocked: "嘗試次數過多，請在 {minutes} 分鐘後重試。",
         oauthErrMicrosoft: "無法完成 Microsoft 登入。",
         oauthErrUnlinked: "該帳號尚未連結至此 DevMoter 擁有者。",
         oauthErrExpired: "該登入連結已過期，請重試。",
@@ -245,11 +261,12 @@
     const providerRoot = $("#providers"), localLogin = $("#localLogin"), username = $("#username"), password = $("#password");
     const recovery = $("#recovery"), otherOptionsDivider = $("#otherOptionsDivider"), recoverySummary = $("#recoverySummary"), loginCard = $("#loginCard"), langSelect = $("#languageSelect");
     const device = $("#device"), userCode = $("#userCode"), verifyLink = $("#verifyLink"), copyCode = $("#copyCode"), message = $("#message");
-    let authStatus = null, activeFlow = "", pollTimer = 0;
+    const recoveryForm = $("#recoveryForm"), recoveryRemote = $("#recoveryRemote"), mobileQr = $("#mobileQr");
+    const passkeyOffer = $("#passkeyOffer"), registerPasskey = $("#registerPasskey"), skipPasskey = $("#skipPasskey");
+    let authStatus = null, activeFlow = "", pollTimer = 0, usernameApplied = false;
     const icons = {
       passkey:'<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v10H5z" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="15" r="1.2" fill="currentColor"/></svg>',
       github:'<svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .9a11.1 11.1 0 0 0-3.51 21.63c.55.1.76-.24.76-.53v-2.07c-3.1.67-3.76-1.32-3.76-1.32-.5-1.28-1.23-1.62-1.23-1.62-1.01-.69.08-.68.08-.68 1.12.08 1.71 1.15 1.71 1.15 1 .1.74 2.1 3.2 1.54.1-.72.39-1.2.7-1.48-2.47-.28-5.07-1.24-5.07-5.5 0-1.21.43-2.2 1.15-2.98-.12-.28-.5-1.42.11-2.95 0 0 .94-.3 3.05 1.14a10.6 10.6 0 0 1 5.55 0c2.1-1.43 3.04-1.14 3.04-1.14.61 1.53.23 2.67.12 2.95.71.78 1.14 1.77 1.14 2.98 0 4.27-2.61 5.21-5.1 5.49.4.34.75 1.02.75 2.05V22c0 .29.2.64.77.53A11.1 11.1 0 0 0 12 .9Z"/></svg>',
-      google:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M21.6 12.23c0-.71-.06-1.39-.18-2.05H12v3.88h5.38a4.6 4.6 0 0 1-2 3.02v2.52h3.24c1.9-1.75 2.98-4.32 2.98-7.37Z"/><path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.4l-3.24-2.52c-.9.6-2.05.96-3.38.96-2.6 0-4.8-1.75-5.6-4.1H3.05v2.6A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.4 13.94a6 6 0 0 1 0-3.88v-2.6H3.05a10 10 0 0 0 0 9.08l3.35-2.6Z"/><path fill="#EA4335" d="M12 5.96c1.47 0 2.78.5 3.82 1.5l2.86-2.86C16.95 2.97 14.7 2 12 2a10 10 0 0 0-8.95 5.46l3.35 2.6c.8-2.35 3-4.1 5.6-4.1Z"/></svg>',
       microsoft:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="#f25022" d="M2 2h9.5v9.5H2z"/><path fill="#7fba00" d="M12.5 2H22v9.5h-9.5z"/><path fill="#00a4ef" d="M2 12.5h9.5V22H2z"/><path fill="#ffb900" d="M12.5 12.5H22V22h-9.5z"/></svg>'
     };
     function renderMessageState() {
@@ -270,13 +287,14 @@
     function providerDisplayName(provider) {
       const lower = String(provider || "").toLowerCase();
       if (lower === "github") return "GitHub";
-      if (lower === "google") return "Google";
       if (lower === "microsoft") return "Microsoft";
       if (lower === "passkey") return tLogin("providerNamePasskey");
       return String(provider || "");
     }
     function humanErrorDesc(error, provider = "") {
       const status = Number(error?.status || 0), raw = String(error?.message || "").toLowerCase();
+      if (status === 429) return { key: "errLocked", params: { minutes: Math.max(1, Math.ceil((Number(error?.retryAfter) || 60) / 60)) } };
+      if (status === 403 && raw.includes("only available on this pc")) return { key: "recoveryRemoteOnly", params: {} };
       if (status === 401) return { key: "err401", params: {} };
       if (status === 403 && provider) return { key: "errUnlinkedProvider", params: { provider: providerDisplayName(provider) } };
       if (status === 404 || raw.includes("not configured") || raw.includes("unavailable")) {
@@ -291,7 +309,7 @@
     async function json(path, init = {}) {
       const headers = new Headers(init.headers || {}); if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
       const response = await fetch(path, { ...init, headers, cache: "no-store" }); const payload = await response.json().catch(() => ({}));
-      if (!response.ok) { const error = new Error(payload?.error || "Request failed"); error.status = response.status; throw error; } return payload;
+      if (!response.ok) { const error = new Error(payload?.error || "Request failed"); error.status = response.status; error.retryAfter = response.headers?.get?.("retry-after"); throw error; } return payload;
     }
     function providerInfo(name) {
       const direct = authStatus?.providers?.[name] || authStatus?.[name] || {};
@@ -305,22 +323,30 @@
       const span = document.createElement("span"); span.textContent = label; button.appendChild(span);
       button.addEventListener("click", () => startProvider(name, button)); return button;
     }
+    function recoveryLocal() { return authStatus?.localRecovery?.available !== false; }
+    function mobileQrOnly() { return !recoveryLocal() && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches); }
     function renderProviders() {
       if (!authStatus) return;
-      const passkey = providerInfo("passkey"), github = providerInfo("github"), google = providerInfo("google"), microsoft = providerInfo("microsoft");
+      const passkey = providerInfo("passkey"), github = providerInfo("github"), microsoft = providerInfo("microsoft");
+      const local = recoveryLocal(), stepUp = Boolean(authStatus.stepUpRequired), mobile = !stepUp && mobileQrOnly();
       const methods = [];
-      if (passkey.available) methods.push(["passkey", authStatus.stepUpRequired ? "verifyPasskey" : "passkey", true]);
-      if (!authStatus.stepUpRequired) {
-        if (github.configured && github.linked) methods.push(["github", "github", !methods.length]);
-        if (google.configured && google.linked) methods.push(["google", "google", !methods.length]);
+      if (stepUp) {
+        if (passkey.available) methods.push(["passkey", "verifyPasskey", true]);
+      } else if (!mobile) {
+        if (github.configured && github.linked) methods.push(["github", "github", true]);
+        if (passkey.available) methods.push(["passkey", "passkey", !methods.length]);
         if (microsoft.configured && microsoft.linked) methods.push(["microsoft", "microsoft", !methods.length]);
       }
       providerRoot.replaceChildren(...methods.map(item => makeButton(...item)));
       providerRoot.hidden = methods.length === 0;
-      recovery.hidden = Boolean(authStatus.stepUpRequired);
+      mobileQr.hidden = !mobile;
+      recovery.hidden = stepUp || mobile;
+      recoveryForm.hidden = !local;
+      recoveryRemote.hidden = local;
+      if (local && authStatus.localRecovery?.username && !usernameApplied) { username.value = authStatus.localRecovery.username; usernameApplied = true; }
       if (otherOptionsDivider) otherOptionsDivider.hidden = methods.length === 0 || recovery.hidden;
-      needsSetupRecoverySummary = !authStatus.stepUpRequired && !methods.length;
-      if (needsSetupRecoverySummary) recovery.open = true;
+      needsSetupRecoverySummary = !stepUp && !mobile && !methods.length && local;
+      if (!stepUp && !mobile && !methods.length) recovery.open = true;
     }
     function applyTranslations() {
       document.documentElement.lang = currentLang;
@@ -356,16 +382,19 @@
 
     async function loadStatus() {
       authStatus = await json("/api/auth/status");
-      if (authStatus.authenticated && !authStatus.stepUpRequired) { location.replace("/"); return; }
+      if (authStatus.authenticated && !authStatus.stepUpRequired) {
+        if (authStatus.passkeySuggested && window.PublicKeyCredential && !passkeyOfferSkipped()) { showPasskeyOffer(); return; }
+        location.replace("/"); return;
+      }
       renderProviders();
       if (authStatus.stepUpRequired) setMessageKey("stepUpRequired");
+      else if (!providerRoot.children.length && !recoveryLocal() && !mobileQrOnly()) setMessageKey("recoveryRemoteOnly");
       else if (needsSetupRecoverySummary) {
         if (recoverySummary) recoverySummary.textContent = tLogin("setupRecoverySummary");
         setMessageKey("noProvidersRecovery");
       }
       const params = new URLSearchParams(location.search);
       const errors = {
-        google: "oauthErrGoogle",
         microsoft: "oauthErrMicrosoft",
         account_not_linked: "oauthErrUnlinked",
         expired: "oauthErrExpired",
@@ -444,5 +473,33 @@
         setTimeout(() => { copiedState = false; copyCode.textContent = tLogin("copyCode"); }, 1400);
       } catch { setMessageKey("copyCodeManual"); }
     });
-    localLogin.addEventListener("click", signInLocal); password.addEventListener("keydown", event => { if (event.key === "Enter") signInLocal(); });
+    recoveryForm.addEventListener("submit", event => { event.preventDefault(); signInLocal(); });
+    const PASSKEY_OFFER_KEY = "devmoter-passkey-offer-skipped";
+    function passkeyOfferSkipped() { try { return localStorage.getItem(PASSKEY_OFFER_KEY) === "1"; } catch { return false; } }
+    function showPasskeyOffer() {
+      providerRoot.hidden = true; recovery.hidden = true; mobileQr.hidden = true; device.hidden = true;
+      if (otherOptionsDivider) otherOptionsDivider.hidden = true;
+      passkeyOffer.hidden = false; setMessageKey("");
+    }
+    function registrationJSON(credential) {
+      const response = { clientDataJSON: encodeBase64url(credential.response.clientDataJSON), attestationObject: encodeBase64url(credential.response.attestationObject), transports: credential.response.getTransports?.() || [] };
+      return { id: credential.id, rawId: encodeBase64url(credential.rawId), type: credential.type, response, authenticatorAttachment: credential.authenticatorAttachment, clientExtensionResults: credential.getClientExtensionResults?.() || {} };
+    }
+    registerPasskey.addEventListener("click", async () => {
+      registerPasskey.disabled = true; setMessageKey("connectingSecurely");
+      try {
+        const options = await json("/api/auth/passkey/register/options", { method: "POST", body: "{}" });
+        const publicKey = options.publicKey;
+        publicKey.challenge = decodeBase64url(publicKey.challenge); publicKey.user.id = decodeBase64url(publicKey.user.id);
+        publicKey.excludeCredentials = (publicKey.excludeCredentials || []).map(item => ({ ...item, id: decodeBase64url(item.id) }));
+        const credential = await navigator.credentials.create({ publicKey });
+        if (!credential) { const err = new Error("Sign-in cancelled"); err.i18nKey = "errCancelled"; throw err; }
+        await json("/api/auth/passkey/register/verify", { method: "POST", body: JSON.stringify({ challengeId: options.challengeId, response: registrationJSON(credential) }) });
+        setMessageKey("signedInRedirecting", {}, "ok"); location.replace("/");
+      } catch (error) {
+        if (error?.name === "NotAllowedError") setMessageKey("cancelledOrTimedOut", {}, "error");
+        else { const desc = humanErrorDesc(error); setMessageKey(desc.key, desc.params, "error"); }
+      } finally { registerPasskey.disabled = false; }
+    });
+    skipPasskey.addEventListener("click", () => { try { localStorage.setItem(PASSKEY_OFFER_KEY, "1"); } catch {} location.replace("/"); });
     loadStatus().catch(() => setMessageKey("loadFailed", {}, "error"));

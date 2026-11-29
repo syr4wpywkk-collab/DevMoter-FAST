@@ -43,13 +43,12 @@ function harness({ githubLinked = true } = {}) {
       ownerId: "3f2b9c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c",
       providers: {
         github: { configured: true, linked: githubLinked, identity: { login: "dev-owner" } },
-        google: { configured: true, linked: false, identity: null },
         microsoft: { configured: false, linked: false, identity: null }
       },
       passkey: { available: true },
       localRecovery: true,
       sessions: [
-        { id: "current-session", current: true, provider: "google", host: "devmoter.example", createdAt: Date.parse("2026-01-01T00:00:00Z"), lastUsedAt: Date.parse("2026-01-02T00:00:00Z"), expiresAt: Date.parse("2026-02-01T00:00:00Z") },
+        { id: "current-session", current: true, provider: "github", host: "devmoter.example", createdAt: Date.parse("2026-01-01T00:00:00Z"), lastUsedAt: Date.parse("2026-01-02T00:00:00Z"), expiresAt: Date.parse("2026-02-01T00:00:00Z") },
         { id: "old-session", current: false, provider: "github", identity: { login: "old-device" }, host: "old.example", createdAt: "2025-01-01T00:00:00Z", lastUsedAt: "2025-01-02T00:00:00Z", expiresAt: "2025-02-01T00:00:00Z" }
       ]
     });
@@ -96,13 +95,12 @@ test("account page shows configured sign-in methods, recovery, passkey and safe 
     const scroll = root.querySelector(".devmoter-settings-scroll");
     assert.match(scroll.textContent, /GitHub/);
     assert.match(scroll.textContent, /dev-owner/);
-    assert.match(scroll.textContent, /Google/);
+    assert.doesNotMatch(scroll.textContent, /Google/);
     assert.match(scroll.textContent, /Microsoft/);
     assert.match(scroll.textContent, /パスキー/);
     assert.match(scroll.textContent, /ローカル復旧/);
     assert.match(scroll.textContent, /old.example/);
     assert.ok(scroll.textContent.includes(jaI18n.formatDateTime("2026-01-01T00:00:00Z")));
-    assert.equal(scroll.querySelector('[data-action="account:connect"][data-provider="google"]').disabled, false);
     // A provider this host cannot use offers its setup guide as a button, not a disabled connect button.
     assert.equal(scroll.querySelector('[data-action="account:connect"][data-provider="microsoft"]'), null);
     const guides = scroll.querySelectorAll('a[href*="docs/auth-v2.md"]');

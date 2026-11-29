@@ -1,6 +1,6 @@
 # DevMoter owner sign-in (Auth v2)
 
-DevMoter has one host owner and one shared owner session. GitHub, Google, Microsoft, passkeys, and local recovery are credentials for that owner; APIs do not grant different authority based on which credential created the session. Passkeys can sign in directly. Normally any linked method completes sign-in. With `DEVMOTER_PASSKEY_REQUIRED=1`, password/OAuth sign-in requires an additional Passkey check when a passkey exists; a direct Passkey sign-in already satisfies that requirement. This flag requires verified Passkey authentication, rather than enforcing two independent factors for every login.
+DevMoter has one host owner and one shared owner session. GitHub, Microsoft, passkeys, and local recovery are credentials for that owner; APIs do not grant different authority based on which credential created the session. Passkeys can sign in directly. Normally any linked method completes sign-in. With `DEVMOTER_PASSKEY_REQUIRED=1`, password/OAuth sign-in requires an additional Passkey check when a passkey exists; a direct Passkey sign-in already satisfies that requirement. This flag requires verified Passkey authentication, rather than enforcing two independent factors for every login.
 
 The owner registry at `~/.config/opencode-pocket/auth-identities.json` stores the owner's random ID and verified provider identities. Version 1 GitHub bindings migrate to version 2 without changing the binding. A provider identity is matched by its verified subject (and issuer/tenant where applicable), never by a changeable email address. OAuth access and refresh tokens are used only to complete identity verification and are discarded; they are not stored. A new provider can be linked only by an already authenticated owner through Account settings. An unbound account attempting ordinary sign-in is rejected and cannot silently claim or link the owner.
 
@@ -17,20 +17,19 @@ GitHub sign-in uses the OAuth Device Flow, so it needs only a public Client ID (
 1. On GitHub, open **Settings > Developer settings > OAuth Apps > New OAuth App**. Use the DevMoter URL for the homepage and callback URL (Device Flow does not use the callback).
 2. After creating the app, check **Enable Device Flow** and copy the **Client ID**.
 3. Add `DEVMOTER_GITHUB_CLIENT_ID=<Client ID>` to the private environment file described in [Configure the systemd user service](#configure-the-systemd-user-service) and restart the service.
-4. Sign in once with local recovery, then open **Account > GitHub > Connect** and approve the code shown on GitHub. From then on the login screen offers **Continue with GitHub**.
+4. On the PC that runs DevMoter, open DevMoter at `http://127.0.0.1:<port>` (the port set by `POCKET_PORT`, for example `8788`), sign in once with local recovery, then open **Account > GitHub > Connect** and approve the code shown on GitHub. From then on the login screen offers **Continue with GitHub**.
 
-The login screen lists only sign-in methods that are already linked to the owner. Until one is linked, it opens local recovery directly.
+### Login screen
 
-## Google and Microsoft setup
+- **GitHub** is the main way to sign in. Microsoft and Passkey buttons appear only after they are linked.
+- **Passkey** is offered after the second successful sign-in; choose **Register** or **Not now**.
+- **Phones** sign in only with a QR code: run `devmoter mobile-login` on the PC, scan the QR on the phone, and type the phone's 6-digit code on the PC.
+- **Local recovery** sits behind **Can't sign in?** and works only on the PC itself (`127.0.0.1` / `localhost`, no proxy headers). Remote requests to `/api/auth/local/login` get 403. Until a method is linked, the PC opens recovery directly.
+- Google sign-in was removed. Existing Google sessions stop working; a stored Google binding can still be disconnected from Account settings.
+
+## Microsoft setup
 
 Register each OAuth application with the exact callback URL for the origin used to open DevMoter. Set `DEVMOTER_PUBLIC_ORIGIN` to that same canonical origin (scheme, host, and optional port, with no path), especially behind Tailscale Serve or another reverse proxy. The callback is derived from this configured public origin, not an arbitrary request `Host` or forwarded header. Remote sign-in requires HTTPS. HTTP is supported only for loopback development (`localhost` / `127.0.0.1`). Do not use a public tunnel or expose this single-owner service directly to the internet.
-
-Google OAuth client setup:
-
-1. In Google Cloud Console, create or select a project and configure the OAuth consent screen for the intended audience.
-2. Create an OAuth client ID of type **Web application**.
-3. Add the exact authorized redirect URI `https://YOUR-DEV-MOTER-HOST/api/auth/google/callback` (replace the example with the real hostname). For local-only testing, use `http://localhost:8787/api/auth/google/callback`.
-4. Configure `DEVMOTER_GOOGLE_CLIENT_ID` and `DEVMOTER_GOOGLE_CLIENT_SECRET` on the service host. Sign-in requests only `openid profile email`; no Google Drive permission is needed.
 
 Microsoft identity platform setup:
 
@@ -38,7 +37,7 @@ Microsoft identity platform setup:
 2. Add a **Web** platform redirect URI exactly matching `https://YOUR-DEV-MOTER-HOST/api/auth/microsoft/callback` (replace the example with the real hostname). For local-only testing, use `http://localhost:8787/api/auth/microsoft/callback`.
 3. Create a client secret and configure `DEVMOTER_MICROSOFT_CLIENT_ID`, `DEVMOTER_MICROSOFT_CLIENT_SECRET`, and optionally `DEVMOTER_MICROSOFT_TENANT`. The tenant defaults to `common`; set a tenant ID or supported tenant selector to restrict the authority. Sign-in uses OpenID Connect identity scopes only and does not request Microsoft Graph or OneDrive access.
 
-Both integrations use Authorization Code with PKCE, a short-lived one-time state, and OIDC issuer/audience/nonce validation. The verified subject is the account key; email is display metadata only. The client secret stays on the service host. Do not paste OAuth authorization codes, provider tokens, or secrets into logs, issues, or the browser.
+Microsoft sign-in uses Authorization Code with PKCE, a short-lived one-time state, and OIDC issuer/audience/nonce validation. The verified subject is the account key; email is display metadata only. The client secret stays on the service host. Do not paste OAuth authorization codes, provider tokens, or secrets into logs, issues, or the browser.
 
 ## Configure the systemd user service
 
@@ -55,8 +54,6 @@ Use ordinary systemd assignments in that file, for example:
 ```ini
 DEVMOTER_PUBLIC_ORIGIN=https://YOUR-DEV-MOTER-HOST
 DEVMOTER_GITHUB_CLIENT_ID=...
-DEVMOTER_GOOGLE_CLIENT_ID=...
-DEVMOTER_GOOGLE_CLIENT_SECRET=...
 DEVMOTER_MICROSOFT_CLIENT_ID=...
 DEVMOTER_MICROSOFT_CLIENT_SECRET=...
 DEVMOTER_MICROSOFT_TENANT=common

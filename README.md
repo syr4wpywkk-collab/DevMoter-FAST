@@ -78,7 +78,7 @@ The goal:
 | Host protocol | Versioned capability discovery across host adapters | v1 discovery contract; adapters vary |
 | Automation and integrations | Host registry, bounded triggers/schedules and selected integration handoffs | Experimental |
 | Web/PWA | Responsive mobile-first control surface and installable web shell | Shipped |
-| External sign-in | GitHub / Google / Microsoft (OIDC + PKCE) and passkey sign-in for the owner account | Experimental; requires OAuth app configuration — not enabled by default |
+| External sign-in | GitHub (Device Flow) / Microsoft (OIDC + PKCE) and passkey sign-in for the owner account | Experimental; requires OAuth app configuration — not enabled by default |
 | iOS client | Native wrapper for connecting to an existing DevMoter server over HTTPS | Experimental; device validation required |
 
 **Maturity labels matter.** Shipped means a real backend path exists; Experimental means implementation exists but still needs hardening or broader validation; Planned means it is not available as a shipped feature. A UI entry or design document is not proof that a capability works.
@@ -300,7 +300,7 @@ CI covers automated checks. Chromebook/Crostini and iPhone behavior still requir
 | --- | --- |
 | [Architecture](./ARCHITECTURE.md) | Server, browser, agent, and filesystem boundaries |
 | [Security](./SECURITY.md) | Deployment assumptions and vulnerability reporting |
-| [Auth v2](./docs/auth-v2.md) | Owner sign-in: GitHub / Google / Microsoft, passkeys, local recovery |
+| [Auth v2](./docs/auth-v2.md) | Owner sign-in: GitHub / Microsoft, passkeys, local recovery |
 | [Threat model](./THREAT_MODEL.md) | Trust boundaries and attacker model |
 | [Fast Install](./fastinstall.MD) | Quick setup |
 | [Operations](./docs/operations.md) | Installer, updates, systemd user service, health checks |

@@ -137,7 +137,6 @@ const REDACTED_SECRETS = [
   OPENCODE_PASSWORD ? Buffer.from(`${OPENCODE_USERNAME}:${OPENCODE_PASSWORD}`).toString("base64") : "",
   DEVMOTER_AUTH_PASSWORD,
   DEVMOTER_AUTH_PASSWORD ? Buffer.from(`${DEVMOTER_AUTH_USERNAME}:${DEVMOTER_AUTH_PASSWORD}`).toString("base64") : "",
-  process.env.DEVMOTER_GOOGLE_CLIENT_SECRET,
   process.env.DEVMOTER_MICROSOFT_CLIENT_SECRET
 ].filter(Boolean);
 const OPENCODE_DIRECTORY =
@@ -170,7 +169,6 @@ const externalAuth = new ExternalAuth({
 });
 const oidcAuth = new OidcAuth({
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
-  googleClientId: process.env.DEVMOTER_GOOGLE_CLIENT_ID, googleClientSecret: process.env.DEVMOTER_GOOGLE_CLIENT_SECRET,
   microsoftClientId: process.env.DEVMOTER_MICROSOFT_CLIENT_ID, microsoftClientSecret: process.env.DEVMOTER_MICROSOFT_CLIENT_SECRET,
   microsoftTenant: process.env.DEVMOTER_MICROSOFT_TENANT || "common",
   getOwnerSessionById: (ownerId, id, host) => externalAuth.sessionById(ownerId, id, new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, ""))
@@ -1516,6 +1514,10 @@ async function requireOwner(req, { requireSession = false } = {}) {
   if (await stepUpRequired(req, session)) throw Object.assign(new Error("Confirm this sign-in with a Passkey"), { status: 401 });
   return session;
 }
+function localRecoveryStatus(req) {
+  const available = systemFeatures.isLocalBootstrapRequest(req);
+  return available ? { available, username: DEVMOTER_AUTH_USERNAME } : { available };
+}
 async function authStatus(req) {
   const base = await externalAuth.status(req);
   const session = await externalAuth.session(req);
@@ -1525,16 +1527,17 @@ async function authStatus(req) {
   const stepUp = ownerAuthenticated && await stepUpRequired(req, session);
   return { ...base, authenticated: ownerAuthenticated && !stepUp, ownerAuthenticated, stepUpRequired: stepUp,
     mode: PASSKEY_REQUIRED ? "passkey-step-up" : "normal",
+    localRecovery: localRecoveryStatus(req),
+    passkeySuggested: ownerAuthenticated && !stepUp && pk.enabled && !pk.credentialCount && await externalAuth.signInCount() >= 2,
     providers: {
       passkey: { configured: pk.enabled, available: pk.enabled, linked: pk.enabled },
       github: { configured: Boolean(externalAuth.githubClientId), linked: Boolean(state.providers.github) },
-      google: { configured: oidcAuth.isConfigured("google"), linked: Boolean(state.providers.google) },
       microsoft: { configured: oidcAuth.isConfigured("microsoft"), linked: Boolean(state.providers.microsoft) }
     } };
 }
 async function externalAuthRoute(req, res, url) {
   if (!url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/api/auth/passkey/")) return false;
-  const callback = url.pathname.match(/^\/api\/auth\/(google|microsoft)\/callback$/);
+  const callback = url.pathname.match(/^\/api\/auth\/(microsoft)\/callback$/);
   try {
     if (req.method === "GET" && callback) {
       const result = await oidcAuth.callback(req, callback[1], url);
@@ -1547,6 +1550,7 @@ async function externalAuthRoute(req, res, url) {
       json(res, 200, await authStatus(req)); return true;
     }
     if (req.method === "POST" && url.pathname === "/api/auth/local/login") {
+      if (!systemFeatures.isLocalBootstrapRequest(req)) throw Object.assign(new Error("Local recovery is only available on this PC"), { status: 403 });
       const payload = await readJson(req, 64 * 1024);
       const decision = await basicAuthGuard.verify(
         req,
@@ -1574,11 +1578,11 @@ async function externalAuthRoute(req, res, url) {
       const ownerId = session?.ownerId || await externalAuth.identities.ensureOwner();
       const pk = await passkeys.status(req);
       const status = await authStatus(req);
-      json(res, 200, { ownerId, providers: Object.fromEntries(["github", "google", "microsoft"].map(provider => [provider, { ...status.providers[provider], identity: state.providers[provider] }])),
+      json(res, 200, { ownerId, providers: Object.fromEntries(["github", "microsoft"].map(provider => [provider, { ...status.providers[provider], identity: state.providers[provider] }])),
         passkey: { available: pk.enabled, credentialCount: pk.credentialCount }, localRecovery: true,
         sessions: await externalAuth.sessions.list({ ownerId, currentToken: externalAuth.token(req) }) }); return true;
     }
-    const start = url.pathname.match(/^\/api\/auth\/(github|google|microsoft)\/start$/);
+    const start = url.pathname.match(/^\/api\/auth\/(github|microsoft)\/start$/);
     if (req.method === "POST" && start) {
       const payload = await readJson(req, 64 * 1024);
       const provider = start[1];
@@ -1586,6 +1590,7 @@ async function externalAuthRoute(req, res, url) {
       // login never implicitly turns into a provider-link operation.
       let bootstrapAuthorized = false;
       if (provider === "github" && payload?.username != null && payload?.password != null) {
+        if (!systemFeatures.isLocalBootstrapRequest(req)) throw Object.assign(new Error("Local recovery is only available on this PC"), { status: 403 });
         const bootstrap = await basicAuthGuard.verify(req, String(payload.username), String(payload.password));
         bootstrapAuthorized = bootstrap.status === "ok";
         if (bootstrap.status === "locked") {
