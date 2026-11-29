@@ -97,6 +97,17 @@ cd "$REPO"
 # Build missing/stale assets once; ordinary service restarts skip the build.
 bash scripts/build-if-needed.sh
 
+# A single readiness request that never answers must not stall startup: each
+# curl is capped, and each readiness phase has a wall-clock deadline.
+READY_REQUEST_TIMEOUT="${DEVMOTER_READY_REQUEST_TIMEOUT:-5}"
+READY_TIMEOUT="${DEVMOTER_READY_TIMEOUT:-120}"
+for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT"; do
+  if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+    echo "DEVMOTER_READY_REQUEST_TIMEOUT and DEVMOTER_READY_TIMEOUT must be positive whole seconds" >&2
+    exit 1
+  fi
+done
+
 echo "Starting OpenCode: $OPENCODE_BIN_RESOLVED"
 env \
   OPENCODE_SERVER_USERNAME=opencode \
@@ -131,7 +142,7 @@ curl_auth_get() {
   curl_escape_into user "$1"
   curl_escape_into pass "$2"
   shift 2
-  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - "$@"
+  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS --max-time "$READY_REQUEST_TIMEOUT" -K - "$@"
 }
 
 oc_get() {
@@ -165,7 +176,9 @@ PY
 }
 
 READY=0
+DEADLINE=$((SECONDS + READY_TIMEOUT))
 for _ in $(seq 1 120); do
+  if [ "$SECONDS" -ge "$DEADLINE" ]; then break; fi
   if ! kill -0 "$OC_PID" 2>/dev/null; then
     echo "OpenCode exited before its runtime became ready" >&2
     break
@@ -201,7 +214,9 @@ POCKET_PID=$!
 HEALTH_HOST="$POCKET_HOST"
 if [ "$HEALTH_HOST" = "::1" ]; then HEALTH_HOST="[::1]"; fi
 READY=0
+DEADLINE=$((SECONDS + READY_TIMEOUT))
 for _ in $(seq 1 120); do
+  if [ "$SECONDS" -ge "$DEADLINE" ]; then break; fi
   RESULT="$(curl_auth_get "$AUTH_USER" "$AUTH_PASS" \
     "http://$HEALTH_HOST:$POCKET_PORT/api/health" 2>/dev/null || true)"
 

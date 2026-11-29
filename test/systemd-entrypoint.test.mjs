@@ -32,7 +32,10 @@ async function startMockServer(t, handler) {
     handler(req, res);
   });
   await new Promise(resolveListen => server.listen(0, "127.0.0.1", resolveListen));
-  t.after(() => new Promise(resolveClose => server.close(resolveClose)));
+  t.after(() => new Promise(resolveClose => {
+    server.closeAllConnections();
+    server.close(resolveClose);
+  }));
   const address = server.address();
   return address.port;
 }
@@ -194,6 +197,79 @@ test("systemd entrypoint authenticates real curl via stdin config with special c
     assert.equal(auth, `opencode:${ocPassword}`);
   }
   assert.deepEqual(pocketAuthHeaders, [`${customUser}:${customPass}`]);
+});
+
+async function setupHungModelEntrypoint(t, { hangModelRequests }) {
+  const root = await mkdtemp(join(tmpdir(), "devmoter-systemd-hung-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fakeBin = join(root, "bin");
+  const home = join(root, "home");
+  await mkdir(fakeBin, { recursive: true });
+  await mkdir(home, { recursive: true });
+
+  const modelRequests = { count: 0 };
+  const ocPort = await startMockServer(t, (req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/api/info") return res.end('{"version":"2.0.9"}');
+    if (req.url === "/api/location") return res.end('{"directory":"/srv/project"}');
+    if (req.url === "/api/model") {
+      modelRequests.count += 1;
+      if (modelRequests.count <= hangModelRequests) return;
+      return res.end('{"data":[{"id":"mock-model"}]}');
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  const pocketPort = await startMockServer(t, (req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/api/health") {
+      return res.end('{"backends":{"opencode":{"online":true},"codex":{"online":true}}}');
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+
+  await executable(join(fakeBin, "opencode"), MOCK_OPENCODE_DAEMON);
+  await executable(join(fakeBin, "codex"), "#!/usr/bin/env bash\nexit 0\n");
+  await executable(join(fakeBin, "node"), "#!/usr/bin/env bash\nexit 0\n");
+
+  const env = {
+    ...process.env,
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    PATH: fakeBin + ":" + process.env.PATH,
+    POCKET_PORT: String(pocketPort),
+    OPENCODE_PORT: String(ocPort),
+    DEVMOTER_READY_REQUEST_TIMEOUT: "1"
+  };
+  return { env, modelRequests };
+}
+
+test("systemd entrypoint retries past a readiness request that never answers", async t => {
+  const { env, modelRequests } = await setupHungModelEntrypoint(t, { hangModelRequests: 1 });
+  const started = Date.now();
+  const { stdout } = await execFileAsync("bash", [resolve("scripts/systemd-entrypoint.sh")], {
+    cwd: process.cwd(),
+    timeout: 15000,
+    env
+  });
+  assert.match(stdout, /DevMoter FAST user service ready/);
+  assert.ok(modelRequests.count >= 2, "the hung /api/model request is abandoned and retried");
+  assert.ok(Date.now() - started < 10000);
+});
+
+test("systemd entrypoint gives up at the readiness deadline when a request always hangs", async t => {
+  const { env } = await setupHungModelEntrypoint(t, { hangModelRequests: Infinity });
+  const started = Date.now();
+  await assert.rejects(
+    execFileAsync("bash", [resolve("scripts/systemd-entrypoint.sh")], {
+      cwd: process.cwd(),
+      timeout: 15000,
+      env: { ...env, DEVMOTER_READY_TIMEOUT: "3" }
+    }),
+    error => error.code === 1 && /OpenCode failed to become ready/.test(error.stderr)
+  );
+  assert.ok(Date.now() - started < 10000);
 });
 
 test("start-pocket launcher sets umask 077, uses npm ci, and keeps curl credentials out of argv", async t => {
