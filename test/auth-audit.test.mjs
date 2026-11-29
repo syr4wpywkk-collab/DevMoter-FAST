@@ -54,10 +54,11 @@ test("failure writes are capped per minute so unauthenticated callers cannot flo
   const base = fakeBase(() => ({ results: [] }));
   const audit = createAuthAudit({ url: "http://127.0.0.1:8790", fetchImpl: base.fetchImpl, now: () => 0 });
   for (let i = 0; i < 25; i += 1) await audit.record({ method: "passkey", outcome: "failure", local: false });
+  await audit.record({ method: "local", outcome: "locked", local: true });
   await audit.record({ method: "github", outcome: "success", local: false });
   const inserts = base.calls.filter(call => call.sql.startsWith("INSERT"));
   assert.equal(inserts.filter(call => call.params[2] === "failure").length, 20);
-  assert.equal(inserts.at(-1).params[2], "success");
+  assert.deepEqual(inserts.slice(-2).map(call => call.params[2]), ["locked", "success"], "PC lockouts and successes are never dropped");
 });
 
 test("a mistyped Base URL disables history instead of stopping the server", async () => {

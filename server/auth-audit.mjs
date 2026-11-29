@@ -4,7 +4,8 @@ const TABLE = "devmoter_auth_events";
 const METHODS = new Set(["local", "github", "microsoft", "passkey", "paired-device"]);
 const OUTCOMES = new Set(["success", "failure", "locked"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Unauthenticated callers can cause failures, so they may not flood the history.
+// Remote, unauthenticated callers can cause failures, so they may not flood the history.
+// Requests from this PC (local recovery, its lockouts) are never dropped.
 const MAX_FAILURE_WRITES_PER_MINUTE = 20;
 
 export function baseAuditTarget(url, database = "app") {
@@ -47,7 +48,7 @@ export function createAuthAudit({ url = "", apiKey = "", database = "app", fetch
     enabled: configured,
     async record({ method, outcome, local }) {
       if (!target || !METHODS.has(method) || !OUTCOMES.has(outcome)) return;
-      if (outcome !== "success" && !failureAllowed()) return;
+      if (outcome !== "success" && !local && !failureAllowed()) return;
       try {
         await ensureTable();
         await query(`INSERT INTO ${TABLE} (at, method, outcome, source) VALUES (?1, ?2, ?3, ?4)`, [now(), method, outcome, local ? "local" : "remote"]);
