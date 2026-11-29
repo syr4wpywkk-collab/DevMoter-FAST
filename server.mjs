@@ -1648,9 +1648,7 @@ async function externalAuthRoute(req, res, url) {
       jsonWithCookie(res, 200, { authorizationUrl: result.authorizationUrl }, result.setCookie); return true;
     }
     if (req.method === "POST" && url.pathname === "/api/auth/github/poll") {
-      let result;
-      try { result = await externalAuth.pollGithub(req, (await readJson(req, 64 * 1024))?.flowId); }
-      catch (error) { auditSignIn(req, "github", "failure"); throw error; }
+      const result = await externalAuth.pollGithub(req, (await readJson(req, 64 * 1024))?.flowId);
       if (result.status === "complete") auditSignIn(req, "github", "success");
       const { cookie: cookies, ...payload } = result;
       if (cookies) jsonWithCookie(res, 200, payload, cookies); else json(res, 200, payload);
@@ -1687,7 +1685,6 @@ async function externalAuthRoute(req, res, url) {
     json(res, 404, { error: "Unknown authentication endpoint" });
   } catch (error) {
     if (callback) {
-      auditSignIn(req, callback[1], "failure");
       if (error.clearCookie) res.setHeader("set-cookie", error.clearCookie);
       res.writeHead(302, { location: `/login.html?auth_error=${callback[1]}`, "cache-control": "no-store" }); res.end();
     } else {
