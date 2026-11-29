@@ -319,6 +319,10 @@
 - **未検証範囲**:
   - 実 iPhone での署名・インストール、QR ペアリング、プロファイルごとの Keychain Cookie、ローカル通知とバックグラウンド更新（iOS 任せのタイミング）、ハプティクス、iOS 26 の Liquid Glass 表示、ネイティブターミナル（Trusted Device 前提）・OCR・ProMotion・オフライン表示は実機未検証です（[docs/ios-altstore.md](./ios-altstore.md)）。
 
+- **Android クライアント**（同じ API を使う姉妹実装、実験的・実機検証が必要）:
+  - `android/src/app/devmoter/fast/*.java` のネイティブ Java クライアント（WebView なし）。iOS と同じく QR 専用ペアリング（6 桁コード承認）、PC ごとの Android Keystore（AES-GCM）暗号化 Cookie、セッション/チャット（承認・質問への回答・停止・スワイプ切替）、ターミナル（WebSocket `devmoter-terminal.v1`、`after` 再開、代替画面対応 VT、キーバー）、エージェント承認/停止、PC・プロジェクト・ファイル閲覧と Markdown 保存、通知/ハプティクス（JobScheduler で定期確認）、SQLite 応答キャッシュ。Liquid Glass と OCR は移植していません。
+  - テストは `android/build-apk.sh` のビルド・署名検証と `.github/workflows/android-apk.yml` のみ。実機でのカメラ QR、ターミナル IME、バックグラウンド通知、Tailscale 経由の接続は未検証です（[android/README.md](../android/README.md)）。
+
 ### 15. リモートブラウザ / Remote browser
 
 - **成熟度**: 実験的・オプトイン・プレビューのオリジン限定（`Experimental; opt-in, preview origin only`）。一般 Web 閲覧モードは未実装です。詳細と運用手順は [docs/REMOTE_BROWSER.md](./REMOTE_BROWSER.md)。
