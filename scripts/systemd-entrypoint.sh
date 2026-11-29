@@ -142,7 +142,7 @@ curl_auth_get() {
   curl_escape_into user "$1"
   curl_escape_into pass "$2"
   shift 2
-  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS --max-time "$READY_REQUEST_TIMEOUT" -K - "$@"
+  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - --max-time "$READY_REQUEST_TIMEOUT" "$@"
 }
 
 oc_get() {
