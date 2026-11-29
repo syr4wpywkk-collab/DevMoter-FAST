@@ -228,6 +228,7 @@ test("a service set up for another checkout is not restarted", async t => {
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /再起動しませんでした/);
+  assert.match(result.stderr, /mv ".*systemd\/user\/devmoter-fast\.service" ".*\.bak" && bash scripts\/install-systemd-user\.sh/);
   assert.match(result.stderr, new RegExp(f.seed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   assert.doesNotMatch(await readFile(f.log, "utf8"), /restart/);
 });
