@@ -351,6 +351,7 @@ const systemFeatures = createSystemFeatures({
     void advancedApi.remoteBrowser.stopDevice(deviceId);
   }
 });
+const MOBILE_QR_LOGIN = Boolean(!PASSKEY_REQUIRED && isLoopbackHost(HOST) && configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN));
 const mobileLogin = createMobileLoginHandler({
   origin: configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN),
   enabled: !PASSKEY_REQUIRED && isLoopbackHost(HOST),
@@ -1528,7 +1529,8 @@ async function authStatus(req) {
   return { ...base, authenticated: ownerAuthenticated && !stepUp, ownerAuthenticated, stepUpRequired: stepUp,
     mode: PASSKEY_REQUIRED ? "passkey-step-up" : "normal",
     localRecovery: localRecoveryStatus(req),
-    passkeySuggested: ownerAuthenticated && !stepUp && pk.enabled && !pk.credentialCount && await externalAuth.signInCount() >= 2,
+    mobileQrLogin: MOBILE_QR_LOGIN,
+    passkeySuggested: ownerAuthenticated && !stepUp && !pk.credentialCount && await externalAuth.signInCount() >= 2,
     providers: {
       passkey: { configured: pk.enabled, available: pk.enabled, linked: pk.enabled },
       github: { configured: Boolean(externalAuth.githubClientId), linked: Boolean(state.providers.github) },
@@ -3309,7 +3311,9 @@ const server = http.createServer(async (req, res) => {
       url.pathname.startsWith("/api/auth/") &&
       !url.pathname.startsWith("/api/auth/passkey/")
     ) {
-      if (!requireSameOriginMutation(req, res, DEVMOTER_PUBLIC_ORIGIN)) return;
+      // Recovery is PC-only, so it is checked against the loopback page it was sent from, not the public origin.
+      const localRecoveryRequest = url.pathname === "/api/auth/local/login" && systemFeatures.isLocalBootstrapRequest(req);
+      if (!requireSameOriginMutation(req, res, localRecoveryRequest ? "" : DEVMOTER_PUBLIC_ORIGIN)) return;
       if (await externalAuthRoute(req, res, url)) return;
     }
 
