@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -136,6 +136,51 @@ test("local main commits missing from origin are kept on a backup branch", async
   assert.notEqual(git(f.repo, f.env, "rev-parse", "HEAD"), local);
 });
 
+test("staged content and ignored files the update would overwrite are kept in the backup", async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.seed, "local.env"), "from main\n");
+  git(f.seed, f.authored, "add", "-f", "local.env");
+  git(f.seed, f.authored, "commit", "-qm", "track local.env");
+  git(f.seed, f.authored, "push", "-q", "origin", "main");
+
+  await writeFile(join(f.repo, ".gitignore"), "node_modules\ndist\nlocal.env\n");
+  git(f.repo, f.authored, "commit", "-qam", "ignore local.env");
+  await writeFile(join(f.repo, "local.env"), "my secret settings\n");
+  await writeFile(join(f.repo, "notes.txt"), "staged\n");
+  git(f.repo, f.env, "add", "notes.txt");
+  await writeFile(join(f.repo, "notes.txt"), "edited after staging\n");
+
+  const result = up(f);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const backup = git(f.repo, f.env, "for-each-ref", "--format=%(refname:short)",
+    "refs/heads/devmoter-backup/").split("\n").find(name => !name.endsWith("-main"));
+  assert.equal(git(f.repo, f.env, "show", backup + "~1:notes.txt"), "staged");
+  assert.equal(git(f.repo, f.env, "show", backup + ":notes.txt"), "edited after staging");
+  assert.equal(git(f.repo, f.env, "show", backup + ":local.env"), "my secret settings");
+});
+
+test("a copy started by start-pocket.sh is stopped before the service restarts", async t => {
+  const f = await fixture(t);
+  const stateDir = join(f.home, ".config/opencode-pocket");
+  await mkdir(stateDir, { recursive: true });
+  const manual = spawn("sleep", ["30"], { stdio: "ignore" });
+  t.after(() => manual.kill());
+  await writeFile(join(stateDir, "pocket.pid"), manual.pid + "\n");
+  const exited = new Promise(resolve => manual.on("exit", resolve));
+  const result = await new Promise(resolve => {
+    const child = spawn("bash", [join(f.repo, "scripts/devmoter-up.sh")], {
+      cwd: f.home, env: { ...f.env, DEVMOTER_UP_WAIT_SECONDS: "3" }
+    });
+    let out = "";
+    child.stdout.on("data", d => { out += d; });
+    child.stderr.on("data", d => { out += d; });
+    child.on("exit", status => resolve({ status, out }));
+  });
+  assert.equal(result.status, 0, result.out);
+  await exited;
+  assert.match(result.out, /pid \d+/);
+});
+
 test("a failed restart reports the journal command and exits non-zero", async t => {
   const f = await fixture(t);
   await stub(join(f.home, "bin"), "curl", "exit 7\n");
@@ -160,6 +205,7 @@ test("install-command writes a managed wrapper and never replaces a foreign comm
   assert.match(install().stdout, /unchanged/);
 
   const help = run(target, ["--help"], { env });
+  assert.match(wrapper, /runs only as the owner/);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /devmoter up/);
 
