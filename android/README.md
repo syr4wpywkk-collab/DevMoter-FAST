@@ -1,6 +1,12 @@
 # DevMoter FAST for Android (experimental)
 
-Android 8.0 (API 26) or newer. This is a native Java WebView client for an existing DevMoter FAST host, not a bundled Node.js server or local agent runtime. Enter the HTTPS origin of your private server (for example a Tailscale Serve HTTPS address). No cleartext or untrusted TLS certificates; no JavaScript native bridge; top-level navigation is restricted to the selected origin. User-initiated external HTTPS links require confirmation and open in the external browser.
+Android 8.0 (API 26) or newer. This is a native Java client (no WebView) that talks directly to the JSON API of a DevMoter FAST server on your PC, matching the native iOS client. Node.js, OpenCode, browsers and agent execution stay on the PC; nothing of the server is bundled. HTTPS only with system-trusted certificates; every request carries the server's own Origin and mutations carry an operation ID.
+
+Pairing is QR-only: run `devmoter connect --origin https://<PC>.<tailnet>.ts.net` on the PC, scan the QR from the home screen, confirm the host, then type the 6-digit code shown on the phone into the PC terminal (5 minute window). Paired cookies are stored per PC, encrypted with an Android Keystore AES-GCM key (device-bound, never backed up). Several PCs can be saved; long-press one on the home screen to delete it and its cache.
+
+Screens: Sessions (chat with Markdown, prompt, stop, permission and question replies, swipe or 前/次 to switch sessions, per-session drafts), Terminal (WebSocket with resume-after-seq and exponential reconnect, VT emulator with alternate screen for vim/top/less, pinch zoom, Esc/Tab/Ctrl/arrow key bar, tmux-kept sessions), Agents (approve/decline/stop), PC (health, projects, file browser, code viewer with syntax colors; Markdown files editable with preview). Completions, failures and approvals raise local notifications (Android 13+ asks for permission) and haptics; a JobScheduler job checks every ~15 minutes in the background. Responses are cached in SQLite (no-backup storage) and shown with an offline note when the PC is unreachable.
+
+Not ported from iOS: Liquid Glass (iOS-only design), screenshot OCR (no on-device OCR in the Android framework without Google Play services).
 
 ## Build
 
@@ -24,6 +30,6 @@ GitHub Actions: Android APK → successful run → Artifacts → DevMoter-FAST-A
 
 ## Limits and QA
 
-One saved HTTPS origin; changing it clears web storage and cookies. Existing server authentication applies; Basic Auth uses an interactive prompt. OAuth redirects, passkeys, file upload, terminal input, streaming/reconnection, process recreation, and actual Tailscale access require physical-device verification. Downloads, multi-profile support and offline agent execution are not implemented. Use non-sensitive test data. Check TLS failure, HTTP rejection, origin changes, certificate mismatch, external redirects, file selection, keyboard/insets, and session isolation before release. APK signing and package metadata are checked by the build script; this is not an end-to-end test.
+Existing server authentication applies through the mobile-login pairing only. Real-device verification is still needed for: camera QR scanning, IME behaviour in the terminal, notifications/background jobs under battery optimisation, and actual Tailscale access. Use non-sensitive test data. APK signing and package metadata are checked by the build script; this is not an end-to-end test.
 
-QR scanning uses ZXing Core 3.5.4 (Apache-2.0), compiled from pinned upstream commit `f651b0a0375676e47144f73397dddff8868b0e4c`. License and NOTICE are included in the APK. Camera permission is requested only for scanning. A scanned link requires explicit server confirmation and existing owner login; the token remains in process memory, not preferences.
+QR scanning uses ZXing Core 3.5.4 (Apache-2.0), compiled from pinned upstream commit `f651b0a0375676e47144f73397dddff8868b0e4c`. License and NOTICE are included in the APK. Camera permission is requested only for scanning. A scanned link requires explicit host confirmation and PC-side approval of the 6-digit code; the QR token is never stored.
