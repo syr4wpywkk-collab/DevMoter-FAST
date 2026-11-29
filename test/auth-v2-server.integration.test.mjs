@@ -14,7 +14,6 @@ const recoveryPassword = "auth-v2-recovery-fixture-123";
 const recovery = { username: "devmoter", password: recoveryPassword };
 const providerEnv = {
   DEVMOTER_GOOGLE_CLIENT_ID: "google-test-client-id",
-  DEVMOTER_GOOGLE_CLIENT_SECRET: "google-test-client-secret",
   DEVMOTER_MICROSOFT_CLIENT_ID: "microsoft-test-client-id",
   DEVMOTER_MICROSOFT_CLIENT_SECRET: "microsoft-test-client-secret",
   DEVMOTER_MICROSOFT_TENANT: "common"
@@ -218,9 +217,10 @@ test("public auth status and passkey login routes preserve auth, origin, and pro
     assert.equal(statusResponse.status, 200);
     const status = await statusResponse.json();
     assert.equal(status.authenticated, false);
-    assert.equal(status.providers.google.configured, true);
+    assert.equal(status.providers.google, undefined, "Google sign-in was removed");
+    assert.deepEqual(status.localRecovery, { available: true, username: "devmoter" });
+    assert.equal(status.passkeySuggested, false);
     assert.equal(status.providers.microsoft.configured, true);
-    assert.equal(JSON.stringify(status).includes(providerEnv.DEVMOTER_GOOGLE_CLIENT_SECRET), false);
     assert.equal(JSON.stringify(status).includes(providerEnv.DEVMOTER_MICROSOFT_CLIENT_SECRET), false);
 
     const passkeyStatus = await fetch(`${origin}/api/auth/passkey/status`);
@@ -232,19 +232,27 @@ test("public auth status and passkey login routes preserve auth, origin, and pro
     });
     assert.equal(passkeyLoginOptions.status, 400, "no credential should produce an ordinary ceremony error, not auth 401");
 
-    const unboundLogin = await fetch(`${origin}/api/auth/google/start`, {
+    const googleLogin = await fetch(`${origin}/api/auth/google/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify({ intent: "login" })
     });
-    assert.equal(unboundLogin.status, 403);
+    assert.equal(googleLogin.status, 404);
+    const remoteRecovery = await fetch(`${origin}/api/auth/local/login`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", "x-forwarded-for": "203.0.113.7" },
+      body: JSON.stringify(recovery)
+    });
+    assert.equal(remoteRecovery.status, 403, "local recovery is refused for proxied (remote) requests");
+    const remoteStatus = await (await fetch(`${origin}/api/auth/status`, { headers: { "x-forwarded-for": "203.0.113.7" } })).json();
+    assert.deepEqual(remoteStatus.localRecovery, { available: false });
     const unboundMicrosoftLogin = await fetch(`${origin}/api/auth/microsoft/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify({ intent: "login" })
     });
     assert.equal(unboundMicrosoftLogin.status, 403);
-    const unauthenticatedLink = await fetch(`${origin}/api/auth/google/start`, {
+    const unauthenticatedLink = await fetch(`${origin}/api/auth/microsoft/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
       body: JSON.stringify({ intent: "link" })
@@ -436,6 +444,37 @@ test("public auth requests avoid unknown-token writes and bound pending Passkey 
     });
     assert.equal(lockedLogin.status, 429);
     assert.ok(Number(lockedLogin.headers.get("retry-after")) >= 1);
+  } finally {
+    await stop(child);
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("local recovery works from the PC's loopback page when a public HTTPS origin is configured", async () => {
+  const home = await mkdtemp(join(tmpdir(), "devmoter-auth-v2-public-recovery-"));
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const child = startServer({ home, port, publicOrigin: "https://devmoter.example.test" });
+  try {
+    await waitForReady(child);
+    const login = await localLogin(origin);
+    assert.equal(login.status, 200);
+    const status = await (await fetch(`${origin}/api/auth/status`)).json();
+    assert.equal(status.mobileQrLogin, true);
+    const githubLink = await fetch(`${origin}/api/auth/github/start`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", cookie: cookieFrom(login) },
+      body: JSON.stringify({ intent: "link" })
+    });
+    assert.notEqual((await githubLink.json()).error, "Cross-origin mutation rejected", "the GitHub link after recovery is not blocked by the public origin");
+    const logout = await fetch(`${origin}/api/auth/logout`, { method: "POST", headers: { origin, "content-type": "application/json", cookie: cookieFrom(login) }, body: "{}" });
+    assert.equal(logout.status, 200);
+    const crossOrigin = await fetch(`${origin}/api/auth/local/login`, {
+      method: "POST",
+      headers: { origin: "https://attacker.example", "content-type": "application/json" },
+      body: JSON.stringify(recovery)
+    });
+    assert.equal(crossOrigin.status, 403);
   } finally {
     await stop(child);
     await rm(home, { recursive: true, force: true });

@@ -6,7 +6,6 @@ const FLOW_TTL_MS = 5 * 60 * 1000;
 const FLOW_LIMIT = 128;
 const COOKIE_PREFIX = "devmoter_oauth_";
 const MICROSOFT_HOST = "login.microsoftonline.com";
-const GOOGLE_ISSUER = "https://accounts.google.com";
 
 function fail(message, status = 400) {
   const error = new Error(message);
@@ -164,8 +163,6 @@ function responseError(message, status = 400) {
 export class OidcAuth {
   constructor({
     publicOrigin = "",
-    googleClientId = "",
-    googleClientSecret = "",
     microsoftClientId = "",
     microsoftClientSecret = "",
     microsoftTenant = "common",
@@ -175,7 +172,6 @@ export class OidcAuth {
   } = {}) {
     this.publicOrigin = validatePublicOrigin(String(publicOrigin || "").trim());
     this.providers = {
-      google: { clientId: String(googleClientId || "").trim(), clientSecret: String(googleClientSecret || "") },
       microsoft: {
         clientId: String(microsoftClientId || "").trim(),
         clientSecret: String(microsoftClientSecret || ""),
@@ -207,7 +203,7 @@ export class OidcAuth {
   async start(req, provider, { intent = "login", ownerSession = null } = {}) {
     this.cleanup();
     if (!Object.hasOwn(this.providers, provider)) throw responseError("Sign-in provider is unavailable", 404);
-    if (!this.isConfigured(provider)) throw responseError(`${provider === "google" ? "Google" : "Microsoft"} login is not available on this host`, 503);
+    if (!this.isConfigured(provider)) throw responseError("Microsoft login is not available on this host", 503);
     if (intent !== "login" && intent !== "link") throw responseError("Invalid sign-in request", 400);
 
     let owner = null;
@@ -346,9 +342,6 @@ export class OidcAuth {
           throw responseError("Microsoft identity could not be verified", 401);
         }
       }
-      if (provider === "google" && claims.iss !== GOOGLE_ISSUER) {
-        throw responseError("Google identity could not be verified", 401);
-      }
 
       const email = String(claims.email || "");
       const identity = {
@@ -392,11 +385,6 @@ export class OidcAuth {
   }
 
   async discover(provider, tenant = "common") {
-    if (provider === "google") {
-      const issuer = new URL(GOOGLE_ISSUER);
-      const response = await oauth.discoveryRequest(issuer, this.requestOptions());
-      return oauth.processDiscoveryResponse(issuer, response);
-    }
     const safe = safeTenant(tenant);
     const url = new URL(`https://${MICROSOFT_HOST}/${safe}/v2.0/.well-known/openid-configuration`);
     const response = await this.fetchImpl(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(10_000) });

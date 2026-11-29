@@ -1,5 +1,7 @@
 import { readCookie } from "./cookies.mjs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { credentialsMatch } from "./auth.mjs";
 import { OwnerSessionStore, OWNER_SESSION_DEFAULT_TTL_MS } from "./owner-session-store.mjs";
 import { createOwnerIdentityStore } from "./owner-identity-store.mjs";
@@ -61,7 +63,8 @@ export class ExternalAuth {
     if (session.ownerId !== state.ownerId) return null;
     if (session.provider === "paired-device" && (!await this.pairedDeviceActive(session.identity.subject) || !await this.pairedDeviceMatches(session.identity.subject, req))) return null;
     // Disconnect takes effect even if revocation persistence races or fails.
-    if (["github", "google", "microsoft"].includes(session.provider)) {
+    if (session.provider === "google") return null;
+    if (["github", "microsoft"].includes(session.provider)) {
       if (!await this.identities.findOwner(session.provider, session.identity.subject, { issuer: session.identity.issuer || "", tenantId: session.identity.tenantId || "" })) return null;
     }
     return session;
@@ -76,9 +79,22 @@ export class ExternalAuth {
   async createSession(req, identity, { ownerId, assurance = "external" } = {}) {
     const owner = ownerId || await this.identities.ensureOwner();
     const result = await this.sessions.create({ ownerId: owner, host: this.host(req), identity: publicIdentity(identity), assurance });
+    await this.recordSignIn().catch(() => {});
     // Rotation prevents retaining an old owner bearer after reauthentication.
     const old = this.token(req); if (old) await this.sessions.revoke(old);
     return { ok: true, identity: result.session.identity, session: result.session, cookie: cookie(req, result.token, Math.floor(this.sessionTtlMs / 1000), this.publicOrigin) };
+  }
+  // Only a counter: decides when the login screen offers Passkey registration.
+  async signInCount() {
+    try { const value = JSON.parse(await readFile(join(this.configDir, "owner-sign-ins.json"), "utf8")).count; return Number.isSafeInteger(value) && value > 0 ? value : 0; }
+    catch { return 0; }
+  }
+  async recordSignIn() {
+    const count = await this.signInCount() + 1;
+    const file = join(this.configDir, "owner-sign-ins.json"), temp = `${file}.${process.pid}.tmp`;
+    await mkdir(this.configDir, { recursive: true, mode: 0o700 });
+    await writeFile(temp, JSON.stringify({ count }), { mode: 0o600 });
+    await rename(temp, file);
   }
   async localLogin(req, input, expected) {
     const credentials = { username: String(input?.username || ""), password: String(input?.password || "") };
