@@ -417,7 +417,7 @@ final class Net {
                     if (message.isEmpty()) message = "HTTP " + status;
                     throw new ApiError(status, message);
                 }
-                return json;
+                return path.startsWith("/api/opencode/") ? unwrap(json) : json;
             } finally { connection.disconnect(); }
         }
     }
@@ -447,13 +447,9 @@ final class Net {
         return new JSONArray();
     }
 
-    /** Newer OpenCode wraps proxied results as {"data": ...}; returns the payload in either shape. */
+    /** Newer OpenCode wraps proxied results as {"data": ...}, as the web client unwraps; accepts either shape. */
     static Object unwrap(Object value) {
-        if (value instanceof JSONObject) {
-            JSONObject o = (JSONObject) value;
-            Object data = o.opt("data");
-            if ((data instanceof JSONObject || data instanceof JSONArray) && !o.has("id")) return data;
-        }
+        if (value instanceof JSONObject && ((JSONObject) value).has("data")) return ((JSONObject) value).opt("data");
         return value;
     }
 
