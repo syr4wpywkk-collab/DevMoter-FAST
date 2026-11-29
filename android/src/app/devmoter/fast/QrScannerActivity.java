@@ -56,7 +56,7 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == 1 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startCamera();
-        else hint.setText("カメラ権限がありません。接続リンクを手入力してください。");
+        else hint.setText("カメラ権限がありません。設定でカメラを許可すると、PCのQRコードで接続できます。");
     }
     @Override protected void onResume() { super.onResume(); resumed = true; startCamera(); }
     @Override protected void onPause() { resumed = false; stopCamera(); super.onPause(); }
@@ -74,7 +74,7 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
                 Camera.getCameraInfo(i, info);
                 if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
             }
-            if (id < 0) { hint.setText("背面カメラがありません。接続リンクを手入力してください。"); return; }
+            if (id < 0) { hint.setText("背面カメラがありません。この端末ではQRコードを読み取れません。"); return; }
             camera = Camera.open(id);
             Camera.Parameters params = camera.getParameters();
             if (params.getSupportedFocusModes() != null &&
@@ -94,7 +94,7 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
             camera.setPreviewDisplay(surface);
             camera.setPreviewCallback((data, c) -> decodeFrame(data, size.width, size.height));
             camera.startPreview();
-        } catch (Exception e) { stopCamera(); hint.setText("カメラを開始できません。接続リンクを手入力してください。"); }
+        } catch (Exception e) { stopCamera(); hint.setText("カメラを開始できません。他のアプリを閉じてからやり直してください。"); }
     }
 
     private void decodeFrame(byte[] data, int width, int height) {
@@ -107,10 +107,10 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
             try {
                 PlanarYUVLuminanceSource image = new PlanarYUVLuminanceSource(frame, width, height, 0, 0, width, height, false);
                 String value = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(image))).getText();
-                String link = MainActivity.pairingLink(value);
+                String link = Net.PairingLink.parse(value) == null ? null : value.trim();
                 runOnUiThread(() -> {
                     if (done || !resumed || isFinishing()) return;
-                    if (link == null) { hint.setText("DevMoterの接続QRではありません。"); return; }
+                    if (link == null) { hint.setText("DevMoterの接続QRではありません。PCで devmoter connect を実行してください。"); return; }
                     done = true; stopCamera();
                     setResult(RESULT_OK, new Intent().putExtra("pairing", link)); finish();
                 });
