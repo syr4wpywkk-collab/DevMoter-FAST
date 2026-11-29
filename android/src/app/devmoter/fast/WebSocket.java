@@ -167,6 +167,7 @@ final class WebSocket {
 
     void close() {
         closed = true;
-        try { socket.close(); } catch (IOException ignored) { }
+        // Closing TLS writes close_notify, which Android forbids on the main thread.
+        Net.IO.execute(() -> { try { socket.close(); } catch (IOException ignored) { } });
     }
 }
