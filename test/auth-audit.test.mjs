@@ -35,14 +35,37 @@ test("sign-ins are written with only time, method, outcome and source, using the
 });
 
 test("history returns recent events and 24-hour failure and lock counts", async () => {
-  const base = fakeBase(({ sql }) => sql.startsWith("CREATE") ? { results: [] } : { results: [
-    { rows: [{ at: 5, method: "local", outcome: "failure", source: "remote" }] },
-    { rows: [{ failures: 3, locks: 1 }] }
-  ] });
+  const base = fakeBase(({ sql }) => sql.startsWith("CREATE") ? { results: [] }
+    : sql.includes("ORDER BY") ? { results: [{ rows: [{ at: 5, method: "local", outcome: "failure", source: "remote" }] }] }
+    : { results: [{ rows: [{ failures: 3, locks: 1 }] }] });
   const audit = createAuthAudit({ url: "http://127.0.0.1:8790", fetchImpl: base.fetchImpl, now: () => 90_000_000 });
   assert.deepEqual(await audit.history(), { enabled: true, available: true,
     events: [{ at: 5, method: "local", outcome: "failure", source: "remote" }], last24h: { failures: 3, locks: 1 } });
-  assert.deepEqual(base.calls.at(-1).params, [20, 90_000_000 - 24 * 60 * 60 * 1000]);
+  assert.deepEqual(base.calls.at(-1).params, [90_000_000 - 24 * 60 * 60 * 1000]);
+});
+
+test("an empty history shows no events even though the counts row exists", async () => {
+  const base = fakeBase(({ sql }) => sql.includes("ORDER BY") || sql.startsWith("CREATE") ? { results: [] } : { results: [{ rows: [{ failures: 0, locks: 0 }] }] });
+  const audit = createAuthAudit({ url: "http://127.0.0.1:8790", fetchImpl: base.fetchImpl });
+  assert.deepEqual(await audit.history(), { enabled: true, available: true, events: [], last24h: { failures: 0, locks: 0 } });
+});
+
+test("failure writes are capped per minute so unauthenticated callers cannot flood the history", async () => {
+  const base = fakeBase(() => ({ results: [] }));
+  const audit = createAuthAudit({ url: "http://127.0.0.1:8790", fetchImpl: base.fetchImpl, now: () => 0 });
+  for (let i = 0; i < 25; i += 1) await audit.record({ method: "passkey", outcome: "failure", local: false });
+  await audit.record({ method: "github", outcome: "success", local: false });
+  const inserts = base.calls.filter(call => call.sql.startsWith("INSERT"));
+  assert.equal(inserts.filter(call => call.params[2] === "failure").length, 20);
+  assert.equal(inserts.at(-1).params[2], "success");
+});
+
+test("a mistyped Base URL disables history instead of stopping the server", async () => {
+  const errors = [];
+  const audit = createAuthAudit({ url: "http://127.0.0.1:8790/v1/databases/app/query", onError: error => errors.push(error) });
+  assert.equal(errors.length, 1);
+  await audit.record({ method: "local", outcome: "success", local: true });
+  assert.deepEqual(await audit.history(), { enabled: true, available: false });
 });
 
 test("Base being down never throws and reports the history as unavailable", async () => {

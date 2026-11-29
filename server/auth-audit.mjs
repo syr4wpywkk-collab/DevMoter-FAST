@@ -4,6 +4,8 @@ const TABLE = "devmoter_auth_events";
 const METHODS = new Set(["local", "github", "microsoft", "passkey", "paired-device"]);
 const OUTCOMES = new Set(["success", "failure", "locked"]);
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Unauthenticated callers can cause failures, so they may not flood the history.
+const MAX_FAILURE_WRITES_PER_MINUTE = 20;
 
 export function baseAuditTarget(url, database = "app") {
   if (!url) return null;
@@ -19,8 +21,16 @@ export function baseAuditTarget(url, database = "app") {
 }
 
 export function createAuthAudit({ url = "", apiKey = "", database = "app", fetchImpl = globalThis.fetch, now = Date.now, onError = () => {} } = {}) {
-  const target = baseAuditTarget(url, database || "app");
-  let ready = null;
+  let target = null;
+  try { target = baseAuditTarget(url, database || "app"); }
+  catch (error) { onError(error); }
+  const configured = Boolean(url);
+  let ready = null, failureWindow = 0, failureWrites = 0;
+  function failureAllowed() {
+    const minute = Math.floor(now() / 60000);
+    if (minute !== failureWindow) { failureWindow = minute; failureWrites = 0; }
+    return ++failureWrites <= MAX_FAILURE_WRITES_PER_MINUTE;
+  }
   async function query(sql, params = []) {
     const headers = { "content-type": "application/json" };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
@@ -34,25 +44,24 @@ export function createAuthAudit({ url = "", apiKey = "", database = "app", fetch
     return ready;
   }
   return {
-    enabled: Boolean(target),
+    enabled: configured,
     async record({ method, outcome, local }) {
       if (!target || !METHODS.has(method) || !OUTCOMES.has(outcome)) return;
+      if (outcome !== "success" && !failureAllowed()) return;
       try {
         await ensureTable();
         await query(`INSERT INTO ${TABLE} (at, method, outcome, source) VALUES (?1, ?2, ?3, ?4)`, [now(), method, outcome, local ? "local" : "remote"]);
       } catch (error) { onError(error); }
     },
     async history({ limit = 20 } = {}) {
-      if (!target) return { enabled: false };
+      if (!configured) return { enabled: false };
+      if (!target) return { enabled: true, available: false };
       try {
         await ensureTable();
         const since = now() - DAY_MS;
-        const result = await query(
-          `SELECT at, method, outcome, source FROM ${TABLE} ORDER BY id DESC LIMIT ?1; ` +
-          `SELECT SUM(CASE WHEN outcome = 'failure' THEN 1 ELSE 0 END) AS failures, SUM(CASE WHEN outcome = 'locked' THEN 1 ELSE 0 END) AS locks FROM ${TABLE} WHERE at >= ?2`,
-          [Math.max(1, Math.min(100, Number(limit) || 20)), since]
-        );
-        const [events, totals] = result?.results || [];
+        // Separate queries: Base leaves out the result of a statement that returned no rows.
+        const events = (await query(`SELECT at, method, outcome, source FROM ${TABLE} ORDER BY id DESC LIMIT ?1`, [Math.max(1, Math.min(100, Number(limit) || 20))]))?.results?.[0];
+        const totals = (await query(`SELECT COUNT(CASE WHEN outcome = 'failure' THEN 1 END) AS failures, COUNT(CASE WHEN outcome = 'locked' THEN 1 END) AS locks FROM ${TABLE} WHERE at >= ?1`, [since]))?.results?.[0];
         return {
           enabled: true, available: true,
           events: (events?.rows || []).map(row => ({ at: Number(row.at), method: String(row.method), outcome: String(row.outcome), source: String(row.source) })),
