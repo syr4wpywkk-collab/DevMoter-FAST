@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { createOfficeStore, OFFICE_LIMITS } from "./server/office/store.mjs";
 import { createOfficeAi } from "./server/office/ai.mjs";
 import http from "node:http";
@@ -1515,6 +1516,15 @@ async function requireOwner(req, { requireSession = false } = {}) {
   if (await stepUpRequired(req, session)) throw Object.assign(new Error("Confirm this sign-in with a Passkey"), { status: 401 });
   return session;
 }
+// WebAuthn rejects IP addresses as RP IDs, and a passkey bound to the public origin cannot be
+// registered from another host, so only offer registration where it can finish.
+function passkeyRegistrableHere(req, pk) {
+  try {
+    const rpHost = new URL(pk.origin).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const pageHost = new URL(`http://${req.headers.host}`).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return rpHost === pageHost && !isIP(rpHost);
+  } catch { return false; }
+}
 function localRecoveryStatus(req) {
   const available = systemFeatures.isLocalBootstrapRequest(req);
   return available ? { available, username: DEVMOTER_AUTH_USERNAME } : { available };
@@ -1530,7 +1540,7 @@ async function authStatus(req) {
     mode: PASSKEY_REQUIRED ? "passkey-step-up" : "normal",
     localRecovery: localRecoveryStatus(req),
     mobileQrLogin: MOBILE_QR_LOGIN,
-    passkeySuggested: ownerAuthenticated && !stepUp && !pk.credentialCount && await externalAuth.signInCount() >= 2,
+    passkeySuggested: ownerAuthenticated && !stepUp && !pk.credentialCount && passkeyRegistrableHere(req, pk) && await externalAuth.signInCount() >= 2,
     providers: {
       passkey: { configured: pk.enabled, available: pk.enabled, linked: pk.enabled },
       github: { configured: Boolean(externalAuth.githubClientId), linked: Boolean(state.providers.github) },
@@ -3311,9 +3321,10 @@ const server = http.createServer(async (req, res) => {
       url.pathname.startsWith("/api/auth/") &&
       !url.pathname.startsWith("/api/auth/passkey/")
     ) {
-      // Recovery is PC-only, so it is checked against the loopback page it was sent from, not the public origin.
-      const localRecoveryRequest = url.pathname === "/api/auth/local/login" && systemFeatures.isLocalBootstrapRequest(req);
-      if (!requireSameOriginMutation(req, res, localRecoveryRequest ? "" : DEVMOTER_PUBLIC_ORIGIN)) return;
+      // Recovery and the GitHub link that follows it happen on the PC itself, so they are checked
+      // against the loopback page they were sent from. Microsoft needs the public callback origin.
+      const localAuthRequest = systemFeatures.isLocalBootstrapRequest(req) && !url.pathname.startsWith("/api/auth/microsoft/");
+      if (!requireSameOriginMutation(req, res, localAuthRequest ? "" : DEVMOTER_PUBLIC_ORIGIN)) return;
       if (await externalAuthRoute(req, res, url)) return;
     }
 
