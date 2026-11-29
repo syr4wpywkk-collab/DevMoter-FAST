@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   DevMoterClient,
   DevMoterError,
@@ -26,6 +26,8 @@ function usage() {
     "DevMoter FAST CLI",
     "",
     "Usage:",
+    "  devmoter                (no arguments, installed command) back up uncommitted work, update to the latest main, rebuild, restart",
+    "  devmoter up             same as above",
     "  devmoter status [--json]",
     "  devmoter pair [--origin <https-origin>] [--device-token-file <path>]   (existing login required)",
     "  devmoter connect --origin <https-origin>   (host-approved mobile sign-in; local CLI only)",
@@ -247,6 +249,15 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (options.help || !command) {
     stdout.write(usage() + "\n");
     return options.help ? EXIT.OK : EXIT.USAGE;
+  }
+
+  if (command === "up") {
+    const script = fileURLToPath(new URL("../scripts/devmoter-up.sh", import.meta.url));
+    const child = spawn("bash", [script], { stdio: "inherit" });
+    return await new Promise(resolve => {
+      child.on("error", () => resolve(EXIT.SERVER));
+      child.on("exit", code => resolve(code ?? EXIT.SERVER));
+    });
   }
 
   if (command === "browser-mcp") {

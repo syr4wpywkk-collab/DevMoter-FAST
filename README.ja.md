@@ -244,6 +244,8 @@ bash scripts/start-pocket.sh
 http://127.0.0.1:8787
 ```
 
+インストール後は `devmoter` の一語で、未コミットの変更を `devmoter-backup/<日時>` ブランチに退避し、最新の main に移動して再ビルド・再起動できます（詳しくは [Operations](./docs/operations.md)）。
+
 正式なInstaller、Update flow、systemd user serviceについては [Operations](./docs/operations.md) と [Fast Install](./fastinstall.MD) を参照してください。
 
 ### スマートフォンからのPrivate access
