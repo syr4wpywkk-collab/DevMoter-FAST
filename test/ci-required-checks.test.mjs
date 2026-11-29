@@ -61,8 +61,8 @@ test("npm test covers every test file at any depth", async () => {
   assert.ok(expected.some(path => path.split("/").length > 2), "nested test directories exist");
 });
 
-test("lint checks the CLI, browser tests and Vite config too", async () => {
+test("lint checks the CLI, SDK, browser tests and Vite config too", async () => {
   const lint = await readFile(new URL("scripts/lint.mjs", root), "utf8");
-  for (const dir of ["src", "server", "test", "scripts", "public", "cli", "e2e"]) assert.match(lint, new RegExp(`"${dir}"`));
+  for (const dir of ["src", "server", "test", "scripts", "public", "cli", "e2e", "sdk"]) assert.match(lint, new RegExp(`"${dir}"`));
   assert.match(lint, /"vite\.config\.ts"/);
 });
