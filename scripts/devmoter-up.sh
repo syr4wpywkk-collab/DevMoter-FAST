@@ -38,6 +38,24 @@ service_env() {
     sed -n "s/^$2=//p" | tail -n 1
 }
 
+RESTART_HELPER='
+set -u
+unit="$1"; shift
+for pidfile in "$@"; do
+  pid="$(cat "$pidfile" 2>/dev/null || true)"
+  # Only a live DevMoter/OpenCode process: a stale pidfile may name a reused pid.
+  if [[ "$pid" =~ ^[0-9]+$ ]] &&
+     tr "\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -Eq "(server\.mjs|opencode)"; then
+    echo "手動起動の DevMoter を停止します (pid $pid)"
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
+  fi
+  rm -f "$pidfile"
+done
+systemctl --user enable --quiet "$unit" 2>/dev/null || true
+systemctl --user restart --no-block "$unit"
+'
+
 main() {
   case "${1:-}" in
     "") ;;
@@ -136,19 +154,20 @@ main() {
   if [ "$host" = "::1" ]; then host="[::1]"; fi
   local url="http://$host:$port/"
   echo "DevMoter のターミナルから実行した場合、ここで接続が切れます。少し待ってから $url を開き直してください。"
-  # A copy started by scripts/start-pocket.sh would hold the port.
-  local state_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode-pocket" pidfile pid
-  for pidfile in "$state_dir/pocket.pid" "$state_dir/opencode.pid"; do
-    pid="$(cat "$pidfile" 2>/dev/null || true)"
-    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
-      echo "手動起動の DevMoter を停止します (pid $pid)"
-      kill "$pid" 2>/dev/null || true
-      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
-    fi
-    rm -f "$pidfile"
-  done
-  systemctl --user enable --quiet "$unit" 2>/dev/null || true
-  systemctl --user restart --no-block "$unit"
+  # Stop a copy started by scripts/start-pocket.sh (it would hold the port)
+  # and queue the restart in a new session: if this runs inside a DevMoter
+  # terminal, closing that terminal must not cancel the restart.
+  local state_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode-pocket"
+  local restart_log
+  restart_log="$(git rev-parse --absolute-git-dir)/devmoter-up-restart.log"
+  local runner=()
+  if command -v setsid >/dev/null 2>&1; then runner=(setsid -w); fi
+  if ! "${runner[@]}" bash -c "$RESTART_HELPER" devmoter-restart "$unit" \
+       "$state_dir/pocket.pid" "$state_dir/opencode.pid" </dev/null >"$restart_log" 2>&1; then
+    cat "$restart_log" >&2
+    fail "再起動を依頼できませんでした。"
+  fi
+  cat "$restart_log"
 
   local ready=0 code
   for _ in $(seq 1 "${DEVMOTER_UP_WAIT_SECONDS:-120}"); do

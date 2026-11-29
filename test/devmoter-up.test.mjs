@@ -163,9 +163,11 @@ test("a copy started by start-pocket.sh is stopped before the service restarts",
   const f = await fixture(t);
   const stateDir = join(f.home, ".config/opencode-pocket");
   await mkdir(stateDir, { recursive: true });
-  const manual = spawn("sleep", ["30"], { stdio: "ignore" });
-  t.after(() => manual.kill());
+  const manual = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", "server.mjs"], { stdio: "ignore" });
+  const unrelated = spawn("sleep", ["30"], { stdio: "ignore" });
+  t.after(() => { manual.kill(); unrelated.kill(); });
   await writeFile(join(stateDir, "pocket.pid"), manual.pid + "\n");
+  await writeFile(join(stateDir, "opencode.pid"), unrelated.pid + "\n");
   const exited = new Promise(resolve => manual.on("exit", resolve));
   const result = await new Promise(resolve => {
     const child = spawn("bash", [join(f.repo, "scripts/devmoter-up.sh")], {
@@ -178,7 +180,9 @@ test("a copy started by start-pocket.sh is stopped before the service restarts",
   });
   assert.equal(result.status, 0, result.out);
   await exited;
-  assert.match(result.out, /pid \d+/);
+  assert.match(result.out, new RegExp("pid " + manual.pid));
+  assert.equal(unrelated.exitCode, null);
+  assert.equal(unrelated.signalCode, null);
 });
 
 test("a failed restart reports the journal command and exits non-zero", async t => {
