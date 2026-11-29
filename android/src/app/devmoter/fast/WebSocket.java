@@ -45,10 +45,11 @@ final class WebSocket {
     static WebSocket connect(URL url, List<String> protocols, String origin, String cookie) throws IOException {
         if (!"https".equals(url.getProtocol())) throw new IOException("wss only");
         int port = url.getPort() == -1 ? 443 : url.getPort();
-        SSLSocket socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+        Socket plain = new Socket();
+        SSLSocket socket = null;
         try {
-            socket.connect(new InetSocketAddress(url.getHost(), port), 15_000);
-            socket = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(socket, url.getHost(), port, true);
+            plain.connect(new InetSocketAddress(url.getHost(), port), 15_000);
+            socket = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(plain, url.getHost(), port, true);
             socket.startHandshake();
             if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(url.getHost(), socket.getSession())) throw new IOException("hostname mismatch");
             socket.setSoTimeout(0);
@@ -56,7 +57,7 @@ final class WebSocket {
             ws.handshake(url, port, protocols, origin, cookie);
             return ws;
         } catch (IOException e) {
-            try { socket.close(); } catch (IOException ignored) { }
+            try { if (socket != null) socket.close(); else plain.close(); } catch (IOException ignored) { }
             throw e;
         }
     }
