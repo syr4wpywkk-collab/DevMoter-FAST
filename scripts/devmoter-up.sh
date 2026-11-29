@@ -64,12 +64,30 @@ main() {
   previous="$(git rev-parse HEAD)"
   trap 'printf "\n途中で止まりました。元の状態はコミット %s%s に残っています。\n" "${previous:0:12}" "${backup:+ (退避ブランチ $backup)}" >&2' ERR
 
+  git fetch --quiet --prune "$remote" "$branch"
+  local target
+  target="$(git rev-parse "refs/remotes/$remote/$branch")"
+  # Ignored local files at paths the target tracks would be overwritten by the
+  # switch; keep them in the backup commit too.
+  local clobbered=() path
+  while IFS= read -r -d '' path; do
+    if [ -e "$path" ] || [ -L "$path" ]; then clobbered+=("$path"); fi
+  done < <(git ls-tree -r -z --name-only "$target" | git check-ignore -z --stdin || true)
+
   say "1/5 未コミットの変更を退避"
-  if [ -n "$(git status --porcelain)" ]; then
+  if [ -n "$(git status --porcelain)" ] || [ "${#clobbered[@]}" -gt 0 ]; then
     backup="devmoter-backup/$stamp"
     git switch --quiet -c "$backup"
+    # Staged content first: a later `git add -A` would replace it with the
+    # working-tree version of the same file.
+    if ! git diff --cached --quiet; then
+      backup_commit "DevMoter: ステージ済みの変更を退避 ($stamp)"
+    fi
     git add -A
-    backup_commit "DevMoter: 未コミットの変更を退避 ($stamp)"
+    if [ "${#clobbered[@]}" -gt 0 ]; then git add -f -- "${clobbered[@]}"; fi
+    if ! git diff --cached --quiet; then
+      backup_commit "DevMoter: 未コミットの変更を退避 ($stamp)"
+    fi
     echo "退避しました: ブランチ $backup"
   elif ! git symbolic-ref --quiet HEAD >/dev/null; then
     backup="devmoter-backup/$stamp"
@@ -80,9 +98,6 @@ main() {
   fi
 
   say "2/5 最新の $branch に移動"
-  git fetch --quiet --prune "$remote" "$branch"
-  local target
-  target="$(git rev-parse "refs/remotes/$remote/$branch")"
   if git show-ref --verify --quiet "refs/heads/$branch" &&
      ! git merge-base --is-ancestor "refs/heads/$branch" "$target"; then
     git branch "devmoter-backup/$stamp-$branch" "refs/heads/$branch"
@@ -121,6 +136,17 @@ main() {
   if [ "$host" = "::1" ]; then host="[::1]"; fi
   local url="http://$host:$port/"
   echo "DevMoter のターミナルから実行した場合、ここで接続が切れます。少し待ってから $url を開き直してください。"
+  # A copy started by scripts/start-pocket.sh would hold the port.
+  local state_dir="${XDG_CONFIG_HOME:-$HOME/.config}/opencode-pocket" pidfile pid
+  for pidfile in "$state_dir/pocket.pid" "$state_dir/opencode.pid"; do
+    pid="$(cat "$pidfile" 2>/dev/null || true)"
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+      echo "手動起動の DevMoter を停止します (pid $pid)"
+      kill "$pid" 2>/dev/null || true
+      for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
+    fi
+    rm -f "$pidfile"
+  done
   systemctl --user enable --quiet "$unit" 2>/dev/null || true
   systemctl --user restart --no-block "$unit"
 
