@@ -32,7 +32,7 @@ public final class CodeActivity extends Screen {
     private TextView preview, status, save, toggle;
     private ScrollView previewScroll;
     private View editorScroll;
-    private boolean writable, cachedView, highlighting, showingPreview;
+    private boolean writable, cachedView, highlighting, showingPreview, loaded;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -103,7 +103,7 @@ public final class CodeActivity extends Screen {
 
         if (writable) root.addView(new KeyBar(this, KeyBar.CODE, new KeyBar.Target() {
             @Override public void send(String raw) { }
-            @Override public void insert(String text) { editor.getText().replace(Math.max(0, editor.getSelectionStart()), Math.max(0, editor.getSelectionEnd()), text); }
+            @Override public void insert(String text) { if (!loaded) return; editor.getText().replace(Math.max(0, editor.getSelectionStart()), Math.max(0, editor.getSelectionEnd()), text); }
             @Override public void dismiss() {
                 InputMethodManager imm = getSystemService(InputMethodManager.class);
                 if (imm != null) imm.hideSoftInputFromWindow(editor.getWindowToken(), 0);
@@ -136,7 +136,8 @@ public final class CodeActivity extends Screen {
         editor.setText(content);
         highlighting = false;
         highlight();
-        setEditable(writable && !cachedView && !fromCache);
+        if (!fromCache && !cachedView) loaded = true;
+        setEditable(writable && loaded);
         updateDirty();
     }
 
@@ -151,10 +152,10 @@ public final class CodeActivity extends Screen {
 
     private void updateDirty() {
         if (save == null) return;
-        boolean dirty = !editor.getText().toString().equals(saved) && !cachedView;
+        boolean dirty = loaded && !editor.getText().toString().equals(saved);
         save.setEnabled(dirty);
         save.setAlpha(dirty ? 1f : 0.4f);
-        if (writable && !cachedView) status.setText(dirty ? "未保存の変更があります" : "Markdownは編集して保存できます");
+        if (writable && loaded) status.setText(dirty ? "未保存の変更があります" : "Markdownは編集して保存できます");
     }
 
     private void highlight() {
@@ -185,6 +186,7 @@ public final class CodeActivity extends Screen {
     }
 
     private void save() {
+        if (!loaded) return;
         String submitted = editor.getText().toString();
         save.setEnabled(false);
         run(() -> api.put("/api/projects/" + Net.pathSegment(project) + "/file", new JSONObject().put("path", path).put("content", submitted)), ok -> {
