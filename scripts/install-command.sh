@@ -27,6 +27,10 @@ cat > "$staged" <<WRAPPER
 $MARKER
 set -euo pipefail
 REPO="$REPO"
+if [ "\$(id -u)" != "\$(stat -c %u "\$REPO")" ]; then
+  echo "devmoter runs only as the owner of \$REPO." >&2
+  exit 1
+fi
 if [ "\$#" -eq 0 ]; then
   exec bash "\$REPO/scripts/devmoter-up.sh"
 fi
