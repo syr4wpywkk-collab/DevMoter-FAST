@@ -10,6 +10,17 @@ Passkeys remain scoped to the browser origin's WebAuthn RP ID. Owner sign-in and
 
 Run one DevMoter service process per config directory. Auth registry mutations and verification counters are serialized within that process, including separate store instances. Sharing these files between concurrent service processes or network hosts is not supported; use separate config directories for separate installations.
 
+## GitHub setup
+
+GitHub sign-in uses the OAuth Device Flow, so it needs only a public Client ID (no client secret and no callback on the DevMoter host).
+
+1. On GitHub, open **Settings > Developer settings > OAuth Apps > New OAuth App**. Use the DevMoter URL for the homepage and callback URL (Device Flow does not use the callback).
+2. After creating the app, check **Enable Device Flow** and copy the **Client ID**.
+3. Add `DEVMOTER_GITHUB_CLIENT_ID=<Client ID>` to the private environment file described in [Configure the systemd user service](#configure-the-systemd-user-service) and restart the service.
+4. Sign in once with local recovery, then open **Account > GitHub > Connect** and approve the code shown on GitHub. From then on the login screen offers **Continue with GitHub**.
+
+The login screen lists only sign-in methods that are already linked to the owner. Until one is linked, it opens local recovery directly.
+
 ## Google and Microsoft setup
 
 Register each OAuth application with the exact callback URL for the origin used to open DevMoter. Set `DEVMOTER_PUBLIC_ORIGIN` to that same canonical origin (scheme, host, and optional port, with no path), especially behind Tailscale Serve or another reverse proxy. The callback is derived from this configured public origin, not an arbitrary request `Host` or forwarded header. Remote sign-in requires HTTPS. HTTP is supported only for loopback development (`localhost` / `127.0.0.1`). Do not use a public tunnel or expose this single-owner service directly to the internet.
@@ -43,6 +54,7 @@ Use ordinary systemd assignments in that file, for example:
 
 ```ini
 DEVMOTER_PUBLIC_ORIGIN=https://YOUR-DEV-MOTER-HOST
+DEVMOTER_GITHUB_CLIENT_ID=...
 DEVMOTER_GOOGLE_CLIENT_ID=...
 DEVMOTER_GOOGLE_CLIENT_SECRET=...
 DEVMOTER_MICROSOFT_CLIENT_ID=...
