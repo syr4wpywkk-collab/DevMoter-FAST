@@ -27,6 +27,15 @@ GitHub sign-in uses the OAuth Device Flow, so it needs only a public Client ID (
 - **Local recovery** sits behind **Can't sign in?** and works only on the PC itself (`127.0.0.1` / `localhost`, no proxy headers). Remote requests to `/api/auth/local/login` get 403. Until a method is linked, the PC opens recovery directly.
 - Google sign-in was removed. Existing Google sessions stop working; a stored Google binding can still be disconnected from Account settings.
 
+### Sign-in history in DevMoter Base
+
+DevMoter can keep a sign-in history in [DevMoter Base](../base/README.md) and show it under **Account > Sign-in history**, with the failed and locked attempts of the last 24 hours. The recovery password stays in the local file, so recovery still works when Base is down; history writes are best effort and never block sign-in.
+
+1. Start DevMoter Base on a loopback port other than DevMoter's (its sample config also uses 8787), with an SQLite database such as `app`, and create an API key (`npm run keys -- create devmoter-fast` in `base/`).
+2. Set `DEVMOTER_BASE_URL=http://127.0.0.1:<base port>`, `DEVMOTER_BASE_API_KEY=<key>` and optionally `DEVMOTER_BASE_DATABASE` (default `app`) in the private environment file, then restart.
+
+DevMoter creates the `devmoter_auth_events` table itself. Each row holds only the time, the method (`local`, `github`, `microsoft`, `passkey`, `paired-device`), the outcome (`success`, `failure`, `locked`) and whether the request came from this PC; no usernames, passwords, tokens or IP addresses. Successful sign-ins are recorded for every method; failures only for local recovery (PC-only) and passkey checks, with remote failures capped at 20 rows per minute, so remote callers cannot flood the history or push out the PC's lockouts. An invalid `DEVMOTER_BASE_URL` turns the history off with one log line instead of stopping the server. Lockout decisions are still made in memory by the server.
+
 ## Microsoft setup
 
 Register each OAuth application with the exact callback URL for the origin used to open DevMoter. Set `DEVMOTER_PUBLIC_ORIGIN` to that same canonical origin (scheme, host, and optional port, with no path), especially behind Tailscale Serve or another reverse proxy. The callback is derived from this configured public origin, not an arbitrary request `Host` or forwarded header. Remote sign-in requires HTTPS. HTTP is supported only for loopback development (`localhost` / `127.0.0.1`). Do not use a public tunnel or expose this single-owner service directly to the internet.
