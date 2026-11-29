@@ -156,7 +156,7 @@ test("phones away from the PC are told to sign in with the QR code only", async 
   const dom = new JSDOM(source, { url: "https://devmoter.test/login.html", runScripts: "outside-only", pretendToBeVisual: true });
   t.after(() => dom.window.close());
   dom.window.matchMedia = query => ({ matches: query === "(pointer: coarse)" });
-  dom.window.fetch = async () => ({ ok: true, async json() { return { authenticated: false, localRecovery: { available: false }, providers: {
+  dom.window.fetch = async () => ({ ok: true, async json() { return { authenticated: false, mobileQrLogin: true, localRecovery: { available: false }, providers: {
     passkey: { available: true }, github: { configured: true, linked: true }
   } }; } });
   dom.window.eval(scriptSource);
@@ -198,4 +198,18 @@ test("a locked recovery attempt says how long to wait", async t => {
   await new Promise(resolve => setTimeout(resolve, 0));
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.match(document.querySelector("#message").textContent, /Try again in 10 min/);
+});
+
+test("phones keep linked methods when the host cannot issue QR sign-ins", async t => {
+  const dom = new JSDOM(source, { url: "https://devmoter.test/login.html", runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  dom.window.matchMedia = query => ({ matches: query === "(pointer: coarse)" });
+  dom.window.fetch = async () => ({ ok: true, async json() { return { authenticated: false, mobileQrLogin: false, localRecovery: { available: false }, providers: {
+    github: { configured: true, linked: true }
+  } }; } });
+  dom.window.eval(scriptSource);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const document = dom.window.document;
+  assert.deepEqual([...document.querySelectorAll("#providers button")].map(button => button.dataset.provider), ["github"]);
+  assert.equal(document.querySelector("#mobileQr").hidden, true);
 });

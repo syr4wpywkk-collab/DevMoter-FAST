@@ -92,7 +92,7 @@
         <div class="device-actions"><button id="registerPasskey" class="primary" type="button" data-i18n="registerPasskey">Register Passkey</button><button id="skipPasskey" class="copy" type="button" data-i18n="notNow">Not now</button></div>
       </div>
       <details id="recovery"><summary id="recoverySummary" data-i18n="useLocalRecovery">Can't sign in?</summary>
-        <form id="recoveryForm">
+        <form id="recoveryForm" method="post">
           <label for="username" data-i18n="usernameLabel">Username</label><input id="username" name="username" autocomplete="username" value="devmoter" />
           <label for="password" data-i18n="recoveryPasswordLabel">Recovery password</label><input id="password" name="password" type="password" autocomplete="current-password" />
           <button id="localLogin" class="recovery" type="submit" data-i18n="continueRecovery">Continue with recovery</button>

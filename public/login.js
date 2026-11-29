@@ -324,7 +324,7 @@
       button.addEventListener("click", () => startProvider(name, button)); return button;
     }
     function recoveryLocal() { return authStatus?.localRecovery?.available !== false; }
-    function mobileQrOnly() { return !recoveryLocal() && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches); }
+    function mobileQrOnly() { return Boolean(authStatus?.mobileQrLogin) && !recoveryLocal() && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches); }
     function renderProviders() {
       if (!authStatus) return;
       const passkey = providerInfo("passkey"), github = providerInfo("github"), microsoft = providerInfo("microsoft");

@@ -449,3 +449,26 @@ test("public auth requests avoid unknown-token writes and bound pending Passkey 
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("local recovery works from the PC's loopback page when a public HTTPS origin is configured", async () => {
+  const home = await mkdtemp(join(tmpdir(), "devmoter-auth-v2-public-recovery-"));
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const child = startServer({ home, port, publicOrigin: "https://devmoter.example.test" });
+  try {
+    await waitForReady(child);
+    const login = await localLogin(origin);
+    assert.equal(login.status, 200);
+    const status = await (await fetch(`${origin}/api/auth/status`)).json();
+    assert.equal(status.mobileQrLogin, true);
+    const crossOrigin = await fetch(`${origin}/api/auth/local/login`, {
+      method: "POST",
+      headers: { origin: "https://attacker.example", "content-type": "application/json" },
+      body: JSON.stringify(recovery)
+    });
+    assert.equal(crossOrigin.status, 403);
+  } finally {
+    await stop(child);
+    await rm(home, { recursive: true, force: true });
+  }
+});
