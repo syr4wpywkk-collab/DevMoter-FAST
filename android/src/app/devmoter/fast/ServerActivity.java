@@ -43,6 +43,7 @@ public final class ServerActivity extends Screen {
         super.onCreate(saved);
         if (profile == null) return;
         tab = saved == null ? 0 : saved.getInt("tab", 0);
+        Feedback.requestPermission(this);
         build();
     }
 
@@ -264,7 +265,8 @@ public final class ServerActivity extends Screen {
 
     private void createSession() {
         run(() -> api.post("/api/opencode/session", new JSONObject()), created -> {
-            JSONObject session = created instanceof JSONObject ? (JSONObject) created : new JSONObject();
+            Object payload = Net.unwrap(created);
+            JSONObject session = payload instanceof JSONObject ? (JSONObject) payload : new JSONObject();
             String id = Net.string(session.opt("id"));
             if (id == null) { showError(0, "セッションを作成できませんでした。"); return; }
             Feedback.success(this);
