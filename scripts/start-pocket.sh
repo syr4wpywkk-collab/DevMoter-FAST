@@ -71,6 +71,20 @@ stop_pidfile() {
   rm -f "$pidfile"
 }
 
+# A single readiness request that never answers must not stall startup: each
+# curl is capped, and each readiness phase has a wall-clock deadline.
+READY_REQUEST_TIMEOUT="${DEVMOTER_READY_REQUEST_TIMEOUT:-5}"
+READY_TIMEOUT="${DEVMOTER_READY_TIMEOUT:-120}"
+# DevMoter's /api/health and provider list wait on backend checks (Codex
+# initialize, `devin auth status`) that can legitimately take ~10s.
+HEALTH_REQUEST_TIMEOUT="${DEVMOTER_HEALTH_REQUEST_TIMEOUT:-30}"
+for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT" "$HEALTH_REQUEST_TIMEOUT"; do
+  if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+    echo "DEVMOTER_READY_REQUEST_TIMEOUT, DEVMOTER_READY_TIMEOUT and DEVMOTER_HEALTH_REQUEST_TIMEOUT must be positive whole seconds" >&2
+    exit 1
+  fi
+done
+
 echo "🧹 old processes"
 stop_pidfile "$POCKET_PIDFILE"
 stop_pidfile "$OC_PIDFILE"
@@ -119,7 +133,7 @@ curl_auth_get() {
   curl_escape_into user "$1"
   curl_escape_into pass "$2"
   shift 2
-  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - "$@"
+  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - --max-time "${CURL_MAX_TIME:-$READY_REQUEST_TIMEOUT}" "$@"
 }
 
 oc_get() {
@@ -127,6 +141,7 @@ oc_get() {
 }
 
 echo "⏳ OpenCode runtime warmup"
+DEADLINE=$((SECONDS + READY_TIMEOUT))
 for i in $(seq 1 80); do
   if INFO_RAW="$(oc_get /api/info)" HEALTH_RAW="$(oc_get /global/health)" \
      LOCATION_RAW="$(oc_get /api/location)" MODELS_RAW="$(oc_get /api/model)" python3 - 2>/dev/null <<'PY'
@@ -156,7 +171,7 @@ PY
     break
   fi
 
-  if [ "$i" -eq 80 ]; then
+  if [ "$i" -eq 80 ] || [ "$SECONDS" -ge "$DEADLINE" ]; then
     echo "❌ OpenCode runtime failed to become ready (version endpoint, /api/location or /api/model)"
     tail -n 80 "$OC_LOG" || true
     exit 1
@@ -170,8 +185,9 @@ nohup env   OPENCODE_URL="http://127.0.0.1:$OC_PORT"   OPENCODE_SERVER_USERNAME=
 POCKET_PID=$!
 echo "$POCKET_PID" > "$POCKET_PIDFILE"
 
+DEADLINE=$((SECONDS + READY_TIMEOUT))
 for i in $(seq 1 40); do
-  RESULT="$(curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/health" 2>/dev/null || true)"
+  RESULT="$(CURL_MAX_TIME="$HEALTH_REQUEST_TIMEOUT" curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/health" 2>/dev/null || true)"
   if [ -n "$RESULT" ] && echo "$RESULT" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
@@ -183,7 +199,7 @@ assert data["backends"]["codex"]["online"] is True
     echo "$RESULT"
     echo
 
-    PROVIDERS="$(curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/opencode/pocket/providers" 2>/dev/null || true)"
+    PROVIDERS="$(CURL_MAX_TIME="$HEALTH_REQUEST_TIMEOUT" curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/opencode/pocket/providers" 2>/dev/null || true)"
     if [ -n "$PROVIDERS" ]; then
       echo "$PROVIDERS" | python3 -c '
 import json, sys
@@ -213,7 +229,7 @@ if not providers or model_count == 0:
     exit 0
   fi
 
-  if [ "$i" -eq 40 ]; then
+  if [ "$i" -eq 40 ] || [ "$SECONDS" -ge "$DEADLINE" ]; then
     echo "❌ DevMoter failed"
     echo "$RESULT"
     tail -n 100 "$POCKET_LOG" || true
