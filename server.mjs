@@ -365,6 +365,8 @@ const authAudit = createAuthAudit({
   }
 });
 const auditSignIn = (req, method, outcome) => { void authAudit.record({ method, outcome, local: systemFeatures.isLocalBootstrapRequest(req) }); };
+// A sign-in that still needs the Passkey check is recorded when that check succeeds.
+const auditSignInSuccess = async (req, method, assurance) => { if (!await stepUpRequired(req, { assurance })) auditSignIn(req, method, "success"); };
 const MOBILE_QR_LOGIN = Boolean(!PASSKEY_REQUIRED && isLoopbackHost(HOST) && configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN));
 const mobileLogin = createMobileLoginHandler({
   origin: configuredMobileOrigin(DEVMOTER_PUBLIC_ORIGIN),
@@ -1569,7 +1571,7 @@ async function externalAuthRoute(req, res, url) {
       const result = await oidcAuth.callback(req, callback[1], url);
       res.setHeader("set-cookie", result.clearCookie);
       const session = await externalAuth.acceptOidc(req, result);
-      auditSignIn(req, callback[1], "success");
+      await auditSignInSuccess(req, callback[1], "external");
       res.writeHead(302, { "location": "/login.html?signin=success", "cache-control": "no-store", "set-cookie": [session.cookie, result.clearCookie] });
       res.end(); return true;
     }
@@ -1599,7 +1601,7 @@ async function externalAuthRoute(req, res, url) {
         throw Object.assign(new Error("Invalid recovery username or password"), { status: 401 });
       }
       const result = await externalAuth.localLogin(req, payload, AUTH_CONFIG);
-      auditSignIn(req, "local", "success");
+      await auditSignInSuccess(req, "local", "password");
       jsonWithCookie(res, 200, { ok: true, identity: result.identity }, result.cookie); return true;
     }
     if (req.method === "GET" && url.pathname === "/api/auth/account") {
@@ -1649,7 +1651,7 @@ async function externalAuthRoute(req, res, url) {
     }
     if (req.method === "POST" && url.pathname === "/api/auth/github/poll") {
       const result = await externalAuth.pollGithub(req, (await readJson(req, 64 * 1024))?.flowId);
-      if (result.status === "complete") auditSignIn(req, "github", "success");
+      if (result.status === "complete") await auditSignInSuccess(req, "github", "external");
       const { cookie: cookies, ...payload } = result;
       if (cookies) jsonWithCookie(res, 200, payload, cookies); else json(res, 200, payload);
       return true;
