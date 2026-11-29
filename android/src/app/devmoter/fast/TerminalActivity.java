@@ -27,6 +27,7 @@ public final class TerminalActivity extends Screen implements TerminalView.Host 
     private final StringBuilder pending = new StringBuilder();
     private boolean frameScheduled;
     private Thread worker;
+    private final java.util.concurrent.ExecutorService sender = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -161,7 +162,7 @@ public final class TerminalActivity extends Screen implements TerminalView.Host 
         terminal.followBottom();
         final String payload = value;
         WebSocket ws = socket;
-        Net.IO.execute(() -> {
+        sender.execute(() -> {
             try {
                 if (ws != null) { ws.send(new JSONObject().put("type", "input").put("data", payload).toString()); return; }
             } catch (Exception ignored) { }
@@ -171,7 +172,7 @@ public final class TerminalActivity extends Screen implements TerminalView.Host 
 
     @Override public void resized(int cols, int rows) {
         this.cols = cols; this.rows = rows;
-        Net.IO.execute(this::sendResize);
+        sender.execute(this::sendResize);
     }
 
     private void sendResize() {
@@ -194,6 +195,7 @@ public final class TerminalActivity extends Screen implements TerminalView.Host 
         WebSocket ws = socket;
         if (ws != null) ws.close();
         if (worker != null) worker.interrupt();
+        sender.shutdown();
         if (!persistent && api != null) {
             Map<String, String> headers = tokenHeaders();
             Net.IO.execute(() -> { try { api.delete(base, headers); } catch (Exception ignored) { } });
