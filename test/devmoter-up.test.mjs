@@ -50,6 +50,7 @@ async function fixture(t) {
   await stub(bin, "systemctl", [
     'echo "systemctl $*" >> "$CALL_LOG"',
     'case "$*" in',
+    '  *WorkingDirectory*) echo "${UNIT_WORKDIR:-$PWD}" ;;',
     '  *" show "*) echo "POCKET_HOST=127.0.0.1 POCKET_PORT=8788" ;;',
     '  *is-failed*) exit 1 ;;',
     'esac',
@@ -218,4 +219,16 @@ test("install-command writes a managed wrapper and never replaces a foreign comm
   const refused = install();
   assert.notEqual(refused.status, 0);
   assert.equal(await readFile(target, "utf8"), "#!/bin/sh\necho mine\n");
+});
+
+test("a service set up for another checkout is not restarted", async t => {
+  const f = await fixture(t);
+  const result = run("bash", [join(f.repo, "scripts/devmoter-up.sh")], {
+    cwd: f.home, env: { ...f.env, DEVMOTER_UP_WAIT_SECONDS: "3", UNIT_WORKDIR: f.seed }
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /再起動しませんでした/);
+  assert.match(result.stderr, /mv ".*systemd\/user\/devmoter-fast\.service" ".*\.service\.\d{8}-\d{6}\.bak" && bash "\/.*\/scripts\/install-systemd-user\.sh"/);
+  assert.match(result.stderr, new RegExp(f.seed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(await readFile(f.log, "utf8"), /restart/);
 });

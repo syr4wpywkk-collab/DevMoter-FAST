@@ -146,6 +146,12 @@ main() {
   if ! systemctl --user cat "$unit" >/dev/null 2>&1; then
     bash scripts/install-systemd-user.sh
   fi
+  local workdir
+  workdir="$(systemctl --user show -p WorkingDirectory --value "$unit" 2>/dev/null || true)"
+  if [ -n "$workdir" ] && [ "$(cd "$workdir" 2>/dev/null && pwd -P)" != "$(pwd -P)" ]; then
+    local unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit"
+    fail "$unit は別のフォルダ ($workdir) の DevMoter を起動する設定なので、再起動しませんでした。このフォルダに切り替えるには: mv \"$unit_file\" \"$unit_file.$stamp.bak\" && bash \"$repo/scripts/install-systemd-user.sh\""
+  fi
   local host port
   host="$(service_env "$unit" POCKET_HOST)"
   port="$(service_env "$unit" POCKET_PORT)"
