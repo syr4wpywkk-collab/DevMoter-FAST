@@ -31,7 +31,6 @@ final class TerminalView extends View {
     private final GestureDetector gestures;
     private final ScaleGestureDetector scale;
     private float dragRemainder;
-    private final char[] one = new char[1];
 
     TerminalView(Context context, Host host) {
         super(context);
@@ -109,7 +108,7 @@ final class TerminalView extends View {
             float y = y0 + r * cellHeight;
             int n = Math.min(line.ch.length, screen.cols);
             for (int c = 0; c < n; c++) {
-                char ch = line.ch[c];
+                int ch = line.ch[c];
                 if (ch == 0) continue;
                 int a = line.attr[c];
                 int fg = VtScreen.color(line.fg[c], Ui.terminalFg), bg = VtScreen.color(line.bg[c], Ui.terminalBg);
@@ -123,8 +122,7 @@ final class TerminalView extends View {
                 paint.setColor((a & VtScreen.DIM) != 0 ? (fg & 0x00FFFFFF) | 0x99000000 : fg);
                 paint.setFakeBoldText((a & VtScreen.BOLD) != 0);
                 paint.setUnderlineText((a & VtScreen.UNDERLINE) != 0);
-                one[0] = ch;
-                canvas.drawText(one, 0, 1, x, y + baseline, paint);
+                canvas.drawText(new String(Character.toChars(ch)), x, y + baseline, paint);
             }
         }
     }

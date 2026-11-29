@@ -14,8 +14,8 @@ final class VtScreen {
     private static final int SCROLLBACK = 5000;
 
     static final class Line {
-        char[] ch; int[] fg; int[] bg; byte[] attr;
-        Line(int cols) { ch = new char[cols]; fg = new int[cols]; bg = new int[cols]; attr = new byte[cols]; clear(0, cols, DEFAULT, DEFAULT); }
+        int[] ch; int[] fg; int[] bg; byte[] attr;
+        Line(int cols) { ch = new int[cols]; fg = new int[cols]; bg = new int[cols]; attr = new byte[cols]; clear(0, cols, DEFAULT, DEFAULT); }
         void clear(int from, int to, int fgColor, int bgColor) {
             for (int i = Math.max(0, from); i < Math.min(to, ch.length); i++) { ch[i] = ' '; fg[i] = fgColor; bg[i] = bgColor; attr[i] = 0; }
         }
@@ -28,7 +28,7 @@ final class VtScreen {
         }
         String text() {
             StringBuilder s = new StringBuilder();
-            for (char c : ch) if (c != 0) s.append(c);
+            for (int c : ch) if (c != 0) s.appendCodePoint(c);
             int end = s.length();
             while (end > 0 && s.charAt(end - 1) == ' ') end--;
             return s.substring(0, end);
@@ -69,6 +69,7 @@ final class VtScreen {
         if (!alternate && cursorY >= newRows) cursorY = newRows - 1;
         cols = newCols; rows = newRows;
         cursorX = Math.min(cursorX, cols - 1); cursorY = Math.min(cursorY, rows - 1);
+        savedX = Math.min(savedX, cols - 1); savedY = Math.min(savedY, rows - 1);
         top = 0; bottom = rows - 1;
         wrapPending = false;
         revision++;
@@ -136,13 +137,17 @@ final class VtScreen {
             case ']': state = 3; break;
             case '(': case ')': case '*': case '+': state = 4; break;
             case '7': savedX = cursorX; savedY = cursorY; break;
-            case '8': cursorX = savedX; cursorY = savedY; wrapPending = false; break;
+            case '8': restoreCursor(); break;
             case 'D': lineFeed(); break;
             case 'E': cursorX = 0; lineFeed(); break;
             case 'M': if (cursorY == top) scrollDown(1); else if (cursorY > 0) cursorY--; break;
             case 'c': reset(); break;
             default: break;
         }
+    }
+
+    private void restoreCursor() {
+        cursorX = clamp(savedX, cols); cursorY = clamp(savedY, rows); wrapPending = false;
     }
 
     private void reset() {
@@ -165,14 +170,13 @@ final class VtScreen {
             wrapPending = false;
         }
         Line line = screen[cursorY];
-        char ch = cp > 0xFFFF ? '\uFFFD' : (char) cp;
-        put(line, cursorX, ch);
-        if (width == 2 && cursorX + 1 < cols) put(line, cursorX + 1, (char) 0);
+        put(line, cursorX, cp);
+        if (width == 2 && cursorX + 1 < cols) put(line, cursorX + 1, 0);
         cursorX += width;
         if (cursorX >= cols) { cursorX = cols - 1; wrapPending = true; }
     }
 
-    private void put(Line line, int x, char ch) {
+    private void put(Line line, int x, int ch) {
         line.ch[x] = ch; line.fg[x] = fg; line.bg[x] = bg; line.attr[x] = (byte) attr;
     }
 
@@ -257,7 +261,7 @@ final class VtScreen {
                 cursorX = 0; cursorY = 0;
                 break;
             case 's': savedX = cursorX; savedY = cursorY; break;
-            case 'u': cursorX = savedX; cursorY = savedY; break;
+            case 'u': restoreCursor(); break;
             case 'm': sgr(p); break;
             case 'h': case 'l': if (priv) mode(p, command == 'h'); break;
             default: break;
@@ -296,7 +300,7 @@ final class VtScreen {
                         alt = blank(rows, cols); screen = alt; alternate = true;
                     } else if (!on && alternate) {
                         screen = main; alternate = false;
-                        if (m == 1049) { cursorX = savedX; cursorY = savedY; }
+                        if (m == 1049) restoreCursor();
                     }
                     top = 0; bottom = rows - 1;
                     break;
