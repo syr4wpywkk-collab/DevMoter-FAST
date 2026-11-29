@@ -43,6 +43,7 @@ public final class ServerActivity extends Screen {
         super.onCreate(saved);
         if (profile == null) return;
         tab = saved == null ? 0 : saved.getInt("tab", 0);
+        Feedback.requestPermission(this);
         build();
     }
 
@@ -241,6 +242,7 @@ public final class ServerActivity extends Screen {
             LinearLayout line = Ui.row(this);
             LinearLayout text = listRow(titles.get(i), Ui.relative(updated(session)), false);
             text.setBackground(null);
+            text.setClickable(false);
             line.addView(text, Ui.fill(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             if (running.contains(id)) {
                 ProgressBar spinner = new ProgressBar(this);
@@ -264,7 +266,8 @@ public final class ServerActivity extends Screen {
 
     private void createSession() {
         run(() -> api.post("/api/opencode/session", new JSONObject()), created -> {
-            JSONObject session = created instanceof JSONObject ? (JSONObject) created : new JSONObject();
+            Object payload = Net.unwrap(created);
+            JSONObject session = payload instanceof JSONObject ? (JSONObject) payload : new JSONObject();
             String id = Net.string(session.opt("id"));
             if (id == null) { showError(0, "セッションを作成できませんでした。"); return; }
             Feedback.success(this);

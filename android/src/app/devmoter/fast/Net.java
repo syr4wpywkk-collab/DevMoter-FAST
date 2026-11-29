@@ -417,7 +417,7 @@ final class Net {
                     if (message.isEmpty()) message = "HTTP " + status;
                     throw new ApiError(status, message);
                 }
-                return json;
+                return path.startsWith("/api/opencode/") ? unwrap(json) : json;
             } finally { connection.disconnect(); }
         }
     }
@@ -438,12 +438,19 @@ final class Net {
     // MARK: JSON helpers
 
     static JSONArray list(Object value, String key) {
+        value = unwrap(value);
         if (value instanceof JSONArray) return (JSONArray) value;
         if (key != null && value instanceof JSONObject) {
             JSONArray array = ((JSONObject) value).optJSONArray(key);
             if (array != null) return array;
         }
         return new JSONArray();
+    }
+
+    /** Newer OpenCode wraps proxied results as {"data": ...}, as the web client unwraps; accepts either shape. */
+    static Object unwrap(Object value) {
+        if (value instanceof JSONObject && ((JSONObject) value).has("data")) return ((JSONObject) value).opt("data");
+        return value;
     }
 
     static String string(Object value) {
