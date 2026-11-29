@@ -222,7 +222,6 @@ public final class MainActivity extends Activity {
         Net.CookieVault.save(this, profile.id, cookies);
         Screen.forget(profile.id);
         Feedback.success(this);
-        Feedback.requestPermission(this);
         renderProfiles();
         startActivity(new Intent(this, ServerActivity.class).putExtra("profile", profile.id));
     }
