@@ -438,12 +438,23 @@ final class Net {
     // MARK: JSON helpers
 
     static JSONArray list(Object value, String key) {
+        value = unwrap(value);
         if (value instanceof JSONArray) return (JSONArray) value;
         if (key != null && value instanceof JSONObject) {
             JSONArray array = ((JSONObject) value).optJSONArray(key);
             if (array != null) return array;
         }
         return new JSONArray();
+    }
+
+    /** Newer OpenCode wraps proxied results as {"data": ...}; returns the payload in either shape. */
+    static Object unwrap(Object value) {
+        if (value instanceof JSONObject) {
+            JSONObject o = (JSONObject) value;
+            Object data = o.opt("data");
+            if ((data instanceof JSONObject || data instanceof JSONArray) && !o.has("id")) return data;
+        }
+        return value;
     }
 
     static String string(Object value) {
