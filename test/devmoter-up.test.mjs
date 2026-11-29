@@ -34,6 +34,7 @@ async function fixture(t) {
   const env = {
     ...process.env,
     HOME: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
     PATH: bin + ":" + process.env.PATH,
     CALL_LOG: log,
     GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
