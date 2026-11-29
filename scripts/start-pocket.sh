@@ -75,9 +75,12 @@ stop_pidfile() {
 # curl is capped, and each readiness phase has a wall-clock deadline.
 READY_REQUEST_TIMEOUT="${DEVMOTER_READY_REQUEST_TIMEOUT:-5}"
 READY_TIMEOUT="${DEVMOTER_READY_TIMEOUT:-120}"
-for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT"; do
+# DevMoter's /api/health and provider list wait on backend checks (Codex
+# initialize, `devin auth status`) that can legitimately take ~10s.
+HEALTH_REQUEST_TIMEOUT="${DEVMOTER_HEALTH_REQUEST_TIMEOUT:-30}"
+for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT" "$HEALTH_REQUEST_TIMEOUT"; do
   if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
-    echo "DEVMOTER_READY_REQUEST_TIMEOUT and DEVMOTER_READY_TIMEOUT must be positive whole seconds" >&2
+    echo "DEVMOTER_READY_REQUEST_TIMEOUT, DEVMOTER_READY_TIMEOUT and DEVMOTER_HEALTH_REQUEST_TIMEOUT must be positive whole seconds" >&2
     exit 1
   fi
 done
@@ -130,7 +133,7 @@ curl_auth_get() {
   curl_escape_into user "$1"
   curl_escape_into pass "$2"
   shift 2
-  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - --max-time "$READY_REQUEST_TIMEOUT" "$@"
+  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - --max-time "${CURL_MAX_TIME:-$READY_REQUEST_TIMEOUT}" "$@"
 }
 
 oc_get() {
@@ -184,7 +187,7 @@ echo "$POCKET_PID" > "$POCKET_PIDFILE"
 
 DEADLINE=$((SECONDS + READY_TIMEOUT))
 for i in $(seq 1 40); do
-  RESULT="$(curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/health" 2>/dev/null || true)"
+  RESULT="$(CURL_MAX_TIME="$HEALTH_REQUEST_TIMEOUT" curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/health" 2>/dev/null || true)"
   if [ -n "$RESULT" ] && echo "$RESULT" | python3 -c '
 import json, sys
 data = json.load(sys.stdin)
@@ -196,7 +199,7 @@ assert data["backends"]["codex"]["online"] is True
     echo "$RESULT"
     echo
 
-    PROVIDERS="$(curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/opencode/pocket/providers" 2>/dev/null || true)"
+    PROVIDERS="$(CURL_MAX_TIME="$HEALTH_REQUEST_TIMEOUT" curl_auth_get "$AUTH_USER" "$AUTH_PASS" "http://127.0.0.1:$POCKET_PORT/api/opencode/pocket/providers" 2>/dev/null || true)"
     if [ -n "$PROVIDERS" ]; then
       echo "$PROVIDERS" | python3 -c '
 import json, sys

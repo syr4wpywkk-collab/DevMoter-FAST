@@ -101,9 +101,12 @@ bash scripts/build-if-needed.sh
 # curl is capped, and each readiness phase has a wall-clock deadline.
 READY_REQUEST_TIMEOUT="${DEVMOTER_READY_REQUEST_TIMEOUT:-5}"
 READY_TIMEOUT="${DEVMOTER_READY_TIMEOUT:-120}"
-for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT"; do
+# DevMoter's /api/health and provider list wait on backend checks (Codex
+# initialize, `devin auth status`) that can legitimately take ~10s.
+HEALTH_REQUEST_TIMEOUT="${DEVMOTER_HEALTH_REQUEST_TIMEOUT:-30}"
+for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT" "$HEALTH_REQUEST_TIMEOUT"; do
   if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
-    echo "DEVMOTER_READY_REQUEST_TIMEOUT and DEVMOTER_READY_TIMEOUT must be positive whole seconds" >&2
+    echo "DEVMOTER_READY_REQUEST_TIMEOUT, DEVMOTER_READY_TIMEOUT and DEVMOTER_HEALTH_REQUEST_TIMEOUT must be positive whole seconds" >&2
     exit 1
   fi
 done
@@ -142,7 +145,7 @@ curl_auth_get() {
   curl_escape_into user "$1"
   curl_escape_into pass "$2"
   shift 2
-  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - --max-time "$READY_REQUEST_TIMEOUT" "$@"
+  printf 'user = "%s:%s"\n' "$user" "$pass" | curl -fsS -K - --max-time "${CURL_MAX_TIME:-$READY_REQUEST_TIMEOUT}" "$@"
 }
 
 oc_get() {
@@ -217,7 +220,7 @@ READY=0
 DEADLINE=$((SECONDS + READY_TIMEOUT))
 for _ in $(seq 1 120); do
   if [ "$SECONDS" -ge "$DEADLINE" ]; then break; fi
-  RESULT="$(curl_auth_get "$AUTH_USER" "$AUTH_PASS" \
+  RESULT="$(CURL_MAX_TIME="$HEALTH_REQUEST_TIMEOUT" curl_auth_get "$AUTH_USER" "$AUTH_PASS" \
     "http://$HEALTH_HOST:$POCKET_PORT/api/health" 2>/dev/null || true)"
 
   if [ -n "$RESULT" ] && echo "$RESULT" | python3 -c '
