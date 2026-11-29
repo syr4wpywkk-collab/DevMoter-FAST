@@ -279,6 +279,8 @@ final class DevMoterAPI {
             let message = ((json as? [String: Any])?["error"] as? String) ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
             throw APIError(status: http.statusCode, message: message)
         }
+        // Newer OpenCode wraps proxied results as {"data": ...}, which the web client unwraps too.
+        if path.hasPrefix("/api/opencode/"), let object = json as? [String: Any], let data = object["data"] { return data }
         return json
     }
 
