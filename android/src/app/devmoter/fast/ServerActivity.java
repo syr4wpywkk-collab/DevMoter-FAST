@@ -24,7 +24,7 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** One paired PC: Sessions / Terminal / Agents / PC tabs, plus the activity watcher (notifications + haptics). */
+/** One paired PC: Sessions / Terminal / Agents / PC tabs, the activity watcher lives in Screen. */
 public final class ServerActivity extends Screen {
     private static final String SESSIONS = "/api/opencode/session?limit=80";
     private static final String[] TABS = {"セッション", "ターミナル", "エージェント", "PC"};
@@ -35,19 +35,6 @@ public final class ServerActivity extends Screen {
     private boolean visible;
     private boolean persistent;
     private String opening;
-    private final Runnable watcher = new Runnable() {
-        @Override public void run() {
-            if (!visible || destroyed) return;
-            Net.IO.execute(() -> {
-                Feedback.Outcome outcome = Feedback.check(getApplicationContext(), api);
-                Net.MAIN.post(() -> {
-                    if (outcome == Feedback.Outcome.SUCCESS) Feedback.success(ServerActivity.this);
-                    else if (outcome == Feedback.Outcome.ATTENTION) Feedback.warning(ServerActivity.this);
-                });
-            });
-            Net.MAIN.postDelayed(this, 6000);
-        }
-    };
     private final Runnable agentPoll = new Runnable() {
         @Override public void run() { if (visible && tab == 2) loadAgents(); }
     };
@@ -146,14 +133,11 @@ public final class ServerActivity extends Screen {
         super.onResume();
         visible = true;
         if (!api.hasCredentials()) return;
-        Net.MAIN.removeCallbacks(watcher);
-        Net.MAIN.post(watcher);
         if (panes[0] != null) reload();
     }
 
     @Override protected void onPause() {
         visible = false;
-        Net.MAIN.removeCallbacks(watcher);
         Net.MAIN.removeCallbacks(agentPoll);
         super.onPause();
     }
