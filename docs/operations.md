@@ -12,6 +12,32 @@ The installer verifies Git, Node.js 22+, npm, Python 3, curl, OpenCode, and Code
 
 The default install path for a fetched checkout is `~/.local/share/devmoter-fast`. Override it with `DEVMOTER_INSTALL_DIR`.
 
+## One-word update and restart (`devmoter`)
+
+```bash
+devmoter
+```
+
+Commits any uncommitted work to a new `devmoter-backup/<date>` branch (never to
+`main`), switches to the latest `origin/main` (local `main` commits missing
+from origin are kept on a backup branch too), runs `npm ci` when
+`package-lock.json` changed, rebuilds, restarts `devmoter-fast.service`, and
+prints the URL from the service's `POCKET_HOST`/`POCKET_PORT`. `devmoter <command>`
+still runs the CLI, and `devmoter up` is the same as plain `devmoter`.
+
+`scripts/install.sh` installs the command into `~/.local/bin` (or
+`/usr/local/bin` when it is writable). To put it in `/usr/local/bin` with sudo:
+
+```bash
+bash scripts/install-command.sh --system
+```
+
+On a checkout that predates the command, run it once from the checkout:
+
+```bash
+git fetch origin && bash <(git show origin/main:scripts/devmoter-up.sh)
+```
+
 ## Safe update
 
 Updates are explicit:

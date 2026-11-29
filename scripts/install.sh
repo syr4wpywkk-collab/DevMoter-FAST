@@ -40,8 +40,10 @@ fi
 
 npm ci
 bash scripts/build-if-needed.sh
+bash scripts/install-command.sh || echo "Skipped installing the devmoter command." >&2
 
 echo
 echo "DevMoter installed at: $INSTALL_DIR"
 echo "Start now: bash $INSTALL_DIR/scripts/start-pocket.sh"
+echo "Update + rebuild + restart later: devmoter"
 echo "Optional user service: bash $INSTALL_DIR/scripts/install-systemd-user.sh"
