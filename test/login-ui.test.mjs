@@ -34,19 +34,31 @@ test("login screen renders configured providers and makes an available passkey p
   assert.equal(dom.window.document.querySelector("#providers").textContent.includes("Microsoft"), false);
 });
 
-test("configured but unlinked OAuth methods guide recovery without starting a link from login", async t => {
+test("configured but unlinked methods stay off the login screen and open recovery", async t => {
   const dom = makeDom({ authenticated: false, providers: {
-    passkey: { available: false }, github: { configured: false },
+    passkey: { available: false }, github: { configured: true, linked: false },
     google: { configured: true, linked: false }, microsoft: { configured: true, linked: false }
   } });
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
-  const buttons = [...dom.window.document.querySelectorAll("#providers button")];
-  assert.deepEqual(buttons.map(button => button.dataset.provider), ["google", "microsoft"]);
-  buttons[0].click();
-  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(dom.window.document.querySelectorAll("#providers button").length, 0);
+  assert.equal(dom.window.document.querySelector("#providers").hidden, true);
+  assert.equal(dom.window.document.querySelector("#otherOptionsDivider").hidden, true);
   assert.equal(dom.window.document.querySelector("#recovery").open, true);
-  assert.match(dom.window.document.querySelector("#message").textContent, /Account settings/);
+  assert.match(dom.window.document.querySelector("#message").textContent, /local recovery/i);
+});
+
+test("only linked OAuth methods are offered next to each other", async t => {
+  const dom = makeDom({ authenticated: false, providers: {
+    passkey: { available: false }, github: { configured: true, linked: true },
+    google: { configured: true, linked: false }, microsoft: { configured: false, linked: false }
+  } });
+  t.after(() => dom.window.close());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const buttons = [...dom.window.document.querySelectorAll("#providers button")];
+  assert.deepEqual(buttons.map(button => button.dataset.provider), ["github"]);
+  assert.equal(buttons[0].classList.contains("primary"), true);
+  assert.equal(dom.window.document.querySelector("#recovery").open, false);
 });
 
 test("OAuth success query cannot bypass an outstanding Passkey check", async t => {
@@ -91,14 +103,14 @@ test("local recovery sign-in that still needs a Passkey stays on login and offer
   assert.match(document.querySelector("#message").textContent, /additional Passkey check/);
 });
 
-test("login screen hides all unconfigured providers and keeps recovery collapsed", async t => {
+test("login screen hides all unconfigured providers and opens recovery", async t => {
   const dom = makeDom({ authenticated: false, providers: {
     passkey: { available: false }, github: { configured: false }, google: { configured: false }, microsoft: { configured: false }
   } });
   t.after(() => dom.window.close());
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(dom.window.document.querySelectorAll("#providers button").length, 0);
-  assert.equal(dom.window.document.querySelector("#recovery").open, false);
+  assert.equal(dom.window.document.querySelector("#recovery").open, true);
   assert.match(dom.window.document.querySelector("#message").textContent, /local recovery/i);
 });
 

@@ -311,15 +311,16 @@
       const methods = [];
       if (passkey.available) methods.push(["passkey", authStatus.stepUpRequired ? "verifyPasskey" : "passkey", true]);
       if (!authStatus.stepUpRequired) {
-        if (github.configured) methods.push(["github", "github", !methods.length]);
-        if (google.configured) methods.push(["google", "google", !methods.length]);
-        if (microsoft.configured) methods.push(["microsoft", "microsoft", !methods.length]);
+        if (github.configured && github.linked) methods.push(["github", "github", !methods.length]);
+        if (google.configured && google.linked) methods.push(["google", "google", !methods.length]);
+        if (microsoft.configured && microsoft.linked) methods.push(["microsoft", "microsoft", !methods.length]);
       }
       providerRoot.replaceChildren(...methods.map(item => makeButton(...item)));
       providerRoot.hidden = methods.length === 0;
       recovery.hidden = Boolean(authStatus.stepUpRequired);
       if (otherOptionsDivider) otherOptionsDivider.hidden = methods.length === 0 || recovery.hidden;
       needsSetupRecoverySummary = !authStatus.stepUpRequired && !methods.length;
+      if (needsSetupRecoverySummary) recovery.open = true;
     }
     function applyTranslations() {
       document.documentElement.lang = currentLang;
