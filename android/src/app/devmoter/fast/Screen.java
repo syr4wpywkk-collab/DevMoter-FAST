@@ -36,6 +36,36 @@ abstract class Screen extends Activity {
     TextView title, banner;
     boolean destroyed;
     private final Runnable connectivity = this::updateBanner;
+    private boolean watching;
+    /** Notifications + haptics for session/agent transitions while any server screen is in front. */
+    private final Runnable watcher = new Runnable() {
+        @Override public void run() {
+            if (!watching || destroyed) return;
+            Net.IO.execute(() -> {
+                Feedback.Outcome outcome = Feedback.check(getApplicationContext(), api);
+                Net.MAIN.post(() -> {
+                    if (destroyed) return;
+                    if (outcome == Feedback.Outcome.SUCCESS) Feedback.success(Screen.this);
+                    else if (outcome == Feedback.Outcome.ATTENTION) Feedback.warning(Screen.this);
+                });
+            });
+            Net.MAIN.postDelayed(this, 6000);
+        }
+    };
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (api == null || !api.hasCredentials()) return;
+        watching = true;
+        Net.MAIN.removeCallbacks(watcher);
+        Net.MAIN.post(watcher);
+    }
+
+    @Override protected void onPause() {
+        watching = false;
+        Net.MAIN.removeCallbacks(watcher);
+        super.onPause();
+    }
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
