@@ -657,6 +657,18 @@ test("#700 a session without a device owner is never shared with trusted devices
   assert.equal(JSON.stringify(denied.json).includes("run-1"), false);
   const status = await callApi(manager, "GET", "/api/browser?projectId=p1");
   assert.equal(status.json.session, null);
+  assert.equal((await callApi(manager, "GET", `/api/browser/sessions/${session.id}/screenshot`)).status, 403);
+  assert.equal((await callApi(manager, "POST", `/api/browser/sessions/${session.id}/driver`, { op: "acquire" })).status, 403);
+  assert.equal((await callApi(manager, "POST", `/api/browser/sessions/${session.id}/actions`, { generation: 1, action: { type: "reload" } })).status, 403);
+  assert.equal((await callApi(manager, "DELETE", `/api/browser/sessions/${session.id}`)).status, 403);
+  const issuedTickets = [];
+  const tickets = { issue: grant => { issuedTickets.push(grant); return { ticket: "f".repeat(64), expiresInMs: 20000 }; } };
+  const ticket = await callApi(manager, "POST", `/api/browser/sessions/${session.id}/ticket`, undefined, "dev-a", {
+    tickets,
+    headers: { origin: "http://127.0.0.1:8787" }
+  });
+  assert.equal(ticket.status, 403);
+  assert.deepEqual(issuedTickets, []);
   const owner = { deviceId: null, agentId: "agent:run-1" };
   assert.equal(manager.get(session.id, owner).id, session.id);
   assert.equal((await manager.act(session.id, { type: "reload" }, { holder: "agent", generation: 1, ...owner })).ok, true);
