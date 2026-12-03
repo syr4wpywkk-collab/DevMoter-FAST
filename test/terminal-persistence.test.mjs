@@ -80,6 +80,47 @@ function makeManager({ storeFile, tmux, children, authenticateDevice, isDeviceAc
   });
 }
 
+function fakeSocket() {
+  const socket = new EventEmitter();
+  socket.readyState = 1;
+  socket.bufferedAmount = 0;
+  socket.sent = [];
+  socket.send = (data, callback) => {
+    socket.sent.push(JSON.parse(data));
+    callback?.();
+  };
+  socket.close = (code, reason) => {
+    socket.closed = { code, reason };
+    socket.readyState = 3;
+    socket.emit("close");
+  };
+  socket.terminate = () => socket.close(1006, "terminated");
+  return socket;
+}
+
+async function issueTicket(manager, id, headers) {
+  const ticketResponse = response();
+  await manager.issueSocketTicket(request({ headers }), ticketResponse, id);
+  assert.equal(ticketResponse.statusCode, 201, ticketResponse.body);
+  return JSON.parse(ticketResponse.body).ticket;
+}
+
+function fakeStreamResponse() {
+  const res = new EventEmitter();
+  res.statusCode = null;
+  res.headers = {};
+  res.chunks = [];
+  res.ended = false;
+  res.setHeader = function(name, value) { this.headers[name.toLowerCase()] = value; };
+  res.writeHead = function(status, headers = {}) {
+    this.statusCode = status;
+    Object.assign(this.headers, Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value])));
+  };
+  res.write = function(chunk) { this.chunks.push(String(chunk)); };
+  res.end = function() { this.ended = true; };
+  return res;
+}
+
 test("persistent terminal survives manager restart and re-claim rotates its HttpOnly capability", async () => {
   const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-persist-"));
   const storeFile = join(directory, "terminal-sessions.json");
@@ -566,6 +607,7 @@ test("claiming a persistent terminal disconnects previous device sockets and str
     const socket = new EventEmitter();
     socket.readyState = 1;
     socket.bufferedAmount = 0;
+    socket.send = () => {};
     socket.close = (code, reason) => { socket.closed = { code, reason }; socket.emit("close"); };
     socket.terminate = () => socket.emit("close");
     manager.attachSocket(session, socket, 0);
@@ -593,6 +635,438 @@ test("claiming a persistent terminal disconnects previous device sockets and str
     restore("SSH_PRIVATE_KEY", previousPrivateKey);
     restore("GOOGLE_APPLICATION_CREDENTIALS", previousCredentials);
     restore("QWEN_HOME", previousQwenHome);
+    manager.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("persistent terminal websocket disconnect releases its attach client and reconnect uses the output cursor", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-disconnect-"));
+  const storeFile = join(directory, "sessions.json");
+  const tmux = tmuxHarness();
+  const children = [];
+  const manager = makeManager({ storeFile, tmux, children });
+  const origin = "https://devmoter.example";
+  try {
+    const createdResponse = response();
+    await manager.create(request({
+      headers: { origin, "x-devmoter-terminal-entry": "explicit" },
+      body: JSON.stringify({ projectId: "project-a", persistent: true, name: "disconnect-test" })
+    }), createdResponse);
+    assert.equal(createdResponse.statusCode, 201, createdResponse.body);
+    const id = JSON.parse(createdResponse.body).session.id;
+    const cookie = createdResponse.headers["set-cookie"][0].split(";")[0];
+
+    const ticket = await issueTicket(manager, id, { origin, cookie });
+    const authorized = await manager.authorizeSocket(request(), id, ticket, origin);
+    assert.ok(authorized);
+    const firstSocket = fakeSocket();
+    assert.equal(manager.attachSocket(authorized, firstSocket, 0), true);
+    children[0].child.emit("data", "before-disconnect\r\n");
+    assert.ok(firstSocket.sent.some(item => item.data === "before-disconnect\r\n"));
+    const cursor = authorized.seq;
+
+    firstSocket.close(1000, "Client detached.");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(authorized.sockets.size, 0);
+    assert.equal(authorized.listeners.size, 0);
+    assert.equal(authorized.process, null);
+    assert.equal(authorized.closed, false);
+    assert.equal(tmux.active.size, 1);
+
+    const reconnectTicket = await issueTicket(manager, id, { origin, cookie });
+    assert.equal(children.length, 1);
+    const reauthorized = await manager.authorizeSocket(request(), id, reconnectTicket, origin);
+    assert.ok(reauthorized);
+    assert.equal(children.length, 2);
+    const secondSocket = fakeSocket();
+    assert.equal(manager.attachSocket(reauthorized, secondSocket, cursor), true);
+    assert.equal(secondSocket.sent.some(item => item.data === "before-disconnect\r\n"), false);
+    children[1].child.emit("data", "after-reconnect\r\n");
+    const reconnectedOutput = secondSocket.sent.find(item => item.data === "after-reconnect\r\n");
+    assert.ok(reconnectedOutput);
+    assert.ok(reconnectedOutput.seq > cursor);
+
+    const closeResponse = response();
+    await manager.close(request({ headers: { cookie } }), closeResponse, id);
+    assert.equal(closeResponse.statusCode, 200, closeResponse.body);
+    assert.equal(tmux.active.size, 0);
+  } finally {
+    manager.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("persistent terminal claim invalidates stale socket authorization and input/output access", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-claim-boundary-"));
+  const storeFile = join(directory, "sessions.json");
+  const tmux = tmuxHarness();
+  const children = [];
+  const deviceA = "11111111-1111-4111-8111-111111111111";
+  const deviceB = "22222222-2222-4222-8222-222222222222";
+  const authenticateDevice = async req => {
+    const id = req.headers["x-devmoter-device-token"];
+    return id ? { id } : null;
+  };
+  const manager = makeManager({ storeFile, tmux, children, authenticateDevice });
+  const origin = "https://devmoter.example";
+  try {
+    const createdResponse = response();
+    await manager.create(request({
+      headers: {
+        origin,
+        "x-devmoter-device-token": deviceA,
+        "x-devmoter-terminal-entry": "explicit"
+      },
+      body: JSON.stringify({ projectId: "project-a", persistent: true, name: "claim-boundary" })
+    }), createdResponse);
+    assert.equal(createdResponse.statusCode, 201, createdResponse.body);
+    const id = JSON.parse(createdResponse.body).session.id;
+    const cookieA = createdResponse.headers["set-cookie"][0].split(";")[0];
+    const deviceAHeaders = { origin, cookie: cookieA, "x-devmoter-device-token": deviceA };
+
+    const liveTicket = await issueTicket(manager, id, deviceAHeaders);
+    const liveAuthorization = await manager.authorizeSocket(request(), id, liveTicket, origin);
+    assert.ok(liveAuthorization);
+    const liveSocket = fakeSocket();
+    liveSocket.close = (code, reason) => {
+      liveSocket.closed = { code, reason };
+      liveSocket.readyState = 2;
+    };
+    assert.equal(manager.attachSocket(liveAuthorization, liveSocket, 0), true);
+
+    const upgradeTicket = await issueTicket(manager, id, deviceAHeaders);
+    const upgradeAuthorization = await manager.authorizeSocket(request(), id, upgradeTicket, origin);
+    assert.ok(upgradeAuthorization);
+    const unusedTicket = await issueTicket(manager, id, deviceAHeaders);
+
+    const claimResponse = response();
+    await manager.claimSession(request({
+      headers: {
+        origin,
+        "x-devmoter-device-token": deviceB,
+        "x-devmoter-terminal-entry": "explicit"
+      }
+    }), claimResponse, id);
+    assert.equal(claimResponse.statusCode, 200, claimResponse.body);
+    const cookieB = claimResponse.headers["set-cookie"][0].split(";")[0];
+    assert.equal(liveSocket.closed?.code, 1008);
+
+    const writeCount = children[0].child.writes.length;
+    const sentCount = liveSocket.sent.length;
+    liveSocket.emit("message", Buffer.from(JSON.stringify({ type: "input", data: "stale-input\r" })));
+    children[0].child.emit("data", "post-claim-output\r\n");
+    assert.equal(children[0].child.writes.length, writeCount);
+    assert.equal(liveSocket.sent.length, sentCount);
+
+    assert.equal(await manager.authorizeSocket(request(), id, unusedTicket, origin), null);
+    const lateSocket = fakeSocket();
+    assert.equal(manager.attachSocket(upgradeAuthorization, lateSocket, 0), false);
+    assert.equal(lateSocket.closed?.code, 1008);
+    assert.equal(lateSocket.sent.length, 0);
+
+    liveSocket.emit("close");
+    await new Promise(resolve => setImmediate(resolve));
+    const deviceBHeaders = { origin, cookie: cookieB, "x-devmoter-device-token": deviceB };
+    const reconnectTicket = await issueTicket(manager, id, deviceBHeaders);
+    const reconnectAuthorization = await manager.authorizeSocket(request(), id, reconnectTicket, origin);
+    assert.ok(reconnectAuthorization);
+    const reconnectSocket = fakeSocket();
+    assert.equal(manager.attachSocket(reconnectAuthorization, reconnectSocket, 0), true);
+
+    const closeResponse = response();
+    await manager.close(request({ headers: { cookie: cookieB, "x-devmoter-device-token": deviceB } }), closeResponse, id);
+    assert.equal(closeResponse.statusCode, 200, closeResponse.body);
+  } finally {
+    manager.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("persistent terminal re-attachment is denied when the project binding changes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-project-boundary-"));
+  const storeFile = join(directory, "sessions.json");
+  const tmux = tmuxHarness();
+  const children = [];
+  let projectPath = "/tmp/project-a";
+  let registered = true;
+  const manager = createTerminalManager({
+    authPassword: PASSWORD,
+    resolveProject: async id => {
+      if (!registered) throw new Error("project is not registered");
+      return { id, name: id, path: projectPath };
+    },
+    sessionStoreFile: storeFile,
+    tmuxArgs: [],
+    runTmux: tmux.run,
+    spawnPty: (...args) => {
+      const child = fakePty();
+      children.push({ child, args });
+      return child;
+    }
+  });
+  const origin = "https://devmoter.example";
+  try {
+    const createdResponse = response();
+    await manager.create(request({
+      headers: { origin, "x-devmoter-terminal-entry": "explicit" },
+      body: JSON.stringify({ projectId: "project-a", persistent: true, name: "project-boundary" })
+    }), createdResponse);
+    assert.equal(createdResponse.statusCode, 201, createdResponse.body);
+    const id = JSON.parse(createdResponse.body).session.id;
+    const cookie = createdResponse.headers["set-cookie"][0].split(";")[0];
+
+    projectPath = "/tmp/project-elsewhere";
+    const movedInfo = response();
+    await manager.info(request({ headers: { cookie } }), movedInfo, id);
+    assert.equal(movedInfo.statusCode, 409);
+    const movedTicket = response();
+    await manager.issueSocketTicket(request({ headers: { origin, cookie } }), movedTicket, id);
+    assert.equal(movedTicket.statusCode, 409);
+
+    projectPath = "/tmp/project-a";
+    const restoredInfo = response();
+    await manager.info(request({ headers: { cookie } }), restoredInfo, id);
+    assert.equal(restoredInfo.statusCode, 200);
+
+    registered = false;
+    const removedInfo = response();
+    await manager.info(request({ headers: { cookie } }), removedInfo, id);
+    assert.equal(removedInfo.statusCode, 409);
+  } finally {
+    manager.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("in-flight terminal input loses authorization when a claim completes", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-input-claim-race-"));
+  const storeFile = join(directory, "sessions.json");
+  const tmux = tmuxHarness();
+  const children = [];
+  const deviceA = "11111111-1111-4111-8111-111111111111";
+  const deviceB = "22222222-2222-4222-8222-222222222222";
+  let delayProjectRead = false;
+  let projectReadStarted;
+  let releaseProjectRead;
+  const readStarted = new Promise(resolve => { projectReadStarted = resolve; });
+  const projectReadGate = new Promise(resolve => { releaseProjectRead = resolve; });
+  const manager = createTerminalManager({
+    authPassword: PASSWORD,
+    resolveProject: async id => {
+      if (delayProjectRead) {
+        delayProjectRead = false;
+        projectReadStarted();
+        await projectReadGate;
+      }
+      return { id, name: id, path: `/tmp/${id}` };
+    },
+    sessionStoreFile: storeFile,
+    tmuxArgs: [],
+    runTmux: tmux.run,
+    authenticateDevice: async req => {
+      const id = req.headers["x-devmoter-device-token"];
+      return id ? { id } : null;
+    },
+    spawnPty: (...args) => {
+      const child = fakePty();
+      children.push({ child, args });
+      return child;
+    }
+  });
+  const origin = "https://devmoter.example";
+  try {
+    const createdResponse = response();
+    await manager.create(request({
+      headers: {
+        origin,
+        "x-devmoter-device-token": deviceA,
+        "x-devmoter-terminal-entry": "explicit"
+      },
+      body: JSON.stringify({ projectId: "project-a", persistent: true, name: "input-claim-race" })
+    }), createdResponse);
+    assert.equal(createdResponse.statusCode, 201, createdResponse.body);
+    const id = JSON.parse(createdResponse.body).session.id;
+    const cookieA = createdResponse.headers["set-cookie"][0].split(";")[0];
+
+    delayProjectRead = true;
+    const inputResponse = response();
+    const pendingInput = manager.input(request({
+      headers: { cookie: cookieA, "x-devmoter-device-token": deviceA },
+      body: JSON.stringify({ data: "stale-input\r" })
+    }), inputResponse, id);
+    await readStarted;
+
+    const claimResponse = response();
+    await manager.claimSession(request({
+      headers: {
+        origin,
+        "x-devmoter-device-token": deviceB,
+        "x-devmoter-terminal-entry": "explicit"
+      }
+    }), claimResponse, id);
+    assert.equal(claimResponse.statusCode, 200, claimResponse.body);
+    const cookieB = claimResponse.headers["set-cookie"][0].split(";")[0];
+    releaseProjectRead();
+    await pendingInput;
+
+    assert.equal(inputResponse.statusCode, 403);
+    assert.deepEqual(children[0].child.writes, []);
+    assert.equal(children.length, 1);
+
+    const acceptedInput = response();
+    await manager.input(request({
+      headers: { cookie: cookieB, "x-devmoter-device-token": deviceB },
+      body: JSON.stringify({ data: "current-input\r" })
+    }), acceptedInput, id);
+    assert.equal(acceptedInput.statusCode, 200, acceptedInput.body);
+    assert.equal(children.length, 2);
+    assert.deepEqual(children[1].child.writes, ["current-input\r"]);
+
+    const closeResponse = response();
+    await manager.close(request({ headers: { cookie: cookieB, "x-devmoter-device-token": deviceB } }), closeResponse, id);
+    assert.equal(closeResponse.statusCode, 200, closeResponse.body);
+  } finally {
+    manager.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("persistent terminal claim removes stream subscriptions and detaches the attach process", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-stream-claim-"));
+  const storeFile = join(directory, "sessions.json");
+  const tmux = tmuxHarness();
+  const children = [];
+  const deviceA = "11111111-1111-4111-8111-111111111111";
+  const deviceB = "22222222-2222-4222-8222-222222222222";
+  const authenticateDevice = async req => {
+    const id = req.headers["x-devmoter-device-token"];
+    return id ? { id } : null;
+  };
+  const manager = makeManager({ storeFile, tmux, children, authenticateDevice });
+  const origin = "https://devmoter.example";
+  try {
+    const createdResponse = response();
+    await manager.create(request({
+      headers: {
+        origin,
+        "x-devmoter-device-token": deviceA,
+        "x-devmoter-terminal-entry": "explicit"
+      },
+      body: JSON.stringify({ projectId: "project-a", persistent: true, name: "stream-claim" })
+    }), createdResponse);
+    assert.equal(createdResponse.statusCode, 201, createdResponse.body);
+    const id = JSON.parse(createdResponse.body).session.id;
+    const cookieA = createdResponse.headers["set-cookie"][0].split(";")[0];
+    const ticket = await issueTicket(manager, id, {
+      origin,
+      cookie: cookieA,
+      "x-devmoter-device-token": deviceA
+    });
+    const authorized = await manager.authorizeSocket(request(), id, ticket, origin);
+    assert.ok(authorized);
+
+    const streamRequest = request({
+      headers: { cookie: cookieA, "x-devmoter-device-token": deviceA }
+    });
+    const streamResponse = fakeStreamResponse();
+    await manager.stream(streamRequest, streamResponse, id);
+    assert.equal(streamResponse.statusCode, 200);
+    assert.equal(authorized.listeners.size, 1);
+    assert.ok(authorized.process);
+
+    const claimResponse = response();
+    await manager.claimSession(request({
+      headers: {
+        origin,
+        "x-devmoter-device-token": deviceB,
+        "x-devmoter-terminal-entry": "explicit"
+      }
+    }), claimResponse, id);
+    assert.equal(claimResponse.statusCode, 200, claimResponse.body);
+    const cookieB = claimResponse.headers["set-cookie"][0].split(";")[0];
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(streamResponse.ended, true);
+    assert.equal(authorized.listeners.size, 0);
+    assert.equal(authorized.process, null);
+    assert.equal(authorized.closed, false);
+    assert.equal(tmux.active.size, 1);
+
+    const reconnectStreamRequest = request({
+      headers: { cookie: cookieB, "x-devmoter-device-token": deviceB }
+    });
+    const reconnectStreamResponse = fakeStreamResponse();
+    await manager.stream(reconnectStreamRequest, reconnectStreamResponse, id);
+    assert.equal(reconnectStreamResponse.statusCode, 200);
+    assert.equal(children.length, 2);
+    reconnectStreamRequest.emit("close");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(authorized.listeners.size, 0);
+    assert.equal(authorized.process, null);
+
+    const closeResponse = response();
+    await manager.close(request({ headers: { cookie: cookieB, "x-devmoter-device-token": deviceB } }), closeResponse, id);
+    assert.equal(closeResponse.statusCode, 200, closeResponse.body);
+    assert.equal(children.length, 2, "closing a detached session must not spawn another attach process");
+  } finally {
+    manager.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("persistent attach client exit verifies the tmux boundary before closing the session", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "devmoter-terminal-client-exit-"));
+  const storeFile = join(directory, "sessions.json");
+  const tmux = tmuxHarness();
+  const children = [];
+  const manager = makeManager({ storeFile, tmux, children });
+  const origin = "https://devmoter.example";
+  try {
+    const createdResponse = response();
+    await manager.create(request({
+      headers: { origin, "x-devmoter-terminal-entry": "explicit" },
+      body: JSON.stringify({ projectId: "project-a", persistent: true, name: "client-exit" })
+    }), createdResponse);
+    assert.equal(createdResponse.statusCode, 201, createdResponse.body);
+    const id = JSON.parse(createdResponse.body).session.id;
+    const cookie = createdResponse.headers["set-cookie"][0].split(";")[0];
+    const ticket = await issueTicket(manager, id, { origin, cookie });
+    const authorized = await manager.authorizeSocket(request(), id, ticket, origin);
+    assert.ok(authorized);
+
+    children[0].child.emit("exit", { exitCode: 1, signal: null });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(authorized.process, null);
+    assert.equal(authorized.closed, false);
+    assert.equal(tmux.active.size, 1);
+
+    const reconnectTicket = await issueTicket(manager, id, { origin, cookie });
+    const reauthorized = await manager.authorizeSocket(request(), id, reconnectTicket, origin);
+    assert.ok(reauthorized);
+    assert.equal(children.length, 2);
+
+    tmux.active.clear();
+    children[1].child.emit("exit", { exitCode: 0, signal: null });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(authorized.closed, true);
+    assert.equal(authorized.exitCode, 0);
+    assert.match(authorized.output.at(-1).data, /terminal exited with code 0/);
+
+    const replayTicket = await issueTicket(manager, id, { origin, cookie });
+    const replayAuthorization = await manager.authorizeSocket(request(), id, replayTicket, origin);
+    assert.ok(replayAuthorization);
+    const replaySocket = fakeSocket();
+    assert.equal(manager.attachSocket(replayAuthorization, replaySocket, 0), true);
+    assert.ok(replaySocket.sent.some(item => /terminal exited with code 0/.test(String(item.data || ""))));
+    assert.equal(replaySocket.closed?.code, 1000);
+
+    const store = new TerminalSessionStore(storeFile);
+    const deadline = Date.now() + 1000;
+    while ((await store.load()).length !== 0 && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.deepEqual(await store.load(), []);
+  } finally {
     manager.shutdown();
     await rm(directory, { recursive: true, force: true });
   }
