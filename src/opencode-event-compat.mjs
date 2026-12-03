@@ -9,10 +9,19 @@ function eventProps(payload) {
 export function normalizeOpenCodeEvent(payload) {
   const type = typeof payload?.type === "string" ? payload.type : "";
   const props = eventProps(payload);
+  // OpenCode 1.x does not repeat the session id at the top of every event:
+  // message.part.updated carries it only on the nested part (partBase) and
+  // message.updated/message.removed only on the nested message info. Without
+  // those fallbacks a delayed event from a previously selected session looks
+  // session-less and can render into the newly selected session.
   const sessionID =
     props?.sessionID ??
     props?.sessionId ??
     props?.session?.id ??
+    props?.part?.sessionID ??
+    props?.part?.sessionId ??
+    props?.info?.sessionID ??
+    props?.info?.sessionId ??
     null;
 
   let category = "other";

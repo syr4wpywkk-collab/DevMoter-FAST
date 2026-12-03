@@ -534,6 +534,7 @@ export function mountCodexRemote(
   let allThreads: ThreadSummary[] = [];
   let threadListFailed = false;
   const threadListRequests = createLatestRequestGuard();
+  const threadSelectionRequests = createLatestRequestGuard();
   const modelCatalogRequests = createLatestRequestGuard();
   let projects: ProjectSummary[] = [];
   let activeProject: ProjectSummary | null = null;
@@ -1742,11 +1743,15 @@ export function mountCodexRemote(
   }
 
   async function selectThread(thread: ThreadSummary): Promise<boolean> {
+    // Last selection wins: a resume response that arrives after the user moved
+    // to another thread (or a new chat) must not reopen the thread they left.
+    const selection = threadSelectionRequests.begin();
     try {
       const resumed = await rpc<{ model?: string; cwd?: string }>(
         "thread/resume",
         { threadId: thread.id }
       );
+      if (!threadSelectionRequests.isCurrent(selection)) return false;
       if (activeThreadId !== thread.id) unloadedSwitchThreadId = thread.id;
       activeThreadId = thread.id;
       activeTurnId = null;
@@ -1764,9 +1769,11 @@ export function mountCodexRemote(
 
       followsBottom = true;
       await loadThreadHistory(thread.id);
+      if (!threadSelectionRequests.isCurrent(selection)) return false;
       renderThreads();
       return true;
     } catch (error) {
+      if (!threadSelectionRequests.isCurrent(selection)) return false;
       addMessage("system", error instanceof Error ? translateServerMessage(error.message) : t("codex.chat.openFailed"));
       return false;
     }
@@ -1802,6 +1809,8 @@ export function mountCodexRemote(
   }
 
   async function createThread() {
+    // Starting a new chat supersedes any thread selection still in flight.
+    threadSelectionRequests.begin();
     try {
       const params: Json = {};
       if (selectedModel) params.model = selectedModel;
