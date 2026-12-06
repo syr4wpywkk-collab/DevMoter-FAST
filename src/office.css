@@ -209,7 +209,18 @@
 .office-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
+}
+.dm-office select.office-new-format {
+  width: auto;
+  min-height: 40px;
+  padding: 0 32px 0 10px;
+  border-color: var(--of-line);
+  background-color: transparent;
+  font-size: 13px;
+}
+.office-empty-actions select.office-new-format {
+  flex: 1 1 130px;
 }
 .office-tabs {
   display: none;

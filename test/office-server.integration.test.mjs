@@ -13,11 +13,13 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
   const authorization = `Basic ${Buffer.from(`devmoter:${password}`).toString("base64")}`;
   let shared;
   let firstRequestedModel;
+  let firstRequestedReasoningEffort;
   const mock = createServer(async (req, res) => {
     let data = "";
     for await (const chunk of req) data += chunk;
     const payload = JSON.parse(data);
     firstRequestedModel = payload.model;
+    firstRequestedReasoningEffort = payload.reasoning_effort;
     shared = JSON.parse(payload.messages.at(-1).content);
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
@@ -189,7 +191,12 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     baseUrl: `http://127.0.0.1:${mock.address().port}/v1`,
     protocol: "openai-compatible",
     apiKey: "dummy-office-local-key",
-    models: ["office-model", "office-model-alt"],
+    models: ["office-model", "office-model-alt", "office-model-plain", "office-model-unknown"],
+    modelCapabilities: {
+      "office-model": { reasoning: { supported: true, mode: "switchable", effort: "high" } },
+      "office-model-alt": { reasoning: { supported: true, mode: "switchable", effort: "high" } },
+      "office-model-plain": { reasoning: { supported: false } },
+    },
   });
   assert.equal(response.status, 200);
   response = await request("/api/llm/providers", "POST", {
@@ -200,16 +207,36 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     protocol: "openai-compatible",
     apiKey: "dummy-office-local-key-2",
     models: ["office-model-2a", "office-model-2b"],
+    modelCapabilities: {
+      "office-model-2a": { reasoning: { supported: true, mode: "switchable", effort: "high" } },
+      "office-model-2b": { reasoning: { supported: true, mode: "switchable", effort: "high" } },
+    },
   });
   assert.equal(response.status, 200);
   const contextRes = await (await request("/api/tools-ai/context")).json();
   assert.deepEqual(
     contextRes.providers.map((p) => ({ id: p.id, models: p.models })),
     [
-      { id: "office-test", models: ["office-model", "office-model-alt"] },
+      { id: "office-test", models: ["office-model", "office-model-alt", "office-model-plain", "office-model-unknown"] },
       { id: "office-test-2", models: ["office-model-2a", "office-model-2b"] },
     ],
   );
+  for (const unsupported of ["office-model-plain", "office-model-unknown"]) {
+    for (const [endpoint, extra] of [
+      ["/api/office/ai/runs", { documentId: doc.id, revision: saved.revision }],
+      ["/api/office/ai/ask", { documentId: doc.id, revision: saved.revision }],
+      ["/api/office/ai/generate", { format: "docx" }],
+    ]) {
+      const rejected = await request(endpoint, "POST", {
+        ...extra,
+        goal: "Improve",
+        providerId: "office-test",
+        model: unsupported,
+        share: true,
+      });
+      assert.equal(rejected.status, 400, `${unsupported} must be rejected by ${endpoint}`);
+    }
+  }
   response = await request("/api/office/ai/runs", "POST", {
     documentId: doc.id,
     revision: saved.revision,
@@ -226,6 +253,7 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
   }
   assert.equal(run.status, "proposed", run.error);
   assert.equal(firstRequestedModel, "office-model");
+  assert.equal(firstRequestedReasoningEffort, "high");
   assert.equal(run.edits[0].text, "Actual provider adapter proposal");
   assert.equal(shared.blocks[0].text, "Read this text");
   response = await request("/api/office/ai/runs", "POST", {
