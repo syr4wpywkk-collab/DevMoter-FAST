@@ -19,7 +19,31 @@ const MAX_TERMINAL_COLS = 500;
 const MAX_TERMINAL_ROWS = 300;
 const MAX_SESSION_NAME_LENGTH = 48;
 const PERSISTENT_SESSION_TTL_MS = SESSION_IDLE_LIMIT_MS;
+const TERMINAL_SESSION_AUTHORIZATION = Symbol("terminalSessionAuthorization");
 const execFileAsync = promisify(execFile);
+
+function sameTerminalDevice(left, right) {
+  return (left || null) === (right || null);
+}
+
+function terminalAuthorizationView(session, authorization) {
+  return new Proxy(session, {
+    get(target, property) {
+      if (property === TERMINAL_SESSION_AUTHORIZATION) return authorization;
+      return Reflect.get(target, property);
+    },
+    set(target, property, value) {
+      return Reflect.set(target, property, value);
+    }
+  });
+}
+
+function terminalAuthorizationMatches(session) {
+  const authorization = session[TERMINAL_SESSION_AUTHORIZATION];
+  return Boolean(authorization) &&
+    sameTerminalDevice(session.ownerDeviceId, authorization.deviceId) &&
+    safeEqualText(session.tokenHash, authorization.tokenHash);
+}
 
 function json(res, status, body) {
   res.writeHead(status, {
@@ -245,6 +269,8 @@ export function createTerminalManager(options = {}) {
 
   const sessions = new Map();
   const socketTickets = new Map();
+  const socketDetachments = new WeakMap();
+  const streamDetachments = new WeakMap();
   const revokedDeviceIds = new Set();
   let storeLoaded = false;
   let storeLoadPromise = null;
@@ -312,6 +338,77 @@ export function createTerminalManager(options = {}) {
     if (session.persistent && sessionStore && storeLoaded) await persistSessions();
   }
 
+  function markProcessExited(session, exitCode, signal) {
+    if (session.closed) return;
+    session.closed = true;
+    session.exitCode = exitCode;
+    session.signal = signal ? String(signal) : null;
+    session.lastActivityAt = Date.now();
+    appendOutput(
+      session,
+      "system",
+      `\r\n[terminal exited${exitCode === null ? "" : ` with code ${exitCode}`}${signal ? `, signal ${signal}` : ""}]\r\n`
+    );
+    closeSockets(session, 1000, "Terminal process exited.");
+    session.cleanupTimer = setTimeout(() => void removePersistedSession(session), SESSION_RETENTION_MS);
+    session.cleanupTimer.unref?.();
+    if (session.persistent) void persistSessions().catch(() => {});
+  }
+
+  function finishPersistentDetach(session) {
+    if (session.detachTimer) clearTimeout(session.detachTimer);
+    session.detachTimer = null;
+    session.detaching = false;
+    const resolve = session.detachResolve;
+    session.detachResolve = null;
+    session.detachPromise = null;
+    resolve?.();
+  }
+
+  function releasePersistentAttachment(session) {
+    if (
+      !session.persistent || session.closed || session.detaching || !session.process ||
+      session.listeners.size > 0
+    ) return;
+    const child = session.process;
+    session.detaching = true;
+    session.detachPromise = new Promise(resolve => {
+      session.detachResolve = resolve;
+    });
+    session.detachTimer = setTimeout(() => {
+      if (!session.detaching || session.process !== child) return;
+      try { child.kill("SIGKILL"); } catch { finishPersistentDetach(session); }
+    }, 2000);
+    session.detachTimer.unref?.();
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      finishPersistentDetach(session);
+    }
+  }
+
+  function reconcilePersistentClientExit(session, exitCode, signal) {
+    const check = (async () => {
+      let tmuxRunning = false;
+      try {
+        await callTmux(["has-session", "-t", session.tmuxName]);
+        tmuxRunning = true;
+      } catch {
+        tmuxRunning = false;
+      }
+      if (session.closed || session.process) return;
+      if (tmuxRunning) {
+        closeSockets(session, 1011, "Terminal attachment was interrupted.");
+        return;
+      }
+      markProcessExited(session, exitCode, signal);
+    })();
+    session.exitCheckPromise = check;
+    void check.finally(() => {
+      if (session.exitCheckPromise === check) session.exitCheckPromise = null;
+    });
+  }
+
   function bindProcess(session, child) {
     session.process = child;
     session.detaching = false;
@@ -320,29 +417,25 @@ export function createTerminalManager(options = {}) {
       appendOutput(session, "stdout", chunk);
     });
     child.onExit(({ exitCode, signal }) => {
+      if (session.process !== child) return;
       session.process = null;
       if (session.detaching && session.persistent) {
-        session.detaching = false;
+        finishPersistentDetach(session);
         return;
       }
       if (session.closed) return;
-      session.closed = true;
-      session.exitCode = exitCode;
-      session.signal = signal ? String(signal) : null;
-      session.lastActivityAt = Date.now();
-      appendOutput(
-        session,
-        "system",
-        `\r\n[terminal exited${exitCode === null ? "" : ` with code ${exitCode}`}${signal ? `, signal ${signal}` : ""}]\r\n`
-      );
-      closeSockets(session, 1000, "Terminal process exited.");
-      session.cleanupTimer = setTimeout(() => void removePersistedSession(session), SESSION_RETENTION_MS);
-      session.cleanupTimer.unref?.();
-      if (session.persistent) void persistSessions().catch(() => {});
+      if (session.persistent) {
+        reconcilePersistentClientExit(session, exitCode, signal);
+        return;
+      }
+      markProcessExited(session, exitCode, signal);
     });
   }
 
   async function attachPersistentProcess(session) {
+    if (!session.persistent || session.closed) return Boolean(session.process);
+    if (session.detachPromise) await session.detachPromise;
+    if (session.exitCheckPromise) await session.exitCheckPromise;
     if (!session.persistent || session.process || session.closed) return Boolean(session.process);
     if (session.expiresAt <= Date.now()) {
       session.closed = true;
@@ -415,7 +508,7 @@ export function createTerminalManager(options = {}) {
     return true;
   }
 
-  async function getAuthorizedSession(req, res, id, { allowClosed = true } = {}) {
+  async function getAuthorizedSession(req, res, id, { allowClosed = true, attachPersistent = true } = {}) {
     if (!await auth(req, res)) return null;
     try {
       await ensureStoreLoaded();
@@ -430,16 +523,20 @@ export function createTerminalManager(options = {}) {
       json(res, 404, { error: "Terminal session not found." });
       return null;
     }
-    if (device && session.ownerDeviceId !== device.id) {
-      json(res, 403, { error: "Terminal session is not owned by this trusted device. Claim it explicitly to transfer access." });
-      return null;
-    }
     const supplied = sessionTokenFrom(req, id);
     const expected = session.tokenHash || tokenHash(session.token);
-    if (!supplied || !safeEqualText(tokenHash(supplied), expected)) {
-      json(res, 403, { error: "Terminal session capability is invalid." });
-      return null;
-    }
+    const authorizationChanged = () => {
+      if (device && session.ownerDeviceId !== device.id) {
+        json(res, 403, { error: "Terminal session is not owned by this trusted device. Claim it explicitly to transfer access." });
+        return true;
+      }
+      if (!supplied || !safeEqualText(tokenHash(supplied), session.tokenHash || tokenHash(session.token))) {
+        json(res, 403, { error: "Terminal session capability is invalid." });
+        return true;
+      }
+      return false;
+    };
+    if (authorizationChanged()) return null;
     if (!allowClosed && session.closed) {
       json(res, 409, { error: "Terminal session is already closed.", session: publicSession(session) });
       return null;
@@ -455,15 +552,20 @@ export function createTerminalManager(options = {}) {
       json(res, 409, { error: "Project is no longer registered; terminal re-attach denied." });
       return null;
     }
-    if (session.persistent && !session.closed && !session.process) {
+    if (authorizationChanged()) return null;
+    if (attachPersistent && session.persistent && !session.closed && !session.process) {
       const attached = await attachPersistentProcess(session);
       if (!attached) {
         json(res, 410, { error: "Persistent terminal session has expired or is unavailable." });
         return null;
       }
     }
+    if (authorizationChanged()) return null;
     if (!sessionDeviceAllowed(session, res)) return null;
-    return session;
+    return terminalAuthorizationView(session, {
+      deviceId: device?.id || null,
+      tokenHash: expected
+    });
   }
 
   async function create(req, res) {
@@ -602,6 +704,10 @@ export function createTerminalManager(options = {}) {
   async function info(req, res, id) {
     const session = await getAuthorizedSession(req, res, id);
     if (!session) return;
+    if (!terminalAuthorizationMatches(session)) {
+      json(res, 403, { error: "Terminal session authorization changed." });
+      return;
+    }
     if (!sessionDeviceAllowed(session, res)) return;
     session.lastAttachedAt = Date.now();
     json(res, 200, { session: publicSession(session) });
@@ -621,6 +727,10 @@ export function createTerminalManager(options = {}) {
         json(res, 413, { error: "Terminal input chunk is too large." });
         return;
       }
+      if (!terminalAuthorizationMatches(session)) {
+        json(res, 403, { error: "Terminal session authorization changed." });
+        return;
+      }
       if (!sessionDeviceAllowed(session, res)) return;
       session.lastActivityAt = Date.now();
       session.process.write(data);
@@ -631,8 +741,12 @@ export function createTerminalManager(options = {}) {
   }
 
   async function issueSocketTicket(req, res, id) {
-    const session = await getAuthorizedSession(req, res, id);
+    const session = await getAuthorizedSession(req, res, id, { attachPersistent: false });
     if (!session) return;
+    if (!terminalAuthorizationMatches(session)) {
+      json(res, 403, { error: "Terminal session authorization changed." });
+      return;
+    }
     if (!sessionDeviceAllowed(session, res)) return;
     const origin = String(req.headers.origin || "");
     if (!origin) {
@@ -651,6 +765,7 @@ export function createTerminalManager(options = {}) {
       sessionId: id,
       origin,
       deviceId: session.ownerDeviceId || null,
+      tokenHash: session.tokenHash,
       expiresAt: Date.now() + SOCKET_TICKET_TTL_MS
     });
     json(res, 201, { ticket, expiresInMs: SOCKET_TICKET_TTL_MS });
@@ -759,7 +874,7 @@ export function createTerminalManager(options = {}) {
     socketTickets.delete(ticket);
     const session = sessions.get(id);
     if (!session) return null;
-    if ((grant.deviceId || null) !== (session.ownerDeviceId || null)) return null;
+    if (!sameTerminalDevice(grant.deviceId, session.ownerDeviceId) || !safeEqualText(grant.tokenHash, session.tokenHash)) return null;
     if (grant.deviceId && isDeviceActive) {
       try {
         if (!(await isDeviceActive(grant.deviceId))) return null;
@@ -774,12 +889,21 @@ export function createTerminalManager(options = {}) {
       return null;
     }
     if (grant.deviceId && revokedDeviceIds.has(grant.deviceId)) return null;
-    if (session.persistent && !session.process && !(await attachPersistentProcess(session))) return null;
+    if (session.persistent && !session.closed && !session.process && !(await attachPersistentProcess(session))) return null;
     if (!sessionDeviceAllowed(session)) return null;
-    return session;
+    if (!sameTerminalDevice(grant.deviceId, session.ownerDeviceId) || !safeEqualText(grant.tokenHash, session.tokenHash)) return null;
+    return terminalAuthorizationView(session, {
+      deviceId: grant.deviceId || null,
+      tokenHash: grant.tokenHash
+    });
   }
 
   function attachSocket(session, socket, after = 0) {
+    const deviceBoundaryValid = () => terminalAuthorizationMatches(session);
+    if (!deviceBoundaryValid()) {
+      socket.close(1008, "Terminal session ownership changed.");
+      return false;
+    }
     if (!sessionDeviceAllowed(session)) {
       socket.close(1008, "Trusted device revoked.");
       return false;
@@ -790,9 +914,23 @@ export function createTerminalManager(options = {}) {
     }
     session.lastAttachedAt = Date.now();
     session.sockets.add(socket);
+    let listener = null;
+    const detach = () => {
+      if (listener) session.listeners.delete(listener);
+      session.sockets.delete(socket);
+      socketDetachments.delete(socket);
+      releasePersistentAttachment(session);
+    };
+    socketDetachments.set(socket, detach);
+    socket.once("close", detach);
+    socket.once("error", detach);
     let inputWindowStartedAt = Date.now();
     let inputWindowMessages = 0;
     const write = item => {
+      if (!deviceBoundaryValid()) {
+        if (socket.readyState === 1) socket.close(1008, "Terminal session ownership changed.");
+        return;
+      }
       if (socket.readyState !== 1) return;
       if (socket.bufferedAmount > 256 * 1024) {
         socket.close(1013, "Terminal client is too slow.");
@@ -808,9 +946,13 @@ export function createTerminalManager(options = {}) {
       socket.close(1000, "Terminal process exited.");
       return true;
     }
-    const listener = item => write(item);
+    listener = item => write(item);
     session.listeners.add(listener);
     socket.on("message", (message, isBinary) => {
+      if (!deviceBoundaryValid()) {
+        socket.close(1008, "Terminal session ownership changed.");
+        return;
+      }
       if (session.closed || !sessionDeviceAllowed(session)) {
         socket.close(1008, session.closed ? "Terminal session is closed." : "Trusted device revoked.");
         return;
@@ -827,6 +969,10 @@ export function createTerminalManager(options = {}) {
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("invalid_message");
         if (payload.type === "input" && typeof payload.data === "string") {
           if (Buffer.byteLength(payload.data, "utf8") > 32 * 1024) throw new Error("input_too_large");
+          if (!session.process) {
+            socket.close(1011, "Terminal attachment is unavailable.");
+            return;
+          }
           if (payload.data) {
             session.lastActivityAt = Date.now();
             session.process.write(payload.data);
@@ -837,6 +983,10 @@ export function createTerminalManager(options = {}) {
           if (payload.cols < 1 || payload.cols > MAX_TERMINAL_COLS || payload.rows < 1 || payload.rows > MAX_TERMINAL_ROWS) {
             throw new Error("invalid_terminal_size");
           }
+          if (!session.process) {
+            socket.close(1011, "Terminal attachment is unavailable.");
+            return;
+          }
           session.process.resize(payload.cols, payload.rows);
           return;
         }
@@ -845,30 +995,31 @@ export function createTerminalManager(options = {}) {
         socket.close(1008, "Invalid terminal message.");
       }
     });
-    const detach = () => {
-      session.listeners.delete(listener);
-      session.sockets.delete(socket);
-    };
-    socket.once("close", detach);
-    socket.once("error", detach);
     return true;
   }
 
   function closeSockets(session, code, reason) {
-    for (const socket of session.sockets) {
+    for (const socket of [...session.sockets]) {
+      socketDetachments.get(socket)?.();
       try { socket.close(code, reason); } catch { socket.terminate?.(); }
     }
     if (session.streams) {
-      for (const streamRes of session.streams) {
+      for (const streamRes of [...session.streams]) {
+        streamDetachments.get(streamRes)?.();
         try { streamRes.end(); } catch { /* ignore */ }
       }
       session.streams.clear();
     }
+    releasePersistentAttachment(session);
   }
 
   async function stream(req, res, id, after = 0) {
     const session = await getAuthorizedSession(req, res, id);
     if (!session) return;
+    if (!terminalAuthorizationMatches(session)) {
+      json(res, 403, { error: "Terminal session authorization changed." });
+      return;
+    }
     if (!sessionDeviceAllowed(session, res)) return;
     session.lastAttachedAt = Date.now();
 
@@ -892,24 +1043,29 @@ export function createTerminalManager(options = {}) {
       return;
     }
 
+    const streamDeviceBoundaryValid = () => terminalAuthorizationMatches(session);
     let heartbeat = null;
     const detachStream = () => {
       if (heartbeat) clearInterval(heartbeat);
+      heartbeat = null;
       session.listeners.delete(listener);
       session.streams?.delete(res);
+      streamDetachments.delete(res);
+      releasePersistentAttachment(session);
     };
     const listener = item => {
-      if (!sessionDeviceAllowed(session)) {
+      if (!streamDeviceBoundaryValid() || !sessionDeviceAllowed(session)) {
         detachStream();
         try { res.end(); } catch { /* ignore */ }
         return;
       }
       write(item);
     };
+    streamDetachments.set(res, detachStream);
     session.listeners.add(listener);
     session.streams?.add(res);
     heartbeat = setInterval(() => {
-      if (!sessionDeviceAllowed(session)) {
+      if (!streamDeviceBoundaryValid() || !sessionDeviceAllowed(session)) {
         detachStream();
         try { res.end(); } catch { /* ignore */ }
         return;
@@ -923,8 +1079,12 @@ export function createTerminalManager(options = {}) {
   }
 
   async function close(req, res, id) {
-    const session = await getAuthorizedSession(req, res, id);
+    const session = await getAuthorizedSession(req, res, id, { attachPersistent: false });
     if (!session) return;
+    if (!terminalAuthorizationMatches(session)) {
+      json(res, 403, { error: "Terminal session authorization changed." });
+      return;
+    }
     if (!sessionDeviceAllowed(session, res)) return;
     if (!session.closed) {
       if (session.persistent) {
