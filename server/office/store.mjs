@@ -17,6 +17,7 @@ import {
   planDocumentSave,
 } from "./docx-model.mjs";
 import { writeWorkbook } from "./xlsx-engine.mjs";
+import { renderExtDeck } from "./pptx-engine.mjs";
 import {
   applyCellEdits,
   parseWorkbook,
@@ -38,6 +39,7 @@ import {
   validatePdfOp,
   validatePdfShapeOps,
   applyPdfOp,
+  buildPdf,
   PDF_WARNINGS,
   PDF_XFA_WARNING,
 } from "./pdf-model.mjs";
@@ -502,7 +504,20 @@ export function createOfficeStore({ rootDir }) {
   };
   return {
     create,
-    blank: async (name) => create(name, await buildBlankDocx()),
+    blank: async (name, format) => {
+      const inferred = formatForName(name);
+      if (!inferred || (format !== undefined && format !== inferred))
+        throw fail("ファイル名が不正です。");
+      const bytes =
+        inferred === "docx"
+          ? await buildBlankDocx()
+          : inferred === "excel"
+            ? await writeWorkbook({ sheets: [{ name: "Sheet1", cells: new Map() }] })
+            : inferred === "pptx"
+              ? await renderExtDeck({ slides: [{ kind: "shapes", shapes: [] }] })
+              : await buildPdf({ pages: [[{ text: "", size: 6 }]] });
+      return create(name, bytes);
+    },
     list: async () => {
       await ensure();
       const docs = await Promise.all(
