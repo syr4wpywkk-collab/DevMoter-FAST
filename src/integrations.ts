@@ -1,6 +1,7 @@
 import { t, translateServerMessage } from "./i18n";
 import { apiErrorMessage } from "./api-error.mjs";
 import { isVisibleIntegration } from "./feature-flags.mjs";
+import { mountAntigravityChat } from "./antigravity-chat";
 
 type IntegrationId = "antigravity" | "claude" | "qwen";
 const ALL_INTEGRATION_IDS: IntegrationId[] = ["antigravity", "claude", "qwen"];
@@ -100,6 +101,7 @@ export function mountIntegrations(
 
       <main class="ix-main">
         <div id="ixNotice" class="ix-notice hidden"></div>
+        <section id="ixAntigravityChat" class="ix-card"></section>
         <section id="ixCards" class="ix-cards">
           <div class="ix-loading">${escapeHtml(t("integrations.loading"))}</div>
         </section>
@@ -109,6 +111,7 @@ export function mountIntegrations(
 
   const cards = root.querySelector<HTMLElement>("#ixCards")!;
   const notice = root.querySelector<HTMLElement>("#ixNotice")!;
+  const antigravityChat = mountAntigravityChat(root.querySelector<HTMLElement>("#ixAntigravityChat")!);
 
   root.querySelector<HTMLButtonElement>("#ixOpenCode")!.addEventListener("click", () => {
     options.onOpenCode?.();
@@ -316,6 +319,8 @@ export function mountIntegrations(
         refreshIntegrations()
       ]);
       projects = (projectResult.projects || []).filter(project => project.available !== false);
+      const agy = integrations.find(info => info.id === "antigravity");
+      antigravityChat.update(projects, Boolean(agy?.installed), agy?.version || null);
     } catch (error) {
       cards.innerHTML = `<div class="ix-loading error">${escapeHtml(translateServerMessage(error instanceof Error ? error.message : String(error)))}</div>`;
     }

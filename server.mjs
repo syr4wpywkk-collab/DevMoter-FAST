@@ -73,6 +73,8 @@ import { createStreamingBufferRedactor, createStreamingTextRedactor, redactLogTe
 import { QwenChatError, createQwenRunRegistry, handleQwenChatRequest, isQwenId, publicQwenChatError } from "./server/qwen-chat.mjs";
 import { installQwenProvider, listQwenModels, publicQwenModelError, publicQwenModelList, publicQwenPresets, resolveQwenModelSelection } from "./server/qwen-models.mjs";
 import { antigravityRemoteAction, integrationChildEnv, launchIntegration, listIntegrations, publicIntegrationError } from "./server/integrations.mjs";
+import { createAntigravityRunner } from "./server/antigravity-chat.mjs";
+const antigravityRunner = createAntigravityRunner();
 import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, reasoningCapabilityFor, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
 import { createMultiApiAttachmentStore } from "./server/multi-api-attachments.mjs";
 import { createSecretStore } from "./server/secret-store.mjs";
@@ -4339,6 +4341,29 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, { cancelled: qwenRuns.cancel(runId) });
       } catch {
         json(res, 400, { error: "停止できませんでした" });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/integrations/antigravity/chat") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      const controller = new AbortController();
+      const disconnect = () => controller.abort();
+      res.once("close", disconnect);
+      try {
+        await requireOwner(req);
+        const payload = await readJson(req, 64 * 1024);
+        const project = await getProjectById(String(payload?.projectId || ""));
+        if (res.destroyed) return;
+        const result = await antigravityRunner({ cwd: project.path, prompt: payload?.prompt, signal: controller.signal, redact: redactText });
+        if (!res.destroyed) json(res, 200, result);
+      } catch (error) {
+        if (!res.destroyed) {
+          const status = [400, 401, 403, 409, 503, 504].includes(error?.status) ? error.status : 400;
+          json(res, status, { error: error?.publicMessage || (status === 401 ? "Authentication required" : "Antigravity request failed") });
+        }
+      } finally {
+        res.off("close", disconnect);
       }
       return;
     }
