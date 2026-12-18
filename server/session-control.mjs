@@ -130,7 +130,7 @@ export function createSessionControl({ homeDir, inspectSession, dispatchQueued, 
 
   async function setBudget(backend, sessionId, payload) {
     const target = await ensureLoaded();
-    const snapshot = await inspectSession(backend, sessionId);
+    const snapshot = await inspectSession(backend, sessionId, { wake: true });
     const maxTurns = payload.maxTurns === null || payload.maxTurns === "" ? null : Number(payload.maxTurns);
     const maxTokens = payload.maxTokens === null || payload.maxTokens === "" ? null : Number(payload.maxTokens);
     if (maxTurns !== null && (!Number.isFinite(maxTurns) || maxTurns < 0)) throw new Error("maxTurns must be a non-negative number or null");

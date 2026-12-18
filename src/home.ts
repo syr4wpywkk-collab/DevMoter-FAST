@@ -31,7 +31,7 @@ const ICON_REMOVE = '<svg viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11
 // The reference HTML provides a visual hierarchy, not runtime capability data.
 // Keep every launcher tied to a shipped/preview entry in the canonical registry.
 const HOME_ORDER: readonly AppId[] = [
-  "chat", "projects", "terminal", "git", "agents", "knowledge", "prompts",
+  "chat", "antigravity", "projects", "terminal", "git", "agents", "knowledge", "prompts",
   "review", "sessions", "mission-control", "automation",
   "developer-workflows", "office", "browser"
 ];
@@ -508,15 +508,16 @@ export function mountHomeSurface(target: HTMLElement, options: HomeOptions) {
       if (!response.ok) throw new Error("Health HTTP " + response.status);
       const result: unknown = await response.json();
       if (serial !== healthSerial || !target.isConnected) return;
-      const backends = (result as { backends?: { opencode?: { online?: boolean }; codex?: { online?: boolean }; devin?: { online?: boolean } } })?.backends;
+      const backends = (result as { backends?: { opencode?: { online?: boolean }; codex?: { online?: boolean }; devin?: { online?: boolean }; antigravity?: { online?: boolean } } })?.backends;
       if (typeof backends?.opencode?.online !== "boolean" || typeof backends?.codex?.online !== "boolean") {
         throw new Error("Incomplete health payload");
       }
       const devinOnline = typeof backends.devin?.online === "boolean" ? backends.devin.online : null;
-      const total = devinOnline === null ? 2 : 3;
-      const count = Number(backends.opencode.online) + Number(backends.codex.online) + (devinOnline === null ? 0 : Number(devinOnline));
+      const antigravityOnline = typeof backends.antigravity?.online === "boolean" ? backends.antigravity.online : null;
+      const total = 2 + (devinOnline === null ? 0 : 1) + (antigravityOnline === null ? 0 : 1);
+      const count = Number(backends.opencode.online) + Number(backends.codex.online) + (devinOnline === null ? 0 : Number(devinOnline)) + (antigravityOnline === null ? 0 : Number(antigravityOnline));
       health.dataset.state = count === total ? "online" : count > 0 ? "partial" : "offline";
-      healthLabel.textContent = "OpenCode " + (backends.opencode.online ? "●" : "○") + " / Codex " + (backends.codex.online ? "●" : "○") + (devinOnline === null ? "" : " / Devin " + (devinOnline ? "●" : "○"));
+      healthLabel.textContent = "OpenCode " + (backends.opencode.online ? "●" : "○") + " / Codex " + (backends.codex.online ? "●" : "○") + (devinOnline === null ? "" : " / Devin " + (devinOnline ? "●" : "○")) + (antigravityOnline === null ? "" : " / Antigravity " + (antigravityOnline ? "●" : "○"));
       health.title = t("home.healthTitle");
     } catch {
       if (serial !== healthSerial || !target.isConnected) return;

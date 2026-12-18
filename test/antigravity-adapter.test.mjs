@@ -1,0 +1,307 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { chmod, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  ANTIGRAVITY_DEFAULT_CONCURRENCY,
+  antigravityArgs,
+  classifyAntigravityFailure,
+  createAntigravityAudit,
+  createAntigravityRunRegistry,
+  createAntigravitySessionStore,
+  createAntigravityStreamParser,
+  handleAntigravityChatRequest,
+  inspectAntigravity,
+  listAntigravityConversations,
+  listAntigravityModels,
+  listAntigravityPlugins,
+  parseAntigravityConversations,
+  parseAntigravityModels,
+  parseAntigravityPlugins,
+  runAntigravityPrompt,
+  validateWorkspaceCwd
+} from "../server/antigravity-adapter.mjs";
+
+const CID = "c3b66b04-872b-4fbe-a3a4-058a026ef20a";
+const RUN = "9b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b";
+
+async function fakeAgy(script, name = "agy") {
+  const dir = await mkdtemp(join(tmpdir(), "agy-test-"));
+  const bin = join(dir, name);
+  await writeFile(bin, `#!/usr/bin/env node\nconst dir = ${JSON.stringify(dir)};\n${script}\n`);
+  await chmod(bin, 0o755);
+  return { dir, bin };
+}
+
+function streamResult(text = "Hello") {
+  return `
+const out = l => process.stdout.write(JSON.stringify(l) + "\\n");
+out({ event: "init", conversation_id: "${CID}", init: { cwd: process.cwd(), tools: [], permission_mode: "request-review" } });
+out({ event: "step_update", step_update: { conversation_id: "${CID}", step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "Hel" } });
+out({ event: "step_update", step_update: { conversation_id: "${CID}", step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "run_command" } });
+out({ event: "step_update", step_update: { conversation_id: "${CID}", step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "lo" } });
+out({ event: "result", result: { conversation_id: "${CID}", status: "SUCCESS", response: ${JSON.stringify(text)} } });`;
+}
+
+test("antigravity args use the verified print stream-json shape and reject unsafe values", () => {
+  assert.deepEqual(
+    antigravityArgs("--not-a-flag hello", {
+      conversationId: CID,
+      model: "gemini-test-medium",
+      cwd: "/work/project",
+      mode: "auto",
+      effort: "high",
+      sandbox: true
+    }),
+    [
+      "--input-format", "text",
+      "--output-format", "stream-json",
+      "--print-timeout", "0",
+      "--conversation", CID,
+      "--model", "gemini-test-medium",
+      "--mode", "auto",
+      "--effort", "high",
+      "--sandbox",
+      "--add-dir", "/work/project",
+      "--print", "--not-a-flag hello"
+    ]
+  );
+  assert.equal(antigravityArgs("hello").includes("--dangerously-skip-permissions"), false);
+  assert.throws(() => antigravityArgs("hello", { conversationId: "../x y" }), /conversation id/);
+  assert.throws(() => antigravityArgs("hello", { model: "--dangerously-skip-permissions" }), /model/);
+  assert.throws(() => antigravityArgs("hello", { mode: "yolo" }), /mode/);
+  assert.throws(() => antigravityArgs("hello", { effort: "ultra" }), /effort/);
+  assert.throws(() => antigravityArgs(" "), /empty/);
+});
+
+test("stream parser understands canonical init, step_update, tool and result events", () => {
+  const parser = createAntigravityStreamParser();
+  const events = [
+    JSON.stringify({ event: "init", conversation_id: CID, init: { cwd: "/p", tools: [] } }),
+    "not json",
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 0, state: "DONE", step_type: "user_input" } }),
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "Hel" } }),
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "run_command" } }),
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 1, state: "DONE", step_type: "agent_response", text_delta: "lo" } }),
+    JSON.stringify({ event: "result", result: { conversation_id: CID, status: "SUCCESS", response: "Hello" } })
+  ].flatMap(line => parser.push(line));
+  assert.deepEqual(events, [
+    { type: "session", sessionId: CID },
+    { type: "delta", text: "Hel" },
+    { type: "tool", name: "run_command" },
+    { type: "delta", text: "lo" }
+  ]);
+  assert.deepEqual(parser.finish().text, "Hello".slice(0, 3) + "lo");
+  assert.equal(parser.finish().sessionId, CID);
+});
+
+test("runAntigravityPrompt spawns an argv array, streams output, and keeps unrelated secrets out of the child", async () => {
+  const { dir, bin } = await fakeAgy(`
+require("fs").writeFileSync(require("path").join(dir, "seen.json"), JSON.stringify({ argv: process.argv.slice(2), secret: process.env.GITHUB_TOKEN || null, gemini: process.env.GEMINI_API_KEY || null, cwd: process.cwd() }));
+${streamResult("ok")}`);
+  process.env.GITHUB_TOKEN = "must-not-leak";
+  process.env.GEMINI_API_KEY = "allowed-test-key";
+  try {
+    const events = [];
+    const reply = await runAntigravityPrompt({
+      prompt: "hi --print-timeout injection",
+      cwd: dir,
+      bin,
+      model: "gemini-test-medium",
+      onEvent: event => events.push(event)
+    });
+    assert.deepEqual(reply, { text: "Hello", conversationId: CID, result: reply.result });
+    assert.equal(reply.text, "Hello");
+    assert.deepEqual(events.map(event => event.type), ["session", "delta", "tool", "delta"]);
+    const seen = JSON.parse(await readFile(join(dir, "seen.json"), "utf8"));
+    assert.deepEqual(seen.argv.slice(0, 6), ["--input-format", "text", "--output-format", "stream-json", "--print-timeout", "0"]);
+    assert.equal(seen.argv.at(-2), "--print");
+    assert.equal(seen.argv.at(-1), "hi --print-timeout injection");
+    assert.equal(seen.argv.includes("--dangerously-skip-permissions"), false);
+    assert.equal(seen.secret, null);
+    assert.equal(seen.gemini, "allowed-test-key");
+    assert.equal(seen.cwd, dir);
+  } finally {
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.GEMINI_API_KEY;
+  }
+});
+
+test("not installed, authentication failure, abnormal exit, and permission denied are classified", async () => {
+  await assert.rejects(runAntigravityPrompt({ prompt: "hi", cwd: tmpdir(), bin: "/nonexistent/agy" }), error => error.code === "not_installed");
+
+  const auth = await fakeAgy(`process.stderr.write("Error: unauthorized, please sign in"); process.exit(1);`);
+  await assert.rejects(runAntigravityPrompt({ prompt: "hi", cwd: auth.dir, bin: auth.bin }), error => error.code === "auth" && error.status === 401);
+
+  const crash = await fakeAgy(`process.stderr.write("boom"); process.exit(2);`);
+  await assert.rejects(runAntigravityPrompt({ prompt: "hi", cwd: crash.dir, bin: crash.bin }), error => error.code === "failed" && /boom/.test(error.message));
+
+  const denied = await fakeAgy(`process.stderr.write("permission denied for run_command"); process.exit(1);`);
+  await assert.rejects(runAntigravityPrompt({ prompt: "hi", cwd: denied.dir, bin: denied.bin }), error => error.code === "permission_denied" && error.status === 403);
+  assert.equal(classifyAntigravityFailure("not logged in").code, "auth");
+});
+
+test("cancel terminates the agy process group promptly", async () => {
+  const { dir, bin } = await fakeAgy(`
+const { spawn } = require("child_process");
+const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+require("fs").writeFileSync(require("path").join(dir, "pids.json"), JSON.stringify([process.pid, child.pid]));
+process.stdout.write(JSON.stringify({ event: "init", conversation_id: "${CID}", init: {} }) + "\\n");
+setTimeout(() => {}, 60000);`);
+  const controller = new AbortController();
+  const began = Date.now();
+  const running = runAntigravityPrompt({
+    prompt: "hi",
+    cwd: dir,
+    bin,
+    signal: controller.signal,
+    onEvent: event => { if (event.type === "session") controller.abort(); }
+  });
+  await assert.rejects(running, error => error.code === "cancelled" && error.status === 499);
+  assert.ok(Date.now() - began < 10_000);
+  const pids = JSON.parse(await readFile(join(dir, "pids.json"), "utf8"));
+  await new Promise(resolve => setTimeout(resolve, 200));
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+});
+
+test("working directories must resolve inside a registered workspace root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agy-root-"));
+  const nested = join(root, "nested");
+  await writeFile(join(root, "file"), "x");
+  await import("node:fs/promises").then(fs => fs.mkdir(nested));
+  const outside = await mkdtemp(join(tmpdir(), "agy-outside-"));
+  assert.equal(await validateWorkspaceCwd(nested, [root]), await realpath(nested));
+  await assert.rejects(validateWorkspaceCwd(outside, [root]), error => error.code === "outside_workspace" && error.status === 403);
+  await assert.rejects(validateWorkspaceCwd("relative/path", [root]), error => error.code === "invalid_cwd");
+});
+
+test("model and conversation parsers accept JSON and conservative text output, with local fallback", async () => {
+  assert.deepEqual(parseAntigravityModels(JSON.stringify({ models: [{ id: "gemini-test-medium", name: "Gemini Test" }] })), [
+    { id: "gemini-test-medium", label: "Gemini Test" }
+  ]);
+  assert.deepEqual(parseAntigravityModels("Available models\nGemini Test  gemini-test-medium\n"), [{ id: "gemini-test-medium", label: "Gemini Test" }]);
+  assert.deepEqual(parseAntigravityConversations(JSON.stringify([{ conversation_id: CID, title: "Demo" }]))[0].id, CID);
+  assert.equal(parseAntigravityConversations("not a parseable list"), null);
+
+  const dir = await mkdtemp(join(tmpdir(), "agy-store-"));
+  const store = createAntigravitySessionStore(join(dir, "sessions.json"));
+  await store.remember({ id: CID, title: "Local demo", updatedAt: 10, cwd: dir });
+  const binScript = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "models") { console.log("Gemini Test  gemini-test-medium"); process.exit(0); }
+if (process.argv[2] === "conversations") { console.log("not a parseable list"); process.exit(0); }
+process.exit(1);`);
+  assert.deepEqual(await listAntigravityModels({ bin: binScript.bin }), [{ id: "gemini-test-medium", label: "Gemini Test" }]);
+  assert.deepEqual((await listAntigravityConversations({ bin: binScript.bin, store }))[0].id, CID);
+});
+
+
+test("plugin list uses fixed argv, parses only structured rows, and otherwise keeps raw output", async () => {
+  assert.deepEqual(parseAntigravityPlugins(JSON.stringify({ plugins: [{ name: "review-tools", version: "1.2.0", enabled: true }] })), [
+    { name: "review-tools", version: "1.2.0", enabled: true }
+  ]);
+  assert.equal(parseAntigravityPlugins("Installed plugins\nreview-tools 1.2.0"), null);
+  assert.equal(parseAntigravityPlugins('installed plugins\n{"name":"review-tools"}'), null, "mixed text/JSON is not treated as structured output");
+  assert.deepEqual(parseAntigravityPlugins('{"plugins":[]}'), []);
+
+  const fake = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); }
+else if (process.argv[2] === "plugin" && process.argv[3] === "list") {
+  require("fs").writeFileSync(require("path").join(dir, "plugin-argv.json"), JSON.stringify(process.argv.slice(2)));
+  console.log("Installed plugins\\nreview-tools 1.2.0");
+}
+else process.exit(1);`);
+  const plugins = await listAntigravityPlugins({ bin: fake.bin });
+  assert.equal(plugins.raw, "Installed plugins\nreview-tools 1.2.0");
+  assert.equal(plugins.entries, null);
+  assert.deepEqual(JSON.parse(await readFile(join(fake.dir, "plugin-argv.json"), "utf8")), ["plugin", "list"]);
+});
+
+test("health reports authenticated, unauthenticated, or unknown conservatively", async () => {
+  const ok = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "models") { console.log("gemini-test-medium"); process.exit(0); }
+if (process.argv[2] === "usage") { console.log("ok"); process.exit(0); }
+process.exit(1);`);
+  const health = await inspectAntigravity({ bin: ok.bin });
+  assert.equal(health.installed, true);
+  assert.equal(health.auth.state, "authenticated");
+
+  const auth = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+console.error("401 unauthorized"); process.exit(1);`);
+  assert.equal((await inspectAntigravity({ bin: auth.bin })).auth.state, "unauthenticated");
+
+  const strange = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+console.error("unexpected subsystem failure"); process.exit(1);`);
+  assert.equal((await inspectAntigravity({ bin: strange.bin })).auth.state, "unknown");
+
+  const partial = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "models") { console.log("gemini-test-medium"); process.exit(0); }
+console.error("unexpected subsystem failure"); process.exit(1);`);
+  assert.equal((await inspectAntigravity({ bin: partial.bin })).auth.state, "unknown");
+});
+
+function fakeResponse() {
+  const res = new EventEmitter();
+  Object.assign(res, {
+    body: "", status: 0, headers: null, writableEnded: false, writableFinished: false, destroyed: false,
+    writeHead(status, headers) { this.status = status; this.headers = headers; },
+    write(chunk) { this.body += chunk; },
+    end() { this.writableEnded = true; this.writableFinished = true; this.emit("close"); }
+  });
+  return res;
+}
+
+test("chat handler streams NDJSON, redacts secrets, records audit metadata, and enforces concurrency", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-handler-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: ANTIGRAVITY_DEFAULT_CONCURRENCY });
+  const audit = createAntigravityAudit({ filePath: join(dir, "audit.jsonl") });
+  const store = createAntigravitySessionStore(join(dir, "sessions.json"));
+  process.env.GEMINI_API_KEY = "agy-secret-value";
+  try {
+    const res = fakeResponse();
+    await handleAntigravityChatRequest({
+      res,
+      registry,
+      audit,
+      sessionStore: store,
+      cwd: dir,
+      payload: { prompt: "hi", runId: RUN },
+      redact: value => value,
+      run: async ({ onEvent }) => {
+        onEvent({ type: "delta", text: "agy-secret-value" });
+        return { text: "agy-secret-value", conversationId: CID };
+      }
+    });
+    const events = res.body.trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(events.map(event => event.type), ["start", "delta", "done"]);
+    assert.equal(events[1].text, "[REDACTED]");
+    assert.equal(events[2].text, "[REDACTED]");
+    assert.equal((await store.list())[0].id, CID);
+    await audit.flush();
+    const auditLines = (await readFile(join(dir, "audit.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    assert.deepEqual(auditLines.map(line => line.event), ["run.start", "run.finish"]);
+    assert.equal("prompt" in auditLines[0], false);
+    assert.equal(typeof auditLines[0].promptHash, "string");
+  } finally {
+    delete process.env.GEMINI_API_KEY;
+  }
+
+  let release;
+  const firstRegistry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  const first = handleAntigravityChatRequest({
+    res: fakeResponse(), registry: firstRegistry, cwd: dir, payload: { prompt: "hi", runId: RUN },
+    run: () => new Promise(resolve => { release = resolve; })
+  });
+  await assert.rejects(handleAntigravityChatRequest({
+    res: fakeResponse(), registry: firstRegistry, cwd: dir, payload: { prompt: "hi", runId: "1b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b" },
+    run: async () => ({ text: "", conversationId: null })
+  }), error => error.code === "concurrency_limit" && error.status === 429);
+  release({ text: "", conversationId: null });
+  await first;
+});

@@ -36,16 +36,31 @@ function publicIdentity(identity) {
 }
 
 export class ExternalAuth {
-  constructor({ configDir, githubClientId = "", fetchImpl = globalThis.fetch, sessionTtlMs = OWNER_SESSION_DEFAULT_TTL_MS, publicOrigin = "", pairedDeviceActive = async () => false, pairedDeviceMatches = async () => false }) {
+  constructor({ configDir, githubClientId = "", fetchImpl = globalThis.fetch, sessionTtlMs = OWNER_SESSION_DEFAULT_TTL_MS, publicOrigin = "", pairedDeviceActive = async () => false, pairedDeviceMatches = async () => false, verifySession = async () => false, endSession = async () => false, onEndSessionFailure = () => {}, onSessionRevoked = () => {}, endSessionTimeoutMs = 3000 }) {
     this.configDir = configDir;
     this.githubClientId = String(githubClientId || "").trim();
     this.fetchImpl = fetchImpl;
     this.publicOrigin = publicOrigin;
     this.pairedDeviceActive = pairedDeviceActive;
     this.pairedDeviceMatches = pairedDeviceMatches;
+    this.verifySession = verifySession;
+    this.endSession = endSession;
+    this.onEndSessionFailure = onEndSessionFailure;
+    this.onSessionRevoked = onSessionRevoked;
+    if (!Number.isInteger(endSessionTimeoutMs) || endSessionTimeoutMs < 1 || endSessionTimeoutMs > 30000) throw new Error("Invalid delegated cleanup timeout");
+    this.endSessionTimeoutMs = endSessionTimeoutMs;
     this.sessionTtlMs = sessionTtlMs;
     this.identities = createOwnerIdentityStore({ configDir });
-    this.sessions = new OwnerSessionStore({ configDir, ttlMs: sessionTtlMs });
+    this.sessions = new OwnerSessionStore({ configDir, ttlMs: sessionTtlMs,
+      onRemoved: async sessions => {
+        // Cancel local continuations before waiting for remote cleanup.
+        for (const session of sessions) {
+          try { this.onSessionRevoked(session); } catch { this.reportEndFailure(session.id); }
+        }
+        await Promise.all(sessions.map(session => this.finishDelegatedSession(session)));
+      },
+      onRemovalFailure: ids => { for (const id of ids) this.reportEndFailure(id); }
+    });
     this.githubFlows = new Map();
     this.githubStarts = 0;
   }
@@ -55,12 +70,19 @@ export class ExternalAuth {
   cleanup() {
     for (const [id, flow] of this.githubFlows) if (flow.expiresAt <= Date.now()) this.githubFlows.delete(id);
   }
+  // Delegated sessions need an explicit live allow from their owning authority.
+  async verifyDelegatedSession(session) {
+    if (session?.provider !== "devmoter") return true;
+    try { return (await this.verifySession(session)) === true; }
+    catch { return false; }
+  }
   async session(req) {
     const token = this.token(req); if (!token) return null;
     const session = await this.sessions.get(token, this.host(req));
     if (!session) return null;
     const state = await this.load();
     if (session.ownerId !== state.ownerId) return null;
+    if (!await this.verifyDelegatedSession(session)) return null;
     if (session.provider === "paired-device" && (!await this.pairedDeviceActive(session.identity.subject) || !await this.pairedDeviceMatches(session.identity.subject, req))) return null;
     // Disconnect takes effect even if revocation persistence races or fails.
     if (session.provider === "google") return null;
@@ -72,16 +94,37 @@ export class ExternalAuth {
   async sessionById(ownerId, id, host) {
     const state = await this.load(); if (state.ownerId !== ownerId) return null;
     const session = (await this.sessions.list({ ownerId })).find(s => s.id === id && s.host === host) || null;
+    if (!await this.verifyDelegatedSession(session)) return null;
     if (session?.provider === "paired-device" && !await this.pairedDeviceActive(session.identity.subject)) return null;
     if (session && ["github", "google", "microsoft"].includes(session.provider) && !await this.identities.findOwner(session.provider, session.identity.subject, { issuer: session.identity.issuer || "", tenantId: session.identity.tenantId || "" })) return null;
     return session;
   }
+  reportEndFailure(id) {
+    try { this.onEndSessionFailure(id); } catch {}
+  }
+  async finishDelegatedSession(session) {
+    if (session?.provider !== "devmoter") return;
+    const controller = new AbortController();
+    let timer;
+    try {
+      const deadline = new Promise(resolve => {
+        timer = setTimeout(() => { controller.abort(); resolve(false); }, this.endSessionTimeoutMs);
+      });
+      const cleanup = Promise.resolve().then(() => this.endSession(session, { signal: controller.signal }));
+      if (await Promise.race([cleanup, deadline]) === true) return;
+    } catch {} finally { clearTimeout(timer); }
+    // Local revocation is durable. The parent adapter must implement abort and
+    // idempotent cleanup; timeout is unconfirmed, never a successful end.
+    this.reportEndFailure(session.id);
+  }
   async createSession(req, identity, { ownerId, assurance = "external" } = {}) {
     const owner = ownerId || await this.identities.ensureOwner();
+    // Revoke before issuing so a full registry cannot evict the prior
+    // delegated session before its parent cleanup is attempted.
+    const old = this.token(req);
+    if (old) await this.sessions.revokeSession(old, this.host(req));
     const result = await this.sessions.create({ ownerId: owner, host: this.host(req), identity: publicIdentity(identity), assurance });
     await this.recordSignIn().catch(() => {});
-    // Rotation prevents retaining an old owner bearer after reauthentication.
-    const old = this.token(req); if (old) await this.sessions.revoke(old);
     return { ok: true, identity: result.session.identity, session: result.session, cookie: cookie(req, result.token, Math.floor(this.sessionTtlMs / 1000), this.publicOrigin) };
   }
   // Only a counter: decides when the login screen offers Passkey registration.
@@ -101,7 +144,27 @@ export class ExternalAuth {
     if (!credentialsMatch(credentials, expected)) throw authError("Invalid local recovery credentials", 401);
     return this.createSession(req, { provider: "local", subject: credentials.username, login: credentials.username, name: "Local recovery" }, { assurance: "password" });
   }
+  // Called only after a successful server-side Passkey verification.
+  // The step-up route must bind expectedId to the verified challenge.
+  async stepUpHomePasskey(req, expectedId) {
+    const current = await this.session(req);
+    if (!current || current.id !== expectedId || current.provider !== "devmoter" || !["home-mfa", "home-passkey"].includes(current.assurance)) {
+      throw authError("HOME authorization ended; sign in again", 401);
+    }
+    const result = await this.sessions.rotateHomePasskey(this.token(req), this.host(req), expectedId);
+    if (!result) throw authError("Session changed; sign in again", 401);
+    if (!await this.verifyDelegatedSession(result.session)) {
+      await this.sessions.revokeSession(result.token, this.host(req));
+      throw authError("HOME authorization ended; sign in again", 401);
+    }
+    const ttl = Math.max(0, Math.floor((result.session.expiresAt - Date.now()) / 1000));
+    return { ok: true, identity: result.session.identity, session: result.session, cookie: cookie(req, result.token, ttl, this.publicOrigin) };
+  }
   async passkeyLogin(req) {
+    const previous = await this.sessions.get(this.token(req), this.host(req));
+    if (previous?.provider === "devmoter" && ["home-mfa", "home-passkey"].includes(previous.assurance)) {
+      return this.stepUpHomePasskey(req, previous.id);
+    }
     return this.createSession(req, { provider: "passkey", subject: await this.identities.ensureOwner(), name: "Passkey" }, { assurance: "passkey" });
   }
   async status(req) {
@@ -183,7 +246,10 @@ export class ExternalAuth {
     if (!owner) throw authError("This account is not connected to the DevMoter owner", 403);
     return this.createSession(req, identity, { ownerId: owner });
   }
-  async logout(req) { await this.sessions.revoke(this.token(req)); return cookie(req, "", 0, this.publicOrigin); }
+  async logout(req) {
+    await this.sessions.revokeSession(this.token(req), this.host(req));
+    return cookie(req, "", 0, this.publicOrigin);
+  }
   async ownerScope(username) {
     const state = await this.load(); const ownerId = await this.identities.ensureOwner();
     return { ownerId: `owner:${ownerId}`, legacyOwnerIds: [`basic:${username}`, `owner:local:${username}`,

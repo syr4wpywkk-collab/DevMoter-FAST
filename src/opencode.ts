@@ -1124,6 +1124,24 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
   }
 
+  function renderCompactWelcome(title: string, subtitle: string) {
+    const welcome = document.createElement("div");
+    welcome.className = "ocx-welcome compact";
+
+    const mark = document.createElement("div");
+    mark.className = "ocx-mark";
+    mark.textContent = ">";
+
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+
+    const description = document.createElement("p");
+    description.textContent = subtitle;
+
+    welcome.append(mark, heading, description);
+    transcript.replaceChildren(welcome);
+  }
+
   function addMetaLine(text: string) {
     const row = document.createElement("div");
     row.className = "ocx-meta-line";
@@ -1534,14 +1552,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (!knewPrompt && sessionFirstPrompts.has(activeSession.id)) syncSessionLabels();
 
     if (!transcript.childElementCount) {
-      transcript.innerHTML = `
-        <div class="ocx-welcome compact">
-          <div class="ocx-mark">></div>
-          <h2></h2>
-          <p>${escapeHtml(t("opencode.welcome.sessionSubtitle"))}</p>
-        </div>
-      `;
-      transcript.querySelector("h2")!.textContent = sessionLabel(activeSession);
+      renderCompactWelcome(sessionLabel(activeSession), t("opencode.welcome.sessionSubtitle"));
     }
 
     followLatest();
@@ -1920,17 +1931,12 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       updateContextUI();
       renderSessions();
 
-      transcript.innerHTML = `
-        <div class="ocx-welcome compact">
-          <div class="ocx-mark">></div>
-          <h2>${escapeHtml(t("opencode.sessions.newTitle"))}</h2>
-          <p>${escapeHtml(
-            agentModeFor(selectedAgent) === "plan"
-              ? t("opencode.sessions.planActive")
-              : t("opencode.sessions.buildActive")
-          )}</p>
-        </div>
-      `;
+      renderCompactWelcome(
+        t("opencode.sessions.newTitle"),
+        agentModeFor(selectedAgent) === "plan"
+          ? t("opencode.sessions.planActive")
+          : t("opencode.sessions.buildActive")
+      );
 
       setExecutionState("idle");
       closeSidebar();
@@ -2329,6 +2335,9 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (firstPrompt) syncSessionLabels();
     followLatest();
 
+    const savedText = promptInput.value;
+    const savedAttachments = pendingAttachments.map(item => ({ ...item }));
+    const savedContextRefs = [...selectedContextRefs];
     promptInput.value = "";
     drafts.capture();
     pendingAttachments = [];
@@ -2359,6 +2368,14 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     } catch (error) {
       awaitingReply = null;
       setExecutionState("failed");
+      if (!promptInput.value.trim() && pendingAttachments.length === 0 && selectedContextRefs.length === 0) {
+        promptInput.value = savedText;
+        pendingAttachments = savedAttachments;
+        selectedContextRefs = savedContextRefs;
+        renderAttachments();
+        resizeComposer();
+        drafts.capture();
+      }
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.send.failed"));
     }
   }
@@ -2433,6 +2450,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       remove.addEventListener("click", () => {
         pendingAttachments = pendingAttachments.filter(item => item.id !== attachment.id);
         renderAttachments();
+        if (attachment.uploadId) {
+          void fetch(`/api/codex/upload/${encodeURIComponent(attachment.uploadId)}`, {
+            method: "DELETE"
+          }).catch(() => {});
+        }
       });
       chip.append(name, remove);
       attachmentStrip.appendChild(chip);
@@ -2445,9 +2467,10 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         const kind = forceImages || file.type.startsWith("image/") ? "image" : "file";
         pendingAttachments.push(await uploadAttachment(file, kind));
       }
-      renderAttachments();
     } catch (error) {
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.upload.failed"));
+    } finally {
+      renderAttachments();
     }
   }
 
@@ -2721,7 +2744,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         const customButton = document.createElement("button");
         customButton.type = "button";
         customButton.className = "ocx-question-option custom";
-        customButton.innerHTML = `<strong>${escapeHtml(t("opencode.question.otherLabel"))}</strong><span>${escapeHtml(t("opencode.question.otherDesc"))}</span>`;
+        const customLabel = document.createElement("strong");
+        customLabel.textContent = t("opencode.question.otherLabel");
+        const customDesc = document.createElement("span");
+        customDesc.textContent = t("opencode.question.otherDesc");
+        customButton.append(customLabel, customDesc);
 
         const customInput = document.createElement("input");
         customInput.type = "text";
@@ -3279,6 +3306,23 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (document.visibilityState === "hidden") return;
 
     eventSource = new EventSource("/api/opencode/event");
+    let sleepingStream = false;
+    let recoveryTimer: number | null = null;
+    const clearRecoveryTimer = () => {
+      if (recoveryTimer !== null) {
+        window.clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+      }
+    };
+
+    eventSource.addEventListener("sleeping", () => {
+      sleepingStream = true;
+      clearRecoveryTimer();
+      lastLiveEventAt = Date.now();
+      if (executionState === "reconnecting") {
+        setExecutionState("idle");
+      }
+    });
 
     eventSource.onopen = () => {
       reconnectAttempts = 0;
@@ -3288,21 +3332,27 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         reconnectTimer = null;
       }
 
-      if (executionState === "reconnecting") {
-        void recoverAfterEventOpen(async () => {
-          if (!(await refresh())) throw new Error(t("opencode.reconnect.refreshFailed"));
-        }, error => {
-          if (executionState === "reconnecting") {
-            setExecutionState("idle");
-            showToast(error
-              ? t("opencode.reconnect.syncAfterOpenFailed")
-              : t("opencode.reconnect.recovered"));
-          }
-        });
+      if (executionState === "reconnecting" && !sleepingStream) {
+        clearRecoveryTimer();
+        recoveryTimer = window.setTimeout(() => {
+          recoveryTimer = null;
+          if (sleepingStream || executionState !== "reconnecting") return;
+          void recoverAfterEventOpen(async () => {
+            if (!(await refresh())) throw new Error(t("opencode.reconnect.refreshFailed"));
+          }, error => {
+            if (executionState === "reconnecting") {
+              setExecutionState("idle");
+              showToast(error
+                ? t("opencode.reconnect.syncAfterOpenFailed")
+                : t("opencode.reconnect.recovered"));
+            }
+          });
+        }, 120);
       }
     };
 
     eventSource.onmessage = event => {
+      sleepingStream = false;
       try {
         lastLiveEventAt = Date.now();
         handleEvent(JSON.parse(event.data));
@@ -3312,6 +3362,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     };
 
     eventSource.onerror = () => {
+      clearRecoveryTimer();
       eventSource?.close();
       eventSource = null;
       scheduleEventReconnect();
@@ -3785,14 +3836,8 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
 
     openModal(sessionLabel(activeSession), activeSession.id);
-    modalBody.innerHTML = `
-      <div class="ocx-detail-grid"></div>
-      <div class="ocx-detail-actions">
-        <button id="ocxExportSession" type="button" class="ocx-modal-button primary">${escapeHtml(t("opencode.tools.exportShortButton"))}</button>
-        <button id="ocxOpenSessionTools" type="button" class="ocx-modal-button">${escapeHtml(t("opencode.tools.modalTitle"))}</button>
-      </div>
-    `;
-    const detailGrid = modalBody.querySelector(".ocx-detail-grid")!;
+    const detailGrid = document.createElement("div");
+    detailGrid.className = "ocx-detail-grid";
     for (const [label, value] of [
       [t("opencode.details.agent"), activeSession.agent || selectedAgent],
       [t("opencode.details.model"), activeSession.model?.modelID || activeSession.model?.id || selectedModel?.modelID || t("common.default")],
@@ -3809,12 +3854,30 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       cell.append(name, detail);
       detailGrid.appendChild(cell);
     }
-    root.querySelector<HTMLButtonElement>("#ocxExportSession")?.addEventListener("click", () => {
+
+    const detailActions = document.createElement("div");
+    detailActions.className = "ocx-detail-actions";
+
+    const exportButton = document.createElement("button");
+    exportButton.id = "ocxExportSession";
+    exportButton.type = "button";
+    exportButton.className = "ocx-modal-button primary";
+    exportButton.textContent = t("opencode.tools.exportShortButton");
+    exportButton.addEventListener("click", () => {
       void exportActiveSession().catch(error =>
         showToast(error instanceof Error ? translateServerMessage(error.message) : translateServerMessage(String(error)))
       );
     });
-    root.querySelector<HTMLButtonElement>("#ocxOpenSessionTools")?.addEventListener("click", showSessionTools);
+
+    const openToolsButton = document.createElement("button");
+    openToolsButton.id = "ocxOpenSessionTools";
+    openToolsButton.type = "button";
+    openToolsButton.className = "ocx-modal-button";
+    openToolsButton.textContent = t("opencode.tools.modalTitle");
+    openToolsButton.addEventListener("click", showSessionTools);
+
+    detailActions.append(exportButton, openToolsButton);
+    modalBody.replaceChildren(detailGrid, detailActions);
   }
 
   async function refresh(): Promise<boolean> {

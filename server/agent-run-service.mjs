@@ -185,7 +185,7 @@ export function createAgentRunService({
         throw new Error("Subagent approvals are granted one request at a time");
       }
       if (decision === "accept") assertExecutionAllowed();
-      codex.respondApproval(approval.id, decision);
+      await codex.respondApproval(approval.id, decision);
     }
   };
 

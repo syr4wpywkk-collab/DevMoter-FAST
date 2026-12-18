@@ -392,6 +392,7 @@ export function createAutomationApi({
       };
 
       const onServerRequest = event => {
+        if (event?.rejected) return;
         const method = String(event?.method || "");
         const params = event?.params ?? {};
         const eventThreadId = params?.threadId ?? params?.thread?.id;

@@ -1,14 +1,14 @@
 /* Codex-only presentation overrides; agent and transport state stay in codex.ts. */
 body.codex-mode {
-  background: var(--canvas-base, #191f1c);
+  background: var(--canvas-base, #fafafb);
 }
 
 .cx-app {
-  --cx-surface: var(--canvas-base, #191f1c);
-  --cx-raised: var(--surface-card, #29312d);
-  --cx-text: var(--text-primary, #ecefed);
-  --cx-muted: var(--text-secondary, #b2beb8);
-  --cx-border: var(--border-hairline, rgba(226, 232, 228, .12));
+  --cx-surface: var(--canvas-base, #fafafb);
+  --cx-raised: var(--surface-card, #f3f4f6);
+  --cx-text: var(--text-primary, #111827);
+  --cx-muted: var(--text-secondary, #4b5563);
+  --cx-border: var(--border-hairline, #e5e7eb);
   --cx-content-width: 768px;
   --cx-header-height: calc(64px + env(safe-area-inset-top));
   height: var(--dm-viewport-height, 100dvh);

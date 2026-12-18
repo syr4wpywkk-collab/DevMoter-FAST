@@ -1,4 +1,4 @@
-import { normalizeModelPricing } from "./model-pricing.mjs";
+import { classifyModelPricing, normalizeModelPricing } from "./model-pricing.mjs";
 
 const PROVIDER_CATALOG_TTL_MS = 45_000;
 
@@ -123,6 +123,7 @@ export function buildOpenCodeProviderCatalog({
     const entry = providerEntry(providerID);
     const status = typeof model?.status === "string" ? model.status : null;
     const cost = normalizeModelPricing(baseCostTier(model?.cost));
+    const pricingTier = classifyModelPricing(model?.cost);
     entry.models[id] = {
       id,
       modelID: String(model?.modelID ?? id),
@@ -133,11 +134,12 @@ export function buildOpenCodeProviderCatalog({
       enabled: model?.enabled !== false && (!runnable || runnable.has(providerID + "/" + id)),
       capabilities: model?.capabilities ?? null,
       cost,
+      pricingTier,
       variants: Array.isArray(model?.variants)
         ? model.variants.map(variant => ({ id: String(variant?.id ?? "") })).filter(variant => variant.id)
         : [],
       limit: model?.limit ?? null,
-      free: cost?.input === 0 && cost?.output === 0,
+      free: pricingTier === "free",
       available: true,
       requiresKey: [],
       deprecated: status === "deprecated"
@@ -193,8 +195,13 @@ export function openCodeModelChoice(model) {
   const enabled = model?.enabled !== false && model?.status !== "unavailable";
   const needsKey = !available && requiresKey.length > 0;
   const selectable = available && enabled;
-  const cost = model?.cost;
-  const free = !!cost && cost.input === 0 && cost.output === 0;
+  const computedTier = classifyModelPricing(model?.cost);
+  const pricingTier = (model?.pricingTier === "paid" || computedTier === "paid")
+    ? "paid"
+    : (model?.pricingTier === "unknown" || computedTier === "unknown")
+      ? "unknown"
+      : "free";
+  const free = pricingTier === "free";
   const reason = needsKey
     ? `Needs key (${requiresKey.join(", ")})`
     : !available
@@ -202,7 +209,7 @@ export function openCodeModelChoice(model) {
       : !enabled
         ? (deprecated ? "deprecated" : "unavailable")
         : "";
-  return { requiresKey, available, deprecated, enabled, needsKey, selectable, reason, free };
+  return { requiresKey, available, deprecated, enabled, needsKey, selectable, reason, free, pricingTier };
 }
 
 export function filterOpenCodePickerModels(providers, options = {}) {

@@ -761,7 +761,7 @@ export function createDevWorkflowService({ homeDir, codex, projectResolver, conf
 
     const deniedApprovals = [];
     const onRequest = request => {
-      if (!readOnly || String(request?.params?.threadId || "") !== String(threadId)) return;
+      if (!readOnly || request?.rejected || String(request?.params?.threadId || "") !== String(threadId)) return;
       try {
         codex.respondApproval(request.id, "decline");
         deniedApprovals.push({ id: request.id, method: request.method });

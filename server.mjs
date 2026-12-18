@@ -1,3 +1,4 @@
+import { accessLevel, checkWorkspaceAccess } from "./server/access-policy.mjs";
 import { isIP } from "node:net";
 import { createOfficeStore, OFFICE_LIMITS } from "./server/office/store.mjs";
 import { createOfficeAi } from "./server/office/ai.mjs";
@@ -10,10 +11,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { MIMEType } from "node:util";
 import { CodexBridge } from "./server/codex-bridge.mjs";
 import { DevinBridge } from "./server/devin-bridge.mjs";
+import { createCliMemoryModeController } from "./server/cli-memory-mode.mjs";
+import { OpenCodeManager } from "./server/opencode-manager.mjs";
 import { inspectKnownClis, launchCode } from "./server/cli-launch.mjs";
 import { buildOpenCodeProviderCatalog, PROVIDER_CATALOG_TTL_MS } from "./src/opencode-provider-catalog.mjs";
 import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFailure, OPENCODE_API_V2, parseDevMoterPrompt, parsePermissionDecision, parseQuestionAnswers } from "./server/opencode-adapter.mjs";
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
+import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
 import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
 import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
@@ -22,9 +26,17 @@ import { createHostValidator, parseAllowedHosts } from "./server/host-validation
 import { createFixedWindowLimiter } from "./server/rate-limit.mjs";
 import { writeFileNoFollow } from "./server/safe-file.mjs";
 import { createOperationRegistry, normalizeOperationId } from "./server/operation-registry.mjs";
+import {
+  captureIdempotentResponse,
+  createOpenCodeIdempotencyStore,
+  extractIdempotencyKey,
+  replayIdempotentResponse,
+  resolveIdempotencyPrincipal
+} from "./server/opencode-idempotency.mjs";
 import { getFileDiff, getGitStatus, listChangedFiles } from "./server/git-workspace.mjs";
 import { createSessionControl } from "./server/session-control.mjs";
 import { createTaskWorkflow } from "./server/task-workflow.mjs";
+import { createOidcRelyingParty, oidcConfigFromEnv } from "./integration/os/src/oidc-client.mjs";
 import { createDevWorkflowService } from "./server/dev-workflows.mjs";
 import { createUserAutomationService, userAutomationPolicy } from "./server/user-automation.mjs";
 import { createAdvancedApi } from "./server/advanced-api.mjs";
@@ -38,7 +50,8 @@ import { createMobileLoginHandler, configuredMobileOrigin } from "./server/mobil
 import { createAuthAudit } from "./server/auth-audit.mjs";
 import { createHostAdapter } from "./server/host/adapters.mjs";
 import { createAutomationApi, AUTOMATION_API_VERSION } from "./server/automation-api.mjs";
-import { createUploadRegistry } from "./server/upload-registry.mjs";
+import { createAttachmentQuotaManager, createUploadConcurrencyLimiter, readAttachmentQuotaConfig, resolveAttachmentPrincipal } from "./server/attachment-quota.mjs";
+import { verifyUploadAttachment } from "./server/attachment-format.mjs";
 import { ControlPlane } from "./server/control-plane.mjs";
 import { createWorkspaceControl, handleWorkspaceControlRequest } from "./server/workspace-control.mjs";
 import { handleBrowserApiRequest } from "./server/browser-api.mjs";
@@ -58,6 +71,13 @@ import { normalizeProxyRoutePath } from "./server/opencode-proxy-path.mjs";
 import { createSessionModeMap, isAdapterOwnedRoute, isDirectMutationRoute, isReadOnlyMode, isSessionAgentRoute, isSessionCreateRoute, modeFromAgent, parseAgentMode, readOnlyToolsFor, resolveEffectiveAgentMode, sessionIdFromOpenCodePath } from "./server/agent-mode-policy.mjs";
 import { classifyProxyRoute } from "./server/proxy-route-policy.mjs";
 import {
+  OPENCODE_RELAY_DEFAULTS,
+  createConcurrencyLimiter,
+  parsePositiveIntEnv,
+  readBoundedBody,
+  resolveOpenCodeRouteBodyLimit
+} from "./server/relay-request-limits.mjs";
+import {
   assertAuthPassword,
   assertSafeHttpBind,
   isLoopbackAddress,
@@ -73,7 +93,8 @@ import { createStreamingBufferRedactor, createStreamingTextRedactor, redactLogTe
 import { QwenChatError, createQwenRunRegistry, handleQwenChatRequest, isQwenId, publicQwenChatError } from "./server/qwen-chat.mjs";
 import { installQwenProvider, listQwenModels, publicQwenModelError, publicQwenModelList, publicQwenPresets, resolveQwenModelSelection } from "./server/qwen-models.mjs";
 import { antigravityRemoteAction, integrationChildEnv, launchIntegration, listIntegrations, publicIntegrationError } from "./server/integrations.mjs";
-import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, reasoningCapabilityFor, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
+import { createAntigravityAdapter, isAntigravityRunId, publicAntigravityError } from "./server/antigravity-adapter.mjs";
+import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
 import { createMultiApiAttachmentStore } from "./server/multi-api-attachments.mjs";
 import { createSecretStore } from "./server/secret-store.mjs";
 import { createSecretVaultApi } from "./server/secret-vault-api.mjs";
@@ -92,10 +113,19 @@ import { createToolsAiService } from "./server/tools-ai/service.mjs";
 import { boundedProviderFetch, PLANNER_CANCELLATION } from "./server/tools-ai/planner.mjs";
 import { safeText } from "./server/tools-ai/projection.mjs";
 import { errorMessage } from "./server/error-message.mjs";
+import {
+  bindClientLifecycle,
+  cancelResponseBody,
+  fetchWithConnectTimeout,
+  parseTimeoutMs,
+  readStreamWithIdleTimeout
+} from "./server/sse-upstream.mjs";
 
 const OPENCODE_URL = process.env.OPENCODE_URL || "http://127.0.0.1:49374";
 const OPENCODE_USERNAME = process.env.OPENCODE_SERVER_USERNAME || "opencode";
 const OPENCODE_PASSWORD = process.env.OPENCODE_SERVER_PASSWORD || "";
+const OPENCODE_SSE_CONNECT_TIMEOUT_MS = parseTimeoutMs(process.env.OPENCODE_SSE_CONNECT_TIMEOUT_MS, 15_000);
+const OPENCODE_SSE_IDLE_TIMEOUT_MS = parseTimeoutMs(process.env.OPENCODE_SSE_IDLE_TIMEOUT_MS, 300_000);
 // Hoisted openCodeHeaders() and setOpenCodeSessionMode() are only invoked per request, after module init.
 const openCode = createOpenCodeClient({
   baseUrl: OPENCODE_URL,
@@ -187,16 +217,60 @@ const operationRegistry = createOperationRegistry({
   ttlMs: OPERATION_TTL_MS,
   maxEntries: OPERATION_MAX_ENTRIES
 });
+const openCodeIdempotency = createOpenCodeIdempotencyStore({
+  ttlMs: OPERATION_TTL_MS,
+  maxEntries: OPERATION_MAX_ENTRIES
+});
 const multiApiVaultMigrations = new Set();
-const uploadRegistry = createUploadRegistry();
+const attachmentQuotaConfig = readAttachmentQuotaConfig(process.env);
+const uploadConcurrencyLimiter = createUploadConcurrencyLimiter({
+  maxConcurrent: attachmentQuotaConfig.maxConcurrent,
+  maxConcurrentPerPrincipal: attachmentQuotaConfig.maxConcurrentPerPrincipal
+});
+const uploadRegistry = createAttachmentQuotaManager({
+  uploadDir: UPLOAD_DIR,
+  ...attachmentQuotaConfig
+});
+void uploadRegistry.sweep({ includeOrphans: true }).catch(error => {
+  console.warn("upload attachment cleanup failed", redactLog(errorMessage(error)));
+});
+uploadRegistry.startPeriodicSweep();
 const openCodeSessionModes = createSessionModeMap();
+const cliMemoryMode = createCliMemoryModeController({
+  filePath: join(PROJECT_CONFIG_DIR, "cli-runtime-mode.json"),
+  env: process.env
+});
 const codex = new CodexBridge({
   bin: process.env.CODEX_BIN || "codex",
-  cwd: process.env.CODEX_CWD || process.cwd()
+  cwd: process.env.CODEX_CWD || process.cwd(),
+  onDemand: cliMemoryMode.isEnabled(),
+  idleTimeoutMs: cliMemoryMode.getConfig().idleTimeoutMs
 });
 const devin = new DevinBridge({
   bin: process.env.DEVIN_BIN || "devin",
-  cwd: process.env.DEVIN_CWD || process.env.CODEX_CWD || process.cwd()
+  cwd: process.env.DEVIN_CWD || process.env.CODEX_CWD || process.cwd(),
+  onDemand: cliMemoryMode.isEnabled(),
+  idleTimeoutMs: cliMemoryMode.getConfig().idleTimeoutMs
+});
+const openCodeManager = new OpenCodeManager({
+  bin: process.env.OPENCODE_BIN || "opencode",
+  baseUrl: OPENCODE_URL,
+  username: OPENCODE_USERNAME,
+  password: OPENCODE_PASSWORD,
+  directory: OPENCODE_DIRECTORY,
+  onDemand: cliMemoryMode.isEnabled(),
+  idleTimeoutMs: cliMemoryMode.getConfig().idleTimeoutMs,
+  probeHealth: () => probeOpenCodeHealth(),
+  hasActiveSessions: async () => {
+    const active = await openCode.active().catch(() => null);
+    return Boolean(active && typeof active === "object" && Object.keys(active).length > 0);
+  }
+});
+cliMemoryMode.registerBackend("codex", codex);
+cliMemoryMode.registerBackend("devin", devin);
+cliMemoryMode.registerBackend("opencode", openCodeManager);
+void cliMemoryMode.load().catch(error => {
+  console.error("CLI low-memory mode load failed", redactLog(errorMessage(error)));
 });
 // Browser MCP processes reach this server over loopback only, with a short-lived agent token.
 const BROWSER_AGENT_BASE_URL = `http://${HOST === "::1" ? "[::1]" : HOST === "localhost" || HOST.startsWith("127.") ? HOST : "127.0.0.1"}:${PORT}`;
@@ -226,11 +300,37 @@ void agentRunService.ready().catch(error => {
 });
 const multiApiStore = createMultiApiStore({ filePath: MULTI_API_FILE, env: process.env });
 const qwenRuns = createQwenRunRegistry();
+const antigravity = createAntigravityAdapter({
+  bin: process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
+  workspaceRoots: async () => (await readProjectRegistry()).map(project => project.path),
+  sessionFile: join(PROJECT_CONFIG_DIR, "antigravity-sessions.json"),
+  auditFile: join(PROJECT_CONFIG_DIR, "antigravity-audit.jsonl"),
+  redact: value => redactText(value),
+  maxConcurrentRuns: Number(process.env.ANTIGRAVITY_MAX_CONCURRENCY || 2)
+});
 const secretStore = createSecretStore({ filePath: SECRET_VAULT_FILE });
-const multiApiAttachments = createMultiApiAttachmentStore({ directory: MULTI_API_IMAGE_DIR });
+const multiApiAttachmentTtlMs = Math.max(
+  60 * 1000,
+  Number.parseInt(String(process.env.DEVMOTER_MULTI_API_ATTACHMENT_TTL_MS || ""), 10) ||
+    Math.max(24 * 60 * 60 * 1000, attachmentQuotaConfig.ttlMs)
+);
+const multiApiAttachmentQuota = createAttachmentQuotaManager({
+  uploadDir: MULTI_API_IMAGE_DIR,
+  ...attachmentQuotaConfig,
+  ttlMs: multiApiAttachmentTtlMs
+});
+const multiApiAttachments = createMultiApiAttachmentStore({
+  directory: MULTI_API_IMAGE_DIR,
+  maxAgeMs: multiApiAttachmentTtlMs
+});
 void multiApiAttachments.cleanup().catch(error => {
   console.warn("multi-api attachment cleanup failed", redactLog(errorMessage(error)));
 });
+const multiApiCleanupTimer = setInterval(() => {
+  void multiApiAttachmentQuota.sweep().catch(() => {});
+  void multiApiAttachments.cleanup().catch(() => {});
+}, attachmentQuotaConfig.sweepIntervalMs);
+if (typeof multiApiCleanupTimer.unref === "function") multiApiCleanupTimer.unref();
 const passkeys = new PasskeyAuth({
   configDir: PROJECT_CONFIG_DIR, publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
   sessionResolver: req => externalAuth.session(req),
@@ -327,7 +427,7 @@ const hostRuntime = createHostAdapter({
       : { state: "unavailable", reason: "terminal_auth_not_configured" },
     files: { state: "available", features: ["registered-projects", "markdown-edit"] },
     git: { state: "available", features: ["status", "diff", "reviewed-changes"] },
-    agents: { state: "available", features: ["codex", "opencode"] },
+    agents: { state: "available", features: ["codex", "opencode", "antigravity"] },
     notifications: { state: "available", features: ["web-push", "agent-state"] },
     secrets: { state: "available", features: ["encrypted-at-rest", "project-bindings", "metadata-api"] },
     browser: remoteBrowserHostCapability({ env: process.env })
@@ -383,7 +483,7 @@ const mobileLogin = createMobileLoginHandler({
 });
 const toolsAiStore = createRunStore({ filePath: join(PROJECT_CONFIG_DIR, "tools-ai-runs.json") });
 void toolsAiStore.ready().catch(error => console.error("Tools AI store initialization failed", redactLog(errorMessage(error))));
-const prepareToolsAiChat = async (payload, identity, options = {}) => {
+const prepareToolsAiChat = async (payload, identity) => {
     const project = payload.projectId ? await getProjectById(payload.projectId) : null;
     const providers = await multiApiStore.listResolved();
     const selected = providers.find(p => p.id === payload.providerId);
@@ -395,21 +495,13 @@ const prepareToolsAiChat = async (payload, identity, options = {}) => {
       provider = { ...selected, apiKey: resolved.value, secretRef: "" };
     }
     if (!provider.apiKey) throw new Error("Planner providerのcredentialが未設定です。API Chat設定を確認してください。");
-    let reasoning = "auto";
-    if (options.requireReasoning) {
-      const capability = reasoningCapabilityFor(provider, payload.model)?.reasoning;
-      if (!capability?.supported) {
-        throw Object.assign(new Error("Office AIでは推論対応モデルのみ利用できます。API Chat設定で能力情報を確認してください。"), { status: 400 });
-      }
-      if (capability.mode === "switchable") reasoning = capability.effort || "high";
-    }
     const context = { project, hostId: (await hostRuntime.info()).id, deviceId: identity.deviceId,
       backend: "tools-ai-read", permissions: ["project-read", "host-observation"],
       planner: { providerId: provider.id, providerName: provider.name, model: payload.model, baseUrl: provider.baseUrl, cancellationCapability: PLANNER_CANCELLATION } };
     const secrets = [...REDACTED_SECRETS, ...providers.map(p => p.apiKey).filter(Boolean), provider.apiKey];
     return { context, secrets, chat: async (messages, signal) => {
       if (selected.secretRef) await authorizeVaultProviderReference(identity.req, { ...selected, projectId: project.id });
-      const response = await runMultiApiChat([provider], { providerId: provider.id, model: payload.model, messages, reasoning }, boundedProviderFetch, { signal });
+      const response = await runMultiApiChat([provider], { providerId: provider.id, model: payload.model, messages }, boundedProviderFetch, { signal });
       return response.message.content;
     } };
   };
@@ -430,8 +522,7 @@ const toolsAiService = createToolsAiService({
   prepareChat: prepareToolsAiChat
 });
 const officeStore = createOfficeStore({ rootDir: join(PROJECT_CONFIG_DIR, "office") });
-const officeAi = createOfficeAi({ store: officeStore,
-  prepareChat: (payload, identity) => prepareToolsAiChat(payload, identity, { requireReasoning: true }),
+const officeAi = createOfficeAi({ store: officeStore, prepareChat: prepareToolsAiChat,
   authorize: async (context, identity) => {
     if (identity.session && !await externalAuth.session(identity.req)) throw Object.assign(new Error("Owner session expired"), { status: 401 });
     if (context.deviceId && !await systemFeatures.isDeviceActive(context.deviceId)) throw Object.assign(new Error("Device authorization revoked"), { status: 403 });
@@ -513,11 +604,14 @@ codex.on("notification", event => {
   }
 
   if (event?.method === "turn/completed") {
+    if (sessionId) uploadRegistry.releaseSessionLeases(`codex:${sessionId}`);
     notifyAgentState({
       backend: "codex",
       sessionId,
       state: "completed"
     });
+  } else if (sessionId && /^turn\/.*(?:failed|error|aborted|interrupted)$/i.test(String(event?.method || ""))) {
+    uploadRegistry.releaseSessionLeases(`codex:${sessionId}`);
   }
 
   const method = String(event?.method || "");
@@ -531,6 +625,10 @@ codex.on("notification", event => {
       console.error("after-tool hook failed", redactLog(errorMessage(error)));
     });
   }
+});
+
+codex.on("offline", () => {
+  uploadRegistry.releaseSessionLeasesByPrefix("codex:");
 });
 
 codex.on("server-request", request => {
@@ -547,10 +645,17 @@ codex.on("server-request", request => {
   void workspaceControl.events.append(sessionId, {
     type,
     backend: "codex",
-    payload: { id: request?.id ?? null, method, params: request?.params ?? null }
+    payload: {
+      id: request?.id ?? null,
+      method,
+      params: request?.params ?? null,
+      ...(request?.rejected ? { rejected: true } : {})
+    }
   }).catch(error => {
     console.error("Workspace request event append failed", redactLog(errorMessage(error)));
   });
+
+  if (request?.rejected) return;
 
   if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") {
     notifyAgentState({ backend: "codex", sessionId, state: "waiting_for_approval" });
@@ -1112,7 +1217,7 @@ function controlTokens(value) {
   return best;
 }
 
-async function inspectControlSession(backend, sessionId) {
+async function inspectControlSession(backend, sessionId, { wake = false } = {}) {
   if (backend === "codex") {
     const payload = await codex.request("thread/read", {
       threadId: sessionId,
@@ -1136,20 +1241,36 @@ async function inspectControlSession(backend, sessionId) {
     };
   }
 
-  const [active, context, metadata] = await Promise.all([
-    openCode.active().catch(() => ({})),
-    openCode.context(sessionId).catch(() => []),
-    openCode.session(sessionId).catch(() => ({}))
-  ]);
-  const turns = context.filter(item => item?.type === "user").length;
+  if (openCodeManager.isSleeping() && !wake) {
+    return {
+      active: false,
+      status: "idle",
+      turns: 0,
+      tokens: 0,
+      activeTurnId: null
+    };
+  }
 
-  return {
-    active: Boolean(active?.[sessionId]),
-    status: active?.[sessionId] ? "running" : "idle",
-    turns,
-    tokens: Math.max(controlTokens(metadata), controlTokens(context)),
-    activeTurnId: null
-  };
+  if (wake) openCodeManager.beginRequest();
+  try {
+    if (wake) await openCodeManager.ensureRunning();
+    const [active, context, metadata] = await Promise.all([
+      openCode.active().catch(() => ({})),
+      openCode.context(sessionId).catch(() => []),
+      openCode.session(sessionId).catch(() => ({}))
+    ]);
+    const turns = context.filter(item => item?.type === "user").length;
+
+    return {
+      active: Boolean(active?.[sessionId]),
+      status: active?.[sessionId] ? "running" : "idle",
+      turns,
+      tokens: Math.max(controlTokens(metadata), controlTokens(context)),
+      activeTurnId: null
+    };
+  } finally {
+    if (wake) openCodeManager.endRequest();
+  }
 }
 
 async function dispatchControlQueued(backend, sessionId, text) {
@@ -1180,6 +1301,7 @@ async function interruptControlSession(backend, sessionId, snapshot = {}) {
     return;
   }
 
+  if (openCodeManager.isSleeping()) return;
   await openCode.interrupt(sessionId);
 }
 
@@ -1201,6 +1323,7 @@ const openCodeNotificationStates = new Map();
 let openCodeNotificationPollInFlight = false;
 async function pollOpenCodeNotificationStates() {
   if (openCodeNotificationPollInFlight) return;
+  if (openCodeManager.isSleeping()) return;
   openCodeNotificationPollInFlight = true;
   try {
     const [sessionsRaw, active] = await Promise.all([
@@ -1260,7 +1383,7 @@ const openCodeNotificationTimer = setInterval(() => void pollOpenCodeNotificatio
 openCodeNotificationTimer.unref?.();
 void pollOpenCodeNotificationStates();
 
-async function opencodeHealth() {
+async function probeOpenCodeHealth() {
   try {
     const payload = await fetchOpenCodeJson("/api/location", {
       signal: AbortSignal.timeout(2500)
@@ -1292,7 +1415,15 @@ async function opencodeHealth() {
   }
 }
 
+async function opencodeHealth() {
+  return openCodeManager.health();
+}
+
 let openCodeProviderCache = { at: 0, payload: null, flight: null };
+
+function invalidateOpenCodeProviderCatalog() {
+  openCodeProviderCache = { at: 0, payload: null, flight: null };
+}
 
 async function loadOpenCodeProviderCatalog(refresh) {
   const fresh = openCodeProviderCache.payload && Date.now() - openCodeProviderCache.at < PROVIDER_CATALOG_TTL_MS;
@@ -1315,16 +1446,27 @@ async function loadOpenCodeProviderCatalog(refresh) {
   }
 }
 
+const openCodeFreeOnly = createOpenCodeFreeOnlyGuard({
+  enabled: parseFreeOnlyEnv(process.env),
+  loadCatalog: () => loadOpenCodeProviderCatalog(false),
+  invalidateCatalog: invalidateOpenCodeProviderCatalog,
+  resolveSession: sessionId => openCode.session(sessionId, { signal: AbortSignal.timeout(2500) })
+});
+
 async function opencodeProviders(refresh, res) {
+  openCodeManager.beginRequest();
   try {
+    await openCodeManager.ensureRunning();
     const payload = await loadOpenCodeProviderCatalog(refresh);
-    json(res, 200, payload);
+    json(res, 200, { ...payload, freeOnly: openCodeFreeOnly.isEnabled() });
   } catch (error) {
     json(res, 502, {
       error: "OpenCode provider discovery failed",
       detail: errorMessage(error),
       directory: OPENCODE_DIRECTORY
     });
+  } finally {
+    openCodeManager.endRequest();
   }
 }
 
@@ -1429,61 +1571,68 @@ async function executeControlTaskCore(definition, context = {}) {
   assertExternalBackendExecutionAllowed(backend);
 
   if (definition?.backend === "opencode") {
-    const directory = project?.path || OPENCODE_DIRECTORY;
-    const headers = { "content-type": "application/json", "x-opencode-directory": directory };
-    const saved = context?.backendContext?.backend === "opencode"
-      && String(context.backendContext.projectId || "") === String(definition?.projectId || "")
-      ? String(context.backendContext.sessionId || "")
-      : "";
+    openCodeManager.beginRequest();
+    try {
+      await openCodeManager.ensureRunning();
+      const directory = project?.path || OPENCODE_DIRECTORY;
+      const headers = { "content-type": "application/json", "x-opencode-directory": directory };
+      const saved = context?.backendContext?.backend === "opencode"
+        && String(context.backendContext.projectId || "") === String(definition?.projectId || "")
+        ? String(context.backendContext.sessionId || "")
+        : "";
 
-    let sessionId = saved;
-    if (!sessionId) {
-      const body = {};
-      if (definition?.agent) body.agent = String(definition.agent);
-      const model = taskModel(definition?.model);
-      if (model) body.model = { id: model.modelID, providerID: model.providerID };
-      const session = await openCode.createSession(body, {
-        headers,
-        signal: AbortSignal.timeout(Math.min(10000, taskTimeoutMs(context)))
-      });
-      sessionId = String(session?.id || "");
-      if (!sessionId) throw new Error("OpenCode did not return a session id");
-    }
-
-    const backendContext = {
-      backend: "opencode",
-      projectId: String(definition?.projectId || ""),
-      sessionId
-    };
-    context.setBackendContext?.(backendContext);
-
-    const cancel = async () => {
-      try {
-        await openCode.interrupt(sessionId, { headers, signal: AbortSignal.timeout(5000) });
-      } catch {
+      let sessionId = saved;
+      if (!sessionId) {
+        const body = {};
+        if (definition?.agent) body.agent = String(definition.agent);
+        const model = taskModel(definition?.model);
+        if (model) body.model = { id: model.modelID, providerID: model.providerID };
+        await openCodeFreeOnly.assertRequestAllowed({ body, routeKind: "session_create" });
+        const session = await openCode.createSession(body, {
+          headers,
+          signal: AbortSignal.timeout(Math.min(10000, taskTimeoutMs(context)))
+        });
+        sessionId = String(session?.id || "");
+        if (!sessionId) throw new Error("OpenCode did not return a session id");
       }
-    };
-    context.setCancel?.(cancel);
 
-    const signal = AbortSignal.timeout(taskTimeoutMs(context));
-    await promptOpenCodeInSessionMode(sessionId, task, { headers, signal });
-    await openCode.waitForIdle(sessionId, { headers, signal });
-    const turnContext = await openCode.context(sessionId, { headers });
-    const failure = lastTurnFailure(turnContext);
-    if (failure) {
-      throw new Error(failure.outcome === "interrupted"
-        ? "OpenCode turn was interrupted before it finished"
-        : failure.reason ? "OpenCode turn failed: " + failure.reason : "OpenCode turn failed");
+      const backendContext = {
+        backend: "opencode",
+        projectId: String(definition?.projectId || ""),
+        sessionId
+      };
+      context.setBackendContext?.(backendContext);
+
+      const cancel = async () => {
+        try {
+          await openCode.interrupt(sessionId, { headers, signal: AbortSignal.timeout(5000) });
+        } catch {
+        }
+      };
+      context.setCancel?.(cancel);
+
+      const signal = AbortSignal.timeout(taskTimeoutMs(context));
+      await promptOpenCodeInSessionMode(sessionId, task, { headers, signal });
+      await openCode.waitForIdle(sessionId, { headers, signal });
+      const turnContext = await openCode.context(sessionId, { headers });
+      const failure = lastTurnFailure(turnContext);
+      if (failure) {
+        throw new Error(failure.outcome === "interrupted"
+          ? "OpenCode turn was interrupted before it finished"
+          : failure.reason ? "OpenCode turn failed: " + failure.reason : "OpenCode turn failed");
+      }
+      const answer = lastAssistantText(turnContext);
+      const promptSummary = answer.slice(-4000);
+      return {
+        complete: promptSummary.includes("[DEVMOTER_AUTOPILOT_DONE]"),
+        summary: promptSummary || ("OpenCode session " + sessionId + " completed the requested turn."),
+        cost: null,
+        cancel,
+        context: backendContext
+      };
+    } finally {
+      openCodeManager.endRequest();
     }
-    const answer = lastAssistantText(turnContext);
-    const promptSummary = answer.slice(-4000);
-    return {
-      complete: promptSummary.includes("[DEVMOTER_AUTOPILOT_DONE]"),
-      summary: promptSummary || ("OpenCode session " + sessionId + " completed the requested turn."),
-      cost: null,
-      cancel,
-      context: backendContext
-    };
   }
 
   const saved = context?.backendContext?.backend === "codex"
@@ -1532,7 +1681,7 @@ function basicOwner(req) {
   return req.basicAuthStatus === "ok";
 }
 async function stepUpRequired(req, session = null) {
-  if (!PASSKEY_REQUIRED || session?.assurance === "passkey") return false;
+  if (!PASSKEY_REQUIRED || ["passkey", "home-passkey"].includes(session?.assurance)) return false;
   return (await passkeys.load()).credentials.length > 0;
 }
 async function requireOwner(req, { requireSession = false } = {}) {
@@ -1909,24 +2058,59 @@ async function githubWebhookRoute(req, res) {
   }
 }
 
+function attachmentPrincipalForRequest(req) {
+  return resolveAttachmentPrincipal(req, {
+    ownerSession: req.devmoterOwnerSession,
+    ssoSession: req.devmoterSsoSession,
+    basicAuthenticated: req.basicAuthStatus === "ok",
+    basicUsername: DEVMOTER_AUTH_USERNAME
+  });
+}
+
 function resolveUploadPath(id) {
   try {
     return uploadRegistry.get(id).path;
-  } catch {
-    const error = new Error("Upload id is unavailable or expired");
-    error.status = 400;
-    throw error;
+  } catch (error) {
+    if (error?.status) throw error;
+    const wrapped = new Error("Upload id is unavailable or expired");
+    wrapped.status = 400;
+    throw wrapped;
   }
 }
 
+function extractOpenCodeUploadIds(text) {
+  if (typeof text !== "string" || !text.includes("devmoter-upload:")) return [];
+  const ids = [];
+  for (const match of text.matchAll(/devmoter-upload:([0-9a-f-]{36})/gi)) {
+    ids.push(match[1]);
+  }
+  return ids;
+}
+
 function materializeOpenCodeUploadText(text) {
-  return text.includes("devmoter-upload:")
-    ? text.replace(/devmoter-upload:([0-9a-f-]{36})/gi, (_match, id) => resolveUploadPath(id))
-    : text;
+  const ids = extractOpenCodeUploadIds(text);
+  if (!ids.length) return text;
+  uploadRegistry.validateTurnAttachments(ids);
+  return text.replace(/devmoter-upload:([0-9a-f-]{36})/gi, (_match, id) => resolveUploadPath(id));
+}
+
+function extractCodexUploadIds(method, params) {
+  if ((method !== "turn/start" && method !== "turn/steer") || !Array.isArray(params?.input)) return [];
+  const ids = [];
+  for (const item of params.input) {
+    if (item && typeof item === "object" && item.uploadId) {
+      ids.push(String(item.uploadId));
+    }
+  }
+  return ids;
 }
 
 async function materializeCodexUploadInputs(method, params) {
   if ((method !== "turn/start" && method !== "turn/steer") || !Array.isArray(params?.input)) return params;
+  const uploadIds = extractCodexUploadIds(method, params);
+  if (uploadIds.length) {
+    uploadRegistry.validateTurnAttachments(uploadIds);
+  }
   const input = params.input.map(item => {
     if (!item || typeof item !== "object") return item;
 
@@ -1951,6 +2135,30 @@ async function materializeCodexUploadInputs(method, params) {
 
 const OPENCODE_ORIGIN = new URL(OPENCODE_URL).origin;
 const OPENCODE_PROXY_PREFIX = "/api/opencode";
+const OPENCODE_PROXY_BODY_TIMEOUT_MS = parsePositiveIntEnv(
+  process.env.OPENCODE_PROXY_BODY_TIMEOUT_MS,
+  OPENCODE_RELAY_DEFAULTS.bodyTimeoutMs,
+  { min: 50, max: 300_000 }
+);
+const OPENCODE_PROXY_UPSTREAM_TIMEOUT_MS = parsePositiveIntEnv(
+  process.env.OPENCODE_PROXY_UPSTREAM_TIMEOUT_MS,
+  OPENCODE_RELAY_DEFAULTS.upstreamTimeoutMs,
+  { min: 50, max: 300_000 }
+);
+const openCodeRelayLimiter = createConcurrencyLimiter({
+  maxConcurrent: parsePositiveIntEnv(
+    process.env.OPENCODE_PROXY_MAX_CONCURRENT,
+    OPENCODE_RELAY_DEFAULTS.maxConcurrentRequests,
+    { min: 1, max: 1024 }
+  )
+});
+const openCodeSseLimiter = createConcurrencyLimiter({
+  maxConcurrent: parsePositiveIntEnv(
+    process.env.OPENCODE_SSE_MAX_CONCURRENT,
+    OPENCODE_RELAY_DEFAULTS.maxConcurrentStreams,
+    { min: 1, max: 1024 }
+  )
+});
 // Allowlist: RFC 3986 path characters only (percent-escapes allowed, decoded below).
 const OPENCODE_SAFE_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/;
 const OPENCODE_SAFE_QUERY = /^(\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*)?$/;
@@ -2089,8 +2297,14 @@ const OPENCODE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
 function openCodeAdapterFailure(res, error) {
   if (endIfResponseStarted(res)) return;
+  if (error?.code === "BODY_ABORTED") return;
+  if (error?.closeConnection) res.setHeader("connection", "close");
   const status = Number(error?.status);
-  json(res, status >= 400 && status < 600 ? status : 502, { error: errorMessage(error) });
+  json(res, status >= 400 && status < 600 ? status : 502, {
+    error: errorMessage(error),
+    ...(error?.code ? { code: error.code } : {}),
+    ...(Number.isFinite(error?.limitBytes) ? { limitBytes: error.limitBytes } : {})
+  });
 }
 
 function badOpenCodeRequest(message) {
@@ -2099,10 +2313,32 @@ function badOpenCodeRequest(message) {
 
 async function readOpenCodeBody(req, limit) {
   try {
-    return await readJson(req, limit);
+    const raw = await readBoundedBody(req, {
+      maxBytes: limit,
+      timeoutMs: OPENCODE_PROXY_BODY_TIMEOUT_MS
+    });
+    if (raw.length === 0) return {};
+    return JSON.parse(raw.toString("utf8"));
   } catch (error) {
-    const tooLarge = errorMessage(error) === "Request body too large";
-    throw Object.assign(new Error(tooLarge ? "Request body too large" : "Request body must be JSON"), { status: tooLarge ? 413 : 400 });
+    if (error?.code === "BODY_TOO_LARGE" || error?.status === 413 || errorMessage(error) === "Request body too large") {
+      throw Object.assign(new Error("Request body too large"), {
+        status: 413,
+        code: "BODY_TOO_LARGE",
+        limitBytes: error?.limitBytes ?? limit,
+        closeConnection: true
+      });
+    }
+    if (error?.code === "BODY_TIMEOUT" || error?.status === 408) {
+      throw Object.assign(new Error("Request body timed out"), {
+        status: 408,
+        code: "BODY_TIMEOUT",
+        closeConnection: true
+      });
+    }
+    if (error?.code === "BODY_ABORTED") {
+      throw Object.assign(new Error("Request aborted"), { status: 499, code: "BODY_ABORTED" });
+    }
+    throw Object.assign(new Error("Request body must be JSON"), { status: 400 });
   }
 }
 
@@ -2136,9 +2372,17 @@ async function resolveOpenCodeSessionMode(sessionId) {
 }
 
 async function promptOpenCodeInSessionMode(sessionId, text, options = {}) {
-  const mode = await resolveOpenCodeSessionMode(sessionId) || "plan";
-  const prompt = isReadOnlyMode(mode) ? { text, agent: mode } : { text };
-  return openCode.prompt(sessionId, prompt, { ...options, readOnlyTools: readOnlyToolsFor(mode) });
+  openCodeManager.beginRequest();
+  try {
+    await openCodeManager.ensureRunning();
+    const mode = await resolveOpenCodeSessionMode(sessionId) || "plan";
+    const prompt = isReadOnlyMode(mode) ? { text, agent: mode } : { text };
+    const freeGuard = await openCodeFreeOnly.assertRequestAllowed({ sessionId, routeKind: "prompt" });
+    if (freeGuard.active && freeGuard.model) prompt.model = freeGuard.model;
+    return await openCode.prompt(sessionId, prompt, { ...options, readOnlyTools: readOnlyToolsFor(mode) });
+  } finally {
+    openCodeManager.endRequest();
+  }
 }
 
 function tryParseJsonObject(buffer) {
@@ -2221,7 +2465,7 @@ async function opencodeSessionRoute(req, res, pathname) {
         json(res, 409, { error: sandboxPolicy.reason, sandbox: sandboxPolicy });
         return true;
       }
-      const body = await readOpenCodeBody(req, 2 * 1024 * 1024);
+      const body = await readOpenCodeBody(req, resolveOpenCodeRouteBodyLimit("POST", "/api/session/{id}/prompt"));
       let prompt;
       try {
         prompt = parseDevMoterPrompt(body);
@@ -2244,18 +2488,82 @@ async function opencodeSessionRoute(req, res, pathname) {
         const { generation } = await openCode.info();
         if (generation === OPENCODE_API_V2) setOpenCodeSessionMode(sessionId, promptAgentMode);
       }
+      const freeGuard = await openCodeFreeOnly.assertRequestAllowed({
+        req,
+        body,
+        sessionId,
+        routeKind: "prompt",
+        explicitModel: prompt.model || null
+      });
+      if (freeGuard.active && freeGuard.model) prompt.model = freeGuard.model;
+      const openCodeUploadIds = extractOpenCodeUploadIds(prompt.text);
       prompt.text = materializeOpenCodeUploadText(prompt.text);
-      await openCode.prompt(sessionId, prompt, { readOnlyTools: readOnlyToolsFor(effectiveMode) });
+      try {
+        await uploadRegistry.withInUse(openCodeUploadIds, () =>
+          openCode.prompt(sessionId, prompt, { readOnlyTools: readOnlyToolsFor(effectiveMode) })
+        );
+      } catch (error) {
+        if (freeGuard.active) {
+          const handled = openCodeFreeOnly.handleUpstreamError(error, error?.status);
+          if (handled.quotaExhausted) {
+            json(res, handled.status, {
+              error: "Free-only mode: free quota exhausted and paid fallback is disabled",
+              code: handled.code,
+              freeOnly: true,
+              freeOnlyNoFallback: true,
+              detail: errorMessage(error)
+            });
+            return true;
+          }
+        }
+        throw error;
+      }
+      if (openCodeUploadIds.length) {
+        const maxHoldMs = Math.max(attachmentQuotaConfig.ttlMs, attachmentQuotaConfig.inUseGraceMs) * 2;
+        const leaseDeadline = AbortSignal.timeout(maxHoldMs);
+        let leaseReleased = false;
+        const releaseLease = uploadRegistry.holdSessionLeases(
+          `opencode:${sessionId}`,
+          openCodeUploadIds,
+          { maxHoldMs }
+        );
+        const finishLease = () => {
+          if (leaseReleased) return;
+          leaseReleased = true;
+          releaseLease();
+        };
+        void (async () => {
+          while (!leaseReleased && !leaseDeadline.aborted) {
+            try {
+              await openCode.waitForIdle(sessionId, { signal: leaseDeadline });
+              finishLease();
+              return;
+            } catch {
+              if (leaseReleased || leaseDeadline.aborted) return;
+              await new Promise(resolve => {
+                const retryTimer = setTimeout(resolve, 5000);
+                if (typeof retryTimer.unref === "function") retryTimer.unref();
+                leaseDeadline.addEventListener("abort", () => {
+                  clearTimeout(retryTimer);
+                  resolve();
+                }, { once: true });
+              });
+            }
+          }
+          finishLease();
+        })();
+      }
       json(res, 200, { ok: true });
     } else if (subroute === "context") {
       json(res, 200, await openCode.context(sessionId));
     } else if (subroute === "interrupt") {
+      uploadRegistry.releaseSessionLeases(`opencode:${sessionId}`);
       await openCode.interrupt(sessionId);
       json(res, 200, { ok: true });
     } else if (subroute === "permission") {
       json(res, 200, await openCode.permissions(sessionId));
     } else if (subroute === "permission/reply") {
-      const body = await readOpenCodeBody(req);
+      const body = await readOpenCodeBody(req, resolveOpenCodeRouteBodyLimit("POST", "/api/session/{id}/permission/{rid}/reply"));
       const decision = parsePermissionDecision(body?.decision);
       if (!decision) throw badOpenCodeRequest("decision must be once, always or reject");
       if (!sandboxPolicy.allowed && decision !== "reject") {
@@ -2267,7 +2575,7 @@ async function opencodeSessionRoute(req, res, pathname) {
     } else if (subroute === "question") {
       json(res, 200, await openCode.questions(sessionId));
     } else if (subroute === "question/reply") {
-      const body = await readOpenCodeBody(req);
+      const body = await readOpenCodeBody(req, resolveOpenCodeRouteBodyLimit("POST", "/api/session/{id}/question/{rid}/reply"));
       let answers;
       try {
         answers = parseQuestionAnswers(body?.answers);
@@ -2281,6 +2589,10 @@ async function opencodeSessionRoute(req, res, pathname) {
       json(res, 200, { ok: true });
     }
   } catch (error) {
+    if (error instanceof OpenCodeFreeOnlyError) {
+      json(res, error.status, formatFreeOnlyErrorBody(error));
+      return true;
+    }
     openCodeAdapterFailure(res, error);
   }
   return true;
@@ -2320,15 +2632,26 @@ async function opencodeEvents(req, res) {
 
   const upstreamAbort = new AbortController();
   const abortUpstream = () => upstreamAbort.abort();
-  req.on("aborted", abortUpstream);
-  res.on("close", abortUpstream);
+  const unbindClientLifecycle = bindClientLifecycle(req, res, {
+    onDisconnect: abortUpstream,
+    onTimeout: () => {
+      abortUpstream();
+      endIfResponseStarted(res);
+    }
+  });
+  const streams = [];
   try {
     // OpenCode publishes events per directory, and sessions run in their
     // project's directory, so follow OPENCODE_DIRECTORY and every project.
-    const openStream = async headers => {
-      const upstream = await fetch(OPENCODE_ORIGIN + path, { headers, signal: upstreamAbort.signal });
+    const openStream = async (headers, signal = upstreamAbort.signal) => {
+      const upstream = await fetchWithConnectTimeout(
+        fetch,
+        OPENCODE_ORIGIN + path,
+        { headers },
+        { signal, connectTimeoutMs: OPENCODE_SSE_CONNECT_TIMEOUT_MS }
+      );
       const ok = upstream.ok && upstream.body && String(upstream.headers.get("content-type") || "").includes("text/event-stream");
-      if (!ok) upstream.body?.cancel().catch(() => {});
+      if (!ok) cancelResponseBody(upstream);
       return { upstream, ok };
     };
     const primary = await openStream(await openCodeHeadersForRequest(req, { accept: "text/event-stream" }));
@@ -2336,19 +2659,31 @@ async function opencodeEvents(req, res) {
       json(res, 502, { error: `OpenCode event stream ${path} answered HTTP ${primary.upstream.status}` });
       return;
     }
-    const streams = [primary.upstream];
+    streams.push({ upstream: primary.upstream, abort: upstreamAbort, isPrimary: true });
     const followProjects = !req.headers["x-pocket-project-id"];
     const followed = new Set();
     const openExtra = async directory => {
       followed.add(directory);
-      const extra = await openStream(openCodeHeaders({ "x-opencode-directory": directory, accept: "text/event-stream" }));
-      return extra.ok ? extra.upstream : null;
+      const extraAbort = new AbortController();
+      const extraSignal = AbortSignal.any([upstreamAbort.signal, extraAbort.signal]);
+      const extra = await openStream(
+        openCodeHeaders({ "x-opencode-directory": directory, accept: "text/event-stream" }),
+        extraSignal
+      );
+      if (!extra.ok) return null;
+      if (upstreamAbort.signal.aborted || res.writableEnded || res.destroyed) {
+        extraAbort.abort();
+        cancelResponseBody(extra.upstream);
+        return null;
+      }
+      const entry = { upstream: extra.upstream, abort: extraAbort, signal: extraSignal, isPrimary: false };
+      streams.push(entry);
+      return entry;
     };
     if (followProjects) {
       for (const directory of await openCodeProjectEventDirectories()) {
         try {
-          const upstream = await openExtra(directory);
-          if (upstream) streams.push(upstream);
+          await openExtra(directory);
         } catch {
           if (upstreamAbort.signal.aborted) throw new Error("aborted");
           // A project whose stream fails must not take the others down.
@@ -2362,69 +2697,98 @@ async function opencodeEvents(req, res) {
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive"
     });
-    const pump = async upstream => {
+    const pump = async entry => {
       const read = createSseReader();
       const decoder = new TextDecoder();
-      const reader = upstream.body.getReader();
       const emitFrames = chunk => {
         for (const frame of read(chunk)) {
           const event = canonicalOpenCodeEvent(generation, frame);
           if (event && !res.writableEnded && !res.destroyed) {
+            const eventSessionId = String(
+              event.properties?.info?.id ??
+              event.properties?.sessionID ??
+              event.properties?.id ??
+              ""
+            );
             if (event.type === "session.deleted") {
-              const deletedSessionId = String(
-                event.properties?.info?.id ??
-                event.properties?.sessionID ??
-                event.properties?.id ??
-                ""
-              );
-              if (deletedSessionId) openCodeSessionModes.delete(deletedSessionId);
+              if (eventSessionId) {
+                openCodeSessionModes.delete(eventSessionId);
+                uploadRegistry.releaseSessionLeases(`opencode:${eventSessionId}`);
+              }
+            } else if (
+              eventSessionId &&
+              (
+                event.type === "session.idle" ||
+                event.type === "session.error" ||
+                (event.type === "session.status" && event.properties?.status?.type === "idle")
+              )
+            ) {
+              uploadRegistry.releaseSessionLeases(`opencode:${eventSessionId}`);
             }
             res.write("data: " + stringifyRedactedJson(event) + "\n\n");
           }
         }
       };
+      const streamSignal = entry.signal || upstreamAbort.signal;
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done || res.writableEnded || res.destroyed) break;
-          emitFrames(decoder.decode(value, { stream: true }));
-        }
-        const tail = decoder.decode();
-        if (tail && !res.writableEnded && !res.destroyed) {
-          emitFrames(tail);
-        }
+        await readStreamWithIdleTimeout(entry.upstream.body, {
+          idleTimeoutMs: OPENCODE_SSE_IDLE_TIMEOUT_MS,
+          signal: streamSignal,
+          shouldStop: () => res.writableEnded || res.destroyed,
+          onTimeout: () => {
+            if (entry.isPrimary) abortUpstream();
+            else entry.abort.abort();
+          },
+          onChunk: value => {
+            emitFrames(decoder.decode(value, { stream: true }));
+          },
+          onDone: () => {
+            const tail = decoder.decode();
+            if (tail && !res.writableEnded && !res.destroyed) {
+              emitFrames(tail);
+            }
+          }
+        });
       } finally {
-        reader.releaseLock();
+        if (!entry.isPrimary) entry.abort.abort();
       }
     };
     // The primary stream ends the response; extra project streams only add events.
     for (const extra of streams.slice(1)) void pump(extra).catch(() => {});
     const follow = directory => {
-      if (followed.has(directory) || res.writableEnded || res.destroyed) return;
+      if (followed.has(directory) || upstreamAbort.signal.aborted || res.writableEnded || res.destroyed) return;
       void (async () => {
         const base = await realpath(OPENCODE_DIRECTORY).catch(() => resolve(OPENCODE_DIRECTORY));
         if (directory === base) return;
-        const upstream = await openExtra(directory);
-        if (upstream) await pump(upstream);
+        const entry = await openExtra(directory);
+        if (entry) await pump(entry);
       })().catch(() => {});
     };
     if (followProjects) openCodeEventFollowers.add(follow);
     try {
-      await pump(primary.upstream);
+      await pump(streams[0]);
     } finally {
       openCodeEventFollowers.delete(follow);
     }
     endIfResponseStarted(res);
   } catch (error) {
+    if (error?.name === "TimeoutError") {
+      if (endIfResponseStarted(res)) return;
+      json(res, 504, { error: "OpenCode event stream timed out" });
+      return;
+    }
     if (upstreamAbort.signal.aborted) {
       endIfResponseStarted(res);
       return;
     }
     openCodeAdapterFailure(res, error);
   } finally {
-    req.off("aborted", abortUpstream);
-    res.off("close", abortUpstream);
+    unbindClientLifecycle();
     abortUpstream();
+    for (const entry of streams) {
+      entry.abort?.abort();
+      cancelResponseBody(entry.upstream);
+    }
   }
 }
 
@@ -2432,6 +2796,8 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
   const sessionId = sessionIdFromOpenCodePath(policyPath);
   const isSessionCreate = req.method === "POST" && isSessionCreateRoute(policyPath);
   const isSessionAgentUpdate = req.method === "POST" && Boolean(sessionId) && isSessionAgentRoute(policyPath);
+  const isSessionModelUpdate = req.method === "POST" && Boolean(sessionId) && /^\/api\/session\/[^/]+\/model$/.test(policyPath);
+  const isSessionCommand = req.method === "POST" && Boolean(sessionId) && /^\/api\/session\/[^/]+\/command$/.test(policyPath);
 
   // Only POST may change a session's agent. Any other method on the agent
   // route is rejected here, before anything is forwarded, so a method
@@ -2481,11 +2847,32 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
 
   let body;
   if (req.method !== "GET" && req.method !== "HEAD") {
+    const maxBodyBytes = resolveOpenCodeRouteBodyLimit(req.method, route.template);
     try {
-      body = await readRaw(req, 10 * 1024 * 1024);
+      body = await readBoundedBody(req, {
+        maxBytes: maxBodyBytes,
+        timeoutMs: OPENCODE_PROXY_BODY_TIMEOUT_MS
+      });
     } catch (error) {
-      if (error?.message === "Request body too large") {
-        json(res, 413, { error: "Request body too large" });
+      if (error?.code === "BODY_TOO_LARGE" || error?.status === 413 || error?.message === "Request body too large") {
+        res.setHeader("connection", "close");
+        json(res, 413, {
+          error: "Request body too large",
+          code: "BODY_TOO_LARGE",
+          limitBytes: maxBodyBytes
+        });
+        return;
+      }
+      if (error?.code === "BODY_TIMEOUT" || error?.status === 408) {
+        res.setHeader("connection", "close");
+        json(res, 408, {
+          error: "Request body timed out",
+          code: "BODY_TIMEOUT"
+        });
+        return;
+      }
+      if (error?.code === "BODY_ABORTED") {
+        endIfResponseStarted(res);
         return;
       }
       throw error;
@@ -2497,9 +2884,37 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
   // creation-time choice by the authenticated owner), corrected by the mode
   // the upstream reports for the created session, and the only later
   // mutation is the dedicated agent endpoint below.
-  const reqJson = (isSessionCreate || isSessionAgentUpdate) ? tryParseJsonObject(body) : null;
+  const reqJson = (isSessionCreate || isSessionAgentUpdate || isSessionModelUpdate || isSessionCommand)
+    ? tryParseJsonObject(body)
+    : null;
   const bodyAgentMode = reqJson ? (modeFromAgent(reqJson.agent) || parseAgentMode(reqJson.mode)) : null;
   const initialCreateMode = isSessionCreate ? (bodyAgentMode || "build") : null;
+
+  const freeOnlyRouteKind = isSessionCreate
+    ? "session_create"
+    : isSessionModelUpdate
+      ? "session_model"
+      : isSessionCommand
+        ? "command"
+        : null;
+  let freeOnlyActive = false;
+  if (freeOnlyRouteKind) {
+    try {
+      const freeGuard = await openCodeFreeOnly.assertRequestAllowed({
+        req,
+        body: reqJson || {},
+        sessionId,
+        routeKind: freeOnlyRouteKind
+      });
+      freeOnlyActive = freeGuard.active;
+    } catch (error) {
+      if (error instanceof OpenCodeFreeOnlyError) {
+        json(res, error.status, formatFreeOnlyErrorBody(error));
+        return;
+      }
+      throw error;
+    }
+  }
 
   // Mode transitions are authorized here, before anything is forwarded: a
   // read-only session cannot be moved to a non-read-only mode, and an
@@ -2521,34 +2936,71 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
     if (isReadOnlyMode(bodyAgentMode)) setOpenCodeSessionMode(sessionId, bodyAgentMode);
   }
   const upstreamAbort = new AbortController();
+  let upstreamTimedOut = false;
   const abortUpstream = () => {
     upstreamAbort.abort();
   };
-  const onClientClosed = () => {
-    if (!res.writableEnded) abortUpstream();
+  let upstreamTimer = setTimeout(() => {
+    upstreamTimedOut = true;
+    abortUpstream();
+  }, OPENCODE_PROXY_UPSTREAM_TIMEOUT_MS);
+  const clearUpstreamTimer = () => {
+    if (upstreamTimer !== null) {
+      clearTimeout(upstreamTimer);
+      upstreamTimer = null;
+    }
   };
-  req.on("aborted", abortUpstream);
-  res.on("close", onClientClosed);
+  const unbindClientLifecycle = bindClientLifecycle(req, res, {
+    onDisconnect: abortUpstream,
+    onTimeout: () => {
+      abortUpstream();
+      endIfResponseStarted(res);
+    },
+    ignoreCloseWhenEnded: true
+  });
+  const expectsEventStream = req.method === "GET" && (
+    policyPath === "/api/event" ||
+    policyPath === "/event" ||
+    policyPath === "/api/global/event" ||
+    policyPath === "/global/event" ||
+    String(req.headers.accept || "").toLowerCase().includes("text/event-stream")
+  );
+  let upstream = null;
 
   try {
     const requestHeaders = await openCodeHeadersForRequest(req, {
       "content-type": req.headers["content-type"] || "application/json",
       "accept": req.headers["accept"] || "*/*"
     }, policyPath);
-    let upstream;
     try {
-      upstream = await fetch(upstreamUrl, {
-        method: req.method,
-        headers: requestHeaders,
-        body,
-        redirect: "error",
-        signal: upstreamAbort.signal
-      });
+      upstream = await fetchWithConnectTimeout(
+        fetch,
+        upstreamUrl,
+        {
+          method: req.method,
+          headers: requestHeaders,
+          body,
+          redirect: "error"
+        },
+        {
+          signal: upstreamAbort.signal,
+          connectTimeoutMs: expectsEventStream ? OPENCODE_SSE_CONNECT_TIMEOUT_MS : 0
+        }
+      );
     } catch (error) {
       if (endIfResponseStarted(res)) return;
+      if (upstreamTimedOut || error?.name === "TimeoutError") {
+        console.warn("OpenCode upstream timed out", redactLog(`${req.method} ${policyPath}`));
+        json(res, 504, { error: "OpenCode upstream request timed out", code: "UPSTREAM_TIMEOUT" });
+        return;
+      }
       console.warn("OpenCode upstream unavailable", redactLog(`${req.method} ${policyPath}: ${errorMessage(error)}`));
       json(res, 502, { error: "OpenCode upstream is unavailable. Check that OpenCode is running and try again." });
       return;
+    }
+
+    if (freeOnlyActive && (upstream.status === 402 || upstream.status === 429)) {
+      openCodeFreeOnly.handleUpstreamError(null, upstream.status);
     }
 
     const { headers, rawContentType, mediaType } = buildProxyResponseHeaders(
@@ -2556,6 +3008,9 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
       upstream.status,
       redactText
     );
+    if (mediaType === "text/event-stream") {
+      clearUpstreamTimer();
+    }
 
     if (endIfResponseStarted(res)) return;
 
@@ -2572,6 +3027,10 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
         payload = await readOpenCodeProxyJson(upstream.body);
         redacted = stringifyRedactedJson(payload);
       } catch {
+        if (upstreamTimedOut) {
+          json(res, 504, { error: "OpenCode upstream request timed out", code: "UPSTREAM_TIMEOUT" });
+          return;
+        }
         json(res, 502, { error: "OpenCode returned an invalid or oversized JSON response" });
         return;
       }
@@ -2607,38 +3066,46 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
       }
     }
     res.writeHead(upstream.status, headers);
-    const reader = upstream.body.getReader();
+    const isSseResponse = mediaType === "text/event-stream";
     const redactor = textual
       ? createStreamingTextRedactor(REDACTED_SECRETS)
       : createStreamingBufferRedactor(REDACTED_SECRETS);
 
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done || res.writableEnded || res.destroyed) break;
+    await readStreamWithIdleTimeout(upstream.body, {
+      idleTimeoutMs: isSseResponse ? OPENCODE_SSE_IDLE_TIMEOUT_MS : 0,
+      signal: upstreamAbort.signal,
+      shouldStop: () => res.writableEnded || res.destroyed,
+      onTimeout: abortUpstream,
+      onChunk: value => {
         const out = textual
           ? redactor.push(decoder.decode(value, { stream: true }))
           : redactor.push(value);
         writeProxyChunk(res, out);
-      }
-
-      if (!res.writableEnded && !res.destroyed) {
+      },
+      onDone: () => {
         const tail = textual
           ? redactor.push(decoder.decode()) + redactor.flush()
           : redactor.flush();
         writeProxyChunk(res, tail);
       }
-    } finally {
-      reader.releaseLock();
-    }
+    });
     endIfResponseStarted(res);
   } catch (error) {
+    if (upstreamTimedOut) {
+      if (res.headersSent) {
+        if (!res.destroyed) res.destroy();
+        return;
+      }
+      json(res, 504, { error: "OpenCode upstream request timed out", code: "UPSTREAM_TIMEOUT" });
+      return;
+    }
     if (endIfResponseStarted(res)) return;
     throw error;
   } finally {
-    req.off("aborted", abortUpstream);
-    res.off("close", onClientClosed);
+    clearUpstreamTimer();
+    unbindClientLifecycle();
     abortUpstream();
+    cancelResponseBody(upstream);
   }
 }
 
@@ -2708,18 +3175,27 @@ async function codexRpc(req, res) {
       "skills/list"
     ]).has(method);
 
+    const codexUploadIds = extractCodexUploadIds(method, params);
     params = await materializeCodexUploadInputs(method, params);
 
-    const result = await codex.request(
-      method,
-      params,
-      inventoryMethod ? { timeoutMs: 8000 } : {}
+    const result = await uploadRegistry.withInUse(codexUploadIds, () =>
+      codex.request(
+        method,
+        params,
+        inventoryMethod ? { timeoutMs: 8000 } : {}
+      )
     );
+    if (codexUploadIds.length) {
+      const threadId = String(params?.threadId || result?.turn?.threadId || result?.threadId || "").trim();
+      if (threadId) {
+        uploadRegistry.holdSessionLeases(`codex:${threadId}`, codexUploadIds);
+      }
+    }
     json(res, 200, { result });
   } catch (error) {
     const message = errorMessage(error);
     const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
-    const code = launchCode(error);
+    const code = launchCode(error) || error?.code;
     json(res, status, {
       error: message,
       ...(code ? { code } : {})
@@ -2728,36 +3204,89 @@ async function codexRpc(req, res) {
 }
 
 async function codexUpload(req, res) {
+  const principal = attachmentPrincipalForRequest(req);
+  const slot = uploadConcurrencyLimiter.acquire(principal);
+  if (!slot.allowed) {
+    res.setHeader("retry-after", String(slot.retryAfterSec || 1));
+    json(res, slot.status || 429, { error: slot.error, code: slot.code });
+    return;
+  }
+
+  let reservation = null;
+  let writtenPath = "";
   try {
     const payload = await readJson(req, 24 * 1024 * 1024);
     const name = String(payload?.name || "attachment");
     const mime = String(payload?.type || "application/octet-stream");
     const data = String(payload?.data || "");
 
-    const { buffer } = decodeUploadDataUrl(data);
+    const { mime: dataUrlMime, buffer } = decodeUploadDataUrl(data);
+    const verified = verifyUploadAttachment({
+      buffer,
+      declaredMime: mime,
+      dataUrlMime,
+      fileName: name
+    });
+    reservation = await uploadRegistry.reserve({ principal, bytes: buffer.length });
 
     await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
     const { path } = createUploadPath(UPLOAD_DIR, name);
     await writeFile(path, buffer, { mode: 0o600 });
+    writtenPath = path;
 
-    const uploadId = uploadRegistry.add({
+    const uploadId = uploadRegistry.commit(reservation, {
       path,
       name,
-      type: mime,
-      size: buffer.length
+      type: verified.mime,
+      size: buffer.length,
+      principal
     });
+    reservation = null;
+    writtenPath = "";
 
     json(res, 200, {
       ok: true,
       uploadId,
       name,
-      type: mime,
+      type: verified.mime,
       size: buffer.length
     });
   } catch (error) {
-    json(res, 400, {
-      error: errorMessage(error)
+    if (reservation) uploadRegistry.abort(reservation);
+    if (writtenPath) {
+      const { rm } = await import("node:fs/promises");
+      await rm(writtenPath, { force: true }).catch(() => {});
+    }
+    const message = errorMessage(error);
+    const status = Number(error?.status || error?.statusCode || (message === "Request body too large" ? 413 : 400));
+    if (error?.retryAfterSec) res.setHeader("retry-after", String(error.retryAfterSec));
+    json(res, status, {
+      error: message,
+      ...(error?.code ? { code: error.code } : {})
     });
+  } finally {
+    slot.release();
+  }
+}
+
+async function codexUploadDelete(req, res, uploadId) {
+  try {
+    let entry;
+    try {
+      entry = uploadRegistry.get(uploadId);
+    } catch {
+      json(res, 404, { error: "Attachment not found" });
+      return;
+    }
+    const principal = attachmentPrincipalForRequest(req);
+    if (entry.principal && entry.principal !== principal) {
+      json(res, 403, { error: "Forbidden" });
+      return;
+    }
+    await uploadRegistry.remove(uploadId);
+    json(res, 200, { ok: true, id: uploadId });
+  } catch (error) {
+    json(res, Number(error?.status || 500), { error: errorMessage(error) });
   }
 }
 
@@ -2770,7 +3299,7 @@ async function codexApproval(req, res) {
       json(res, 409, { error: sandboxPolicy.reason, sandbox: sandboxPolicy });
       return;
     }
-    codex.respondApproval(payload?.id, payload?.decision);
+    await codex.respondApproval(payload?.id, payload?.decision);
     json(res, 200, { ok: true });
   } catch (error) {
     json(res, Number(error?.statusCode || 400), {
@@ -2805,13 +3334,15 @@ async function codexEvents(req, res) {
   const onServerRequest = event => send("server-request", event);
   const onOffline = event => send("offline", event);
   const onOnline = event => send("online", event);
+  const onSleeping = event => send("sleeping", event);
 
   codex.on("notification", onNotification);
   codex.on("server-request", onServerRequest);
   codex.on("offline", onOffline);
   codex.on("online", onOnline);
+  codex.on("sleeping", onSleeping);
 
-  send("ready", { online: true });
+  send("ready", { online: true, sleeping: Boolean(health.sleeping) });
 
   const heartbeat = setInterval(() => {
     if (!res.writableEnded && !res.destroyed) {
@@ -2825,6 +3356,7 @@ async function codexEvents(req, res) {
     codex.off("server-request", onServerRequest);
     codex.off("offline", onOffline);
     codex.off("online", onOnline);
+    codex.off("sleeping", onSleeping);
   };
   req.on("close", cleanup);
   res.on("close", cleanup);
@@ -2956,6 +3488,7 @@ async function devinEvents(req, res) {
   const onPermissionResolved = event => send("permission-resolved", event);
   const onOffline = event => send("offline", event);
   const onOnline = event => send("online", event);
+  const onSleeping = event => send("sleeping", event);
 
   devin.on("notification", onNotification);
   devin.on("client-request", onClientRequest);
@@ -2963,8 +3496,9 @@ async function devinEvents(req, res) {
   devin.on("permission-resolved", onPermissionResolved);
   devin.on("offline", onOffline);
   devin.on("online", onOnline);
+  devin.on("sleeping", onSleeping);
 
-  send("ready", { online: true });
+  send("ready", { online: true, sleeping: Boolean(health.sleeping) });
   for (const request of devin.pendingPermissionRequests()) send("permission-request", request);
 
   const heartbeat = setInterval(() => {
@@ -2981,6 +3515,7 @@ async function devinEvents(req, res) {
     devin.off("permission-resolved", onPermissionResolved);
     devin.off("offline", onOffline);
     devin.off("online", onOnline);
+    devin.off("sleeping", onSleeping);
   };
   req.on("close", cleanup);
   res.on("close", cleanup);
@@ -3178,23 +3713,50 @@ async function multiApiProviderTest(req, res) {
 }
 
 async function multiApiAttachmentUpload(req, res) {
+  const principal = attachmentPrincipalForRequest(req);
+  const slot = uploadConcurrencyLimiter.acquire(principal);
+  if (!slot.allowed) {
+    res.setHeader("retry-after", String(slot.retryAfterSec || 1));
+    json(res, slot.status || 429, { error: slot.error, code: slot.code });
+    return;
+  }
+
+  let reservation = null;
   try {
     const mime = String(req.headers["content-type"] || "").split(";", 1)[0].trim();
     const encodedName = String(req.headers["x-devmoter-file-name"] || "image");
     let name = "image";
     try { name = decodeURIComponent(encodedName); } catch { name = encodedName; }
-    const buffer = await readRaw(req, 15 * 1024 * 1024);
+    const buffer = await readRaw(req, attachmentQuotaConfig.maxFileBytes);
     if (!buffer.length) throw new Error("Request body is empty");
+    reservation = await multiApiAttachmentQuota.reserve({ principal, bytes: buffer.length });
     const attachment = await multiApiAttachments.save({ name, mime, buffer });
+    multiApiAttachmentQuota.commit(reservation, {
+      id: attachment.id,
+      name: attachment.name,
+      type: attachment.mime,
+      size: attachment.size,
+      principal
+    });
+    reservation = null;
     json(res, 200, { attachment });
   } catch (error) {
-    json(res, multiApiErrorStatus(error), { error: errorMessage(error) });
+    if (reservation) multiApiAttachmentQuota.abort(reservation);
+    if (error?.retryAfterSec) res.setHeader("retry-after", String(error.retryAfterSec));
+    json(res, multiApiErrorStatus(error), {
+      error: errorMessage(error),
+      ...(error?.code ? { code: error.code } : {})
+    });
+  } finally {
+    slot.release();
   }
 }
 
 async function multiApiAttachmentDelete(attachmentId, res) {
   try {
-    json(res, 200, await multiApiAttachments.remove(attachmentId));
+    const result = await multiApiAttachments.remove(attachmentId);
+    await multiApiAttachmentQuota.remove(attachmentId);
+    json(res, 200, result);
   } catch (error) {
     json(res, multiApiErrorStatus(error), { error: errorMessage(error) });
   }
@@ -3294,6 +3856,9 @@ const PUBLIC_STATIC_PATHS = new Set([
   "/sw.js"
 ]);
 
+const fastSsoConfig = oidcConfigFromEnv("fast", process.env);
+const fastSsoRp = fastSsoConfig ? createOidcRelyingParty(fastSsoConfig) : null;
+
 const server = http.createServer(async (req, res) => {
   applyBaselineSecurityHeaders(req, res, { publicOrigin: DEVMOTER_PUBLIC_ORIGIN });
   try {
@@ -3370,14 +3935,29 @@ const server = http.createServer(async (req, res) => {
       await passkeyRoute(req, res, url); return;
     }
 
+    if (fastSsoRp && (url.pathname.startsWith("/auth/oidc/") || url.pathname === "/v1/oidc" || url.pathname.startsWith("/v1/oidc/"))) {
+      const ssoRoute = await fastSsoRp.handleRequest(req, res, url);
+      if (ssoRoute.handled) return;
+    }
+
     const basicAuthenticated = req.basicAuthStatus === "ok";
     const ownerSession = await externalAuth.session(req);
-    if (req.basicAuthStatus === "locked" && !ownerSession) {
+    if (ownerSession) req.devmoterOwnerSession = ownerSession;
+    let ssoSession = null;
+    if (fastSsoRp && !basicAuthenticated && !ownerSession) {
+      const ssoCheck = await fastSsoRp.handleRequest(req, res, url, {
+        skipPaths: ["/v1/health", "/v1/readiness"],
+      });
+      if (ssoCheck.handled) return;
+      ssoSession = ssoCheck.session;
+      if (ssoSession) req.devmoterSsoSession = ssoSession;
+    }
+    if (req.basicAuthStatus === "locked" && !ownerSession && !ssoSession) {
       res.writeHead(429, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "retry-after": "1" });
       res.end(JSON.stringify({ error: "Too many authentication attempts. Try again later." }));
       return;
     }
-    if (!basicAuthenticated && !ownerSession) {
+    if (!basicAuthenticated && !ownerSession && !ssoSession) {
       if (
         (req.method === "GET" || req.method === "HEAD") &&
         !url.pathname.startsWith("/api/")
@@ -3397,8 +3977,23 @@ const server = http.createServer(async (req, res) => {
 
     if (await passkeyRoute(req, res, url)) return;
 
+    const level = accessLevel(url.pathname, req.method);
+    // Paired devices and HOME sessions have already been revalidated by externalAuth.
+    const isCliModeMutation = req.method !== "GET" && req.method !== "HEAD" && /^\/api\/system\/cli-mode(?:\/|$)/.test(url.pathname);
+    if (((level === 2 && /^\/api\/(browser|codex|devin|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
+        && !["paired-device", "home-mfa", "home-passkey", "passkey"].includes(ownerSession?.assurance)
+        && !await systemFeatures.authenticate(req, { optional: true })) {
+      json(res, 403, { error: "device-required", message: "この端末を登録してから操作してください。" });
+      return;
+    }
+    const denied = checkWorkspaceAccess(level, req.method, url.pathname, ownerSession);
+    if (denied) {
+      json(res, 403, { error: denied, message: "パスキーで本人確認してから再度操作してください。" });
+      return;
+    }
     if (
       PASSKEY_REQUIRED &&
+      !(level === 1 && ownerSession && !basicAuthenticated) &&
       url.pathname.startsWith("/api/") &&
       url.pathname !== "/api/health"
     ) {
@@ -3882,6 +4477,29 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/system/cli-mode") {
+      await featureJson(res, () => cliMemoryMode.status());
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/system/cli-mode") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      await featureJson(res, async () => cliMemoryMode.update(await readJson(req)));
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/system/cli-mode/sleep") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      await featureJson(res, async () => {
+        const body = await readJson(req).catch(() => ({}));
+        return cliMemoryMode.sleep({
+          backend: body?.backend ? String(body.backend) : null,
+          force: body?.force === true
+        });
+      });
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/host") {
       json(res, 200, await hostRuntime.snapshot());
       return;
@@ -4343,6 +4961,82 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/antigravity/health") {
+      const health = await antigravity.health();
+      json(res, health.installed ? 200 : 503, health);
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/antigravity/models") {
+      try {
+        json(res, 200, { models: await antigravity.models() });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/antigravity/conversations") {
+      try {
+        json(res, 200, { conversations: await antigravity.conversations() });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+
+    if (req.method === "GET" && url.pathname === "/api/antigravity/plugins") {
+      try {
+        const plugins = await antigravity.plugins();
+        const entries = Array.isArray(plugins.entries)
+          ? plugins.entries.map(entry => ({
+              ...entry,
+              name: redactText(entry.name),
+              ...(entry.version ? { version: redactText(entry.version) } : {})
+            }))
+          : plugins.entries;
+        json(res, 200, { raw: redactText(plugins.raw), entries });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/antigravity/chat") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      try {
+        const payload = await readJson(req, 128 * 1024);
+        const project = await getProjectById(String(payload?.projectId || ""));
+        const requestedCwd = payload?.cwd ? String(payload.cwd) : project.path;
+        const cwd = await antigravity.resolveCwd(requestedCwd);
+        await antigravity.handleChat({ res, payload, cwd });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/antigravity/chat/cancel") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      try {
+        const payload = await readJson(req, 4 * 1024);
+        const runId = String(payload?.runId || "");
+        if (!isAntigravityRunId(runId)) {
+          json(res, 400, { error: "Antigravity run id is invalid", code: "invalid_run_id" });
+          return;
+        }
+        json(res, 200, { cancelled: antigravity.registry.cancel(runId) });
+      } catch {
+        json(res, 400, { error: "Antigravity run could not be cancelled", code: "cancel_failed" });
+      }
+      return;
+    }
+
     const integrationLaunchMatch = url.pathname.match(/^\/api\/integrations\/(antigravity|claude|qwen)\/launch$/);
     if (req.method === "POST" && integrationLaunchMatch) {
       if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
@@ -4375,21 +5069,30 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/health") {
-      const [openCode, codexHealth, devinHealth] = await Promise.all([
+      const [openCode, codexHealth, devinHealth, antigravityHealth] = await Promise.all([
         opencodeHealth(),
         codex.health(),
-        devin.health()
+        devin.health(),
+        antigravity.health().catch(error => ({ installed: false, auth: { state: "unknown" }, error: errorMessage(error) }))
       ]);
       json(res, 200, {
         version: "0.2.0",
         automationApiVersion: AUTOMATION_API_VERSION,
-        online: openCode.online || codexHealth.online || devinHealth.online,
+        online: openCode.online || codexHealth.online || devinHealth.online || antigravityHealth.auth?.state === "authenticated",
         backends: {
           opencode: openCode,
           codex: codexHealth,
-          devin: devinHealth
+          devin: devinHealth,
+          antigravity: {
+            online: antigravityHealth.installed === true && antigravityHealth.auth?.state === "authenticated",
+            installed: antigravityHealth.installed === true,
+            version: antigravityHealth.version || null,
+            auth: antigravityHealth.auth || { state: "unknown" },
+            ...(antigravityHealth.error ? { error: redactText(antigravityHealth.error) } : {})
+          }
         },
-        terminalAuthConfigured: terminal.configured
+        terminalAuthConfigured: terminal.configured,
+        cliLowMemory: cliMemoryMode.getConfig()
       });
       return;
     }
@@ -4421,6 +5124,14 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/codex/upload") {
       if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
       await codexUpload(req, res);
+      return;
+    }
+
+    const codexUploadDeleteMatch = req.method === "DELETE"
+      ? url.pathname.match(/^\/api\/codex\/upload\/([0-9a-f-]{36})$/i)
+      : null;
+    if (codexUploadDeleteMatch) {
+      await codexUploadDelete(req, res, codexUploadDeleteMatch[1]);
       return;
     }
 
@@ -4463,13 +5174,130 @@ const server = http.createServer(async (req, res) => {
       for (const [name, value] of Object.entries(PROXY_SECURITY_HEADERS)) {
         res.setHeader(name, value);
       }
-      if (
-        req.method !== "GET" &&
-        req.method !== "HEAD" &&
-        !claimOperation(req, res, `${req.method}:${policyPath}`)
-      ) return;
-      if (!openCodeTarget.upstreamAlias && await opencodeSessionRoute(req, res, policyPath)) return;
-      await proxy(req, res, openCodeTarget);
+      const isEventStream = req.method === "GET" && (
+        policyPath === "/api/event" ||
+        policyPath === "/event" ||
+        policyPath === "/api/global/event" ||
+        policyPath === "/global/event"
+      );
+      const releaseRelaySlot = (isEventStream ? openCodeSseLimiter : openCodeRelayLimiter).tryAcquire();
+      if (!releaseRelaySlot) {
+        res.setHeader("retry-after", "1");
+        json(res, 429, {
+          error: isEventStream
+            ? "Too many concurrent OpenCode event streams"
+            : "Too many concurrent OpenCode relay requests",
+          code: "RELAY_CONCURRENCY_LIMIT"
+        });
+        return;
+      }
+      let slotHeldBySleepingStream = false;
+      let idempotencyLease = null;
+      let responseCapture = null;
+      try {
+        const isMutation = req.method !== "GET" && req.method !== "HEAD";
+        if (isMutation) {
+          const principal = resolveIdempotencyPrincipal({
+            ownerSession,
+            ssoSession,
+            basicAuthenticated,
+            basicUsername: DEVMOTER_AUTH_USERNAME
+          });
+          if (!principal) {
+            json(res, 401, { error: "Authentication required" });
+            return;
+          }
+          const extracted = extractIdempotencyKey(req.headers, { rawHeaders: req.rawHeaders });
+          if (!extracted.ok) {
+            json(res, extracted.status, { error: extracted.error, code: extracted.code });
+            return;
+          }
+          const decision = openCodeIdempotency.begin(principal, `${req.method}:${policyPath}`, extracted.key);
+          if (decision.status === "replay") {
+            replayIdempotentResponse(res, decision.response, PROXY_SECURITY_HEADERS);
+            return;
+          }
+          if (decision.status === "in_progress") {
+            json(res, 409, {
+              error: "Operation with this idempotency key is already in progress",
+              code: "IDEMPOTENCY_IN_PROGRESS",
+              duplicate: true,
+              outcome: "in_progress",
+              operationId: extracted.key
+            });
+            return;
+          }
+          if (decision.status === "unreplayable") {
+            json(res, 409, {
+              error: "Duplicate operation suppressed; previous outcome is unknown",
+              code: "DUPLICATE_OPERATION",
+              duplicate: true,
+              outcome: "unknown",
+              operationId: extracted.key
+            });
+            return;
+          }
+          idempotencyLease = decision;
+          responseCapture = captureIdempotentResponse(res);
+        }
+        if (isEventStream && openCodeManager.isSleeping()) {
+          const passive = await openCodeManager.health({ allowStart: false }).catch(() => ({ sleeping: true }));
+          if (req.destroyed || res.destroyed || req.aborted) return;
+          if (openCodeManager.isSleeping() && (passive.sleeping || !passive.online)) {
+            slotHeldBySleepingStream = true;
+            res.writeHead(200, {
+              "content-type": "text/event-stream; charset=utf-8",
+              "cache-control": "no-cache, no-transform",
+              connection: "keep-alive"
+            });
+            res.write(`event: sleeping\ndata: ${JSON.stringify({ sleeping: true })}\n\n`);
+            const heartbeat = setInterval(() => {
+              if (!res.writableEnded && !res.destroyed) res.write(": heartbeat\n\n");
+            }, 20000);
+            const cleanup = () => {
+              clearInterval(heartbeat);
+              openCodeManager.off("online", onWake);
+              releaseRelaySlot();
+            };
+            const onWake = () => {
+              cleanup();
+              if (!res.writableEnded && !res.destroyed) res.end();
+            };
+            openCodeManager.once("online", onWake);
+            req.once("close", cleanup);
+            res.once("close", cleanup);
+            if (!openCodeManager.isSleeping() || req.destroyed || res.destroyed) {
+              onWake();
+            }
+            return;
+          }
+        }
+        if (!isEventStream) openCodeManager.beginRequest();
+        try {
+          await openCodeManager.ensureRunning();
+          if (!openCodeTarget.upstreamAlias && await opencodeSessionRoute(req, res, policyPath)) return;
+          await proxy(req, res, openCodeTarget);
+        } catch (error) {
+          if (!res.headersSent) {
+            json(res, Number(error?.status || 503), {
+              error: errorMessage(error),
+              ...(error?.code ? { code: error.code } : {})
+            });
+          }
+        } finally {
+          if (!isEventStream) openCodeManager.endRequest();
+        }
+      } finally {
+        if (idempotencyLease && responseCapture) {
+          const captured = responseCapture.finalize();
+          if (captured.finished) {
+            openCodeIdempotency.complete(idempotencyLease.compositeKey, idempotencyLease.token, captured);
+          } else {
+            openCodeIdempotency.release(idempotencyLease.compositeKey, idempotencyLease.token);
+          }
+        }
+        if (!slotHeldBySleepingStream) releaseRelaySlot();
+      }
       return;
     }
 
@@ -4496,12 +5324,22 @@ const terminalSockets = installTerminalWebSocketEndpoint(server, terminal, {
 });
 
 server.on("close", () => {
+  uploadRegistry.stopPeriodicSweep();
+  clearInterval(multiApiCleanupTimer);
   controlPlane.stop();
+  cliMemoryMode.shutdown();
   terminal.shutdown();
   void agentRunService.dispose();
   terminalSockets.close();
   browserSockets.close();
 });
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    cliMemoryMode.shutdown();
+    server.close(() => process.exit(0));
+  });
+}
 
 server.listen(PORT, HOST, () => {
   console.log(`DevMoter FAST: http://${HOST}:${PORT}`);
@@ -4511,6 +5349,7 @@ server.listen(PORT, HOST, () => {
   console.log(`Codex binary: ${process.env.CODEX_BIN || "codex"}`);
   console.log(`Codex cwd: ${process.env.CODEX_CWD || process.cwd()}`);
   console.log(`Devin binary: ${process.env.DEVIN_BIN || "devin"}`);
+  console.log(`Antigravity binary: ${process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy"}`);
   controlPlane.start();
   void controlPlane.dispatchEvent("devmoter.lifecycle", "server.started", {
     startedAt: Date.now(),
