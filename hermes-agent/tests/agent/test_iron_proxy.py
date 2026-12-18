@@ -245,7 +245,7 @@ def test_ca_key_created_with_0o600(hermes_home, monkeypatch):
         # First call: genrsa → -out is at args[-2]
         if args[1] == "genrsa":
             out = args[-2]
-            Path(out).write_bytes(b"-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----\n")
+            Path(out).write_bytes(b"mock-openssl-output-for-permissions-test\n")
         elif args[1] == "req":
             # Find -out path
             i = args.index("-out")

@@ -52,7 +52,7 @@ def test_rate_window_is_capped_at_the_longest_real_window(home):
     """A 429 naming a reset months out benches the model for at most eight days."""
     from agent.credential_pool_model_cooldowns import MODEL_WINDOW_COOLDOWN_CAP_SECONDS
 
-    key = "sk-ant-api03-synthetic-test-key-0000"
+    key = "cooldown-window-seat"
     (home / "auth.json").write_text(json.dumps({"version": 1, "credential_pool": {"anthropic": [{
         "id": "seat", "label": "seat", "auth_type": "api_key", "priority": 0, "source": "manual",
         "access_token": key}]}}))
@@ -103,14 +103,14 @@ def test_replaced_env_key_drops_the_old_keys_model_bench(home, monkeypatch):
     new credential, and the disk merge must not copy the old key's bench back onto it."""
     from agent.credential_pool import load_pool
 
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-synthetic-old-key-0000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "cooldown-old-env-seat")
     pool = load_pool("anthropic")
     pool.mark_exhausted_and_rotate(
-        status_code=429, api_key_hint="sk-ant-api03-synthetic-old-key-0000", failure_reason="rate_limit",
+        status_code=429, api_key_hint="cooldown-old-env-seat", failure_reason="rate_limit",
         model="claude-sonnet-4-5", error_context={"message": "rate limit"})
     assert load_pool("anthropic").select(model="claude-sonnet-4-5") is None
 
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-synthetic-new-key-0000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "cooldown-new-env-seat")
     load_pool("anthropic")  # the reload that notices the new key and persists the cleared row
     assert load_pool("anthropic").select(model="claude-sonnet-4-5") is not None
 
@@ -136,10 +136,10 @@ def test_stale_writer_keeps_a_replaced_keys_model_cooldown(home, monkeypatch):
     as a fresh login of its own and erase B's cooldown."""
     from agent.credential_pool import load_pool
 
-    old, new, model = "sk-ant-api03-synthetic-old-key-0000", "sk-ant-api03-synthetic-new-key-0000", "claude-sonnet-4-5"
+    old, new, model = "cooldown-old-env-seat", "cooldown-new-env-seat", "claude-sonnet-4-5"
     (home / "auth.json").write_text(json.dumps({"version": 1, "credential_pool": {"anthropic": [{
         "id": "seat", "label": "seat", "auth_type": "api_key", "priority": 0, "source": "manual",
-        "access_token": "sk-ant-api03-synthetic-seat-key-0000"}]}}))
+        "access_token": "cooldown-manual-seat"}]}}))
     monkeypatch.setenv("ANTHROPIC_API_KEY", old)
     stale = load_pool("anthropic")
     env_id = next(e.id for e in stale.entries() if e.source == "env:ANTHROPIC_API_KEY")
@@ -161,11 +161,11 @@ def test_writer_that_replaced_the_key_still_drops_the_old_bench(home, monkeypatc
     from agent.credential_pool import load_pool
 
     model = "claude-sonnet-4-5"
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-synthetic-old-key-0000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "cooldown-old-env-seat")
     pool = load_pool("anthropic")
-    pool.mark_exhausted_and_rotate(status_code=429, api_key_hint="sk-ant-api03-synthetic-old-key-0000",
+    pool.mark_exhausted_and_rotate(status_code=429, api_key_hint="cooldown-old-env-seat",
                                    failure_reason="rate_limit", model=model, error_context={"message": "rate limit"})
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-synthetic-new-key-0000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "cooldown-new-env-seat")
     relogged = load_pool("anthropic")
     relogged.move_entry(relogged.entries()[0].id, 0)
     assert load_pool("anthropic").select(model=model) is not None
