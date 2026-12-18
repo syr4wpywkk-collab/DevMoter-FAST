@@ -39,7 +39,22 @@ test("default controls and the cx modal use tokens with a light success/warning 
   assert.ok(!/\.cx-settings-section h3 \{[^}]*uppercase/.test(base), "section labels are not tracked capitals");
   assert.match(workspace, /\.cx-project-form input \{[^}]*background: var\(--canvas-base\);[^}]*font-size: 16px;/);
   assert.ok(!/\.cx-modal-card \{[^}]*#262626/.test(codexChat));
-  assert.match(theme, /html\[data-devmoter-theme="light"\] \{[\s\S]*?--status-success: #28643e;/);
+  const light = theme.match(/html\[data-devmoter-theme="light"\] \{([^}]+)\}/)?.[1] ?? "";
+  const luminance = token => {
+    const match = light.match(new RegExp(`--${token}: #([0-9a-f]{6});`, "i"));
+    assert.ok(match, `light mode declares --${token}`);
+    const rgb = match[1].match(/../g).map(value => parseInt(value, 16) / 255)
+      .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+  };
+  for (const token of ["status-success", "status-warning"]) {
+    const fg = luminance(token);
+    for (const bg of ["canvas-base", "surface-panel", "surface-elevated"]) {
+      const bgLuminance = luminance(bg);
+      const contrast = (Math.max(fg, bgLuminance) + 0.05) / (Math.min(fg, bgLuminance) + 0.05);
+      assert.ok(contrast >= 4.5, `--${token} on --${bg} has readable contrast (${contrast.toFixed(2)})`);
+    }
+  }
 });
 
 test("shared sheet frame starts below the unified header; tabs wrap at 400px", async () => {

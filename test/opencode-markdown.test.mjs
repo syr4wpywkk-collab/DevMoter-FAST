@@ -57,8 +57,8 @@ async function harness(t, initialContext = [], { listFailures = 0, storedDraft =
   });
   window.localStorage.setItem("opencode-pocket-opencode-session", session.id);
   if (storedDraft) window.sessionStorage.setItem(chatDraft.chatDraftKey("opencode", null), storedDraft);
-  window.EventSource = class {
-    constructor() { source = this; }
+  window.EventSource = class extends window.EventTarget {
+    constructor() { super(); source = this; }
     close() {}
   };
   const requests = [];
