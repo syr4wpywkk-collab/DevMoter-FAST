@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const BUILD_ID_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/;
 const DIRTY_HASH_LENGTH = 16;
-const WORKTREE_FILE_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+// Linux UAPI O_PATH for x86-64 and AArch64; Node does not expose the constant.
+const LINUX_PATH_FLAG = 0o10000000;
+const CAN_PIN_WORKTREE = process.platform === "linux" && ["x64", "arm64"].includes(process.arch);
 
 function git(args, cwd) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -20,37 +22,49 @@ function hashWorktreeFile(hash, cwd, path) {
   hash.update(path);
   hash.update("\0");
   const fullPath = join(cwd, path);
-  let stat;
+  let pin;
   try {
-    stat = lstatSync(fullPath, { bigint: true });
+    // A metadata-only handle does not activate special files or follow the leaf.
+    pin = openSync(fullPath, LINUX_PATH_FLAG | constants.O_NOFOLLOW);
   } catch (error) {
-    hash.update(`missing:${error.code || "unknown"}\0`);
+    if (error.code !== "ENOENT") throw error;
+    hash.update("missing:ENOENT\0");
     return;
   }
   try {
-    if (!stat.isFile()) {
-      hash.update(`${stat.mode}:${stat.size}\0`);
-      if (stat.isSymbolicLink()) hash.update(readlinkSync(fullPath));
-    } else {
-      // Do not follow a replacement symlink or wait for a replacement pipe where supported.
-      const fd = openSync(fullPath, WORKTREE_FILE_FLAGS);
+    const stat = fstatSync(pin, { bigint: true });
+    if (stat.isFile()) {
+      // The held descriptor cannot be rebound by renaming a worktree entry.
+      const fd = openSync(`/proc/self/fd/${pin}`, constants.O_RDONLY | constants.O_NONBLOCK);
       try {
         const opened = fstatSync(fd, { bigint: true });
-        if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
-          hash.update("unreadable:changed\0");
-        } else {
-          // Hash the metadata and contents of the same opened regular file.
-          hash.update(`${opened.mode}:${opened.size}\0`);
-          const buffer = Buffer.allocUnsafe(64 * 1024);
-          let bytes = 0;
-          while ((bytes = readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, bytes));
+        if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new Error("changed file");
+        hash.update(`${opened.mode}:${opened.size}\0`);
+        const buffer = Buffer.allocUnsafe(64 * 1024);
+        let remaining = opened.size;
+        while (remaining > 0n) {
+          const count = readSync(fd, buffer, 0, Number(remaining < 65536n ? remaining : 65536n), null);
+          if (!count) throw new Error("changed length");
+          hash.update(buffer.subarray(0, count));
+          remaining -= BigInt(count);
         }
+        const after = fstatSync(fd, { bigint: true });
+        if (after.size !== opened.size || after.ctimeNs !== opened.ctimeNs) throw new Error("changed file");
       } finally {
         closeSync(fd);
       }
+    } else {
+      hash.update(`${stat.mode}:${stat.size}\0`);
+      if (stat.isSymbolicLink()) {
+        // A link contributes its own text, not the target contents.
+        const target = readlinkSync(fullPath);
+        const current = lstatSync(fullPath, { bigint: true });
+        if (current.dev !== stat.dev || current.ino !== stat.ino) throw new Error("changed link");
+        hash.update(target);
+      }
     }
-  } catch (error) {
-    hash.update(`unreadable:${error.code || "unknown"}\0`);
+  } finally {
+    closeSync(pin);
   }
   hash.update("\0");
 }
@@ -92,7 +106,17 @@ export function resolveBuildId(env = process.env, options = {}) {
     const sha = git(["rev-parse", "HEAD"], cwd);
     if (!/^[0-9a-f]{40}$/.test(sha)) return "";
     const status = gitBytes(["status", "--porcelain=v1", "-z", "--", "."], cwd);
-    return status.length ? `${sha.slice(0, 12)}-dirty-${dirtyStateHash(cwd)}` : sha;
+    if (!status.length) return sha;
+    if (CAN_PIN_WORKTREE) {
+      try {
+        return `${sha.slice(0, 12)}-dirty-${dirtyStateHash(cwd)}`;
+      } catch {
+        // Unavailable procfs or unverifiable snapshot: never reopen a mutable path.
+      }
+    }
+    // A nonce buys cache freshness when a content fingerprint cannot be trusted.
+    // Vite resolves this once per build for both diagnostics and the worker stamp.
+    return `${sha.slice(0, 12)}-dirty-run-${randomBytes(16).toString("hex")}`;
   } catch {
     return "";
   }
