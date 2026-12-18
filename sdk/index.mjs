@@ -156,9 +156,10 @@ export class DevMoterClient {
     if (isMutation(normalizedMethod)) {
       requestHeaders.set("origin", this.baseUrl.origin);
       if (!requestHeaders.has("x-pocket-operation-id")) {
+        const standardIdempotencyKey = requestHeaders.get("idempotency-key")?.trim();
         requestHeaders.set(
           "x-pocket-operation-id",
-          requestedOperationId || operationId("sdk")
+          requestedOperationId || standardIdempotencyKey || operationId("sdk")
         );
       }
     } else if (requestedOperationId && !requestHeaders.has("x-pocket-operation-id")) {

@@ -20,7 +20,14 @@ function loadWorker({ cacheNames = [], network, windows = [], matchFails = false
       const store = stores.get(name);
       return {
         async addAll(urls) { for (const url of urls) { const href = new URL(String(url), ORIGIN).href; store.set(href, { url: href, shell: true }); } },
-        async put(request, response) { store.set(String(request.url ?? request), response); }
+        async put(request, response) { store.set(String(request.url ?? request), response); },
+        async delete(request) { return store.delete(String(request.url ?? request)); },
+        async match(request) {
+          const key = String(request.url ?? request);
+          matchCalls.push(key);
+          if (matchFails) throw new Error("cache storage unavailable");
+          return store.get(key);
+        }
       };
     },
     async keys() { return [...stores.keys()]; },
@@ -79,7 +86,7 @@ async function dispatchFetch(worker, request) {
   let intercepted = false;
   let responded;
   await dispatch(worker.listeners.get("fetch"), {
-    request,
+    request: { headers: new Headers(), ...request },
     respondWith: promise => {
       intercepted = true;
       responded = promise;
@@ -113,21 +120,20 @@ function makeClient(url) {
   };
 }
 
-test("install precaches the app shell and activates without waiting", async () => {
+test("install activates without a network dependency or precaching the authenticated shell", async () => {
   const worker = loadWorker();
   await dispatch(worker.listeners.get("install"));
-  const shell = worker.stores.get(worker.cacheName);
-  assert.ok(shell.has(`${ORIGIN}/`));
-  assert.ok(shell.has(`${ORIGIN}/manifest.webmanifest`));
+  assert.equal(worker.stores.get(worker.cacheName).size, 0);
+  assert.deepEqual(worker.fetchCalls, []);
   assert.equal(worker.state().skipped, true);
 });
 
-test("activate removes every cache from older builds and claims open clients", async () => {
-  const worker = loadWorker({ cacheNames: ["devmoter-fast-v1", "devmoter-fast-v20", "unrelated-old"] });
+test("activate removes older FAST caches, preserves other apps, and claims open clients", async () => {
+  const worker = loadWorker({ cacheNames: ["devmoter-fast-v1", "devmoter-fast-v20-build", "other-app-cache"] });
   await dispatch(worker.listeners.get("install"));
   await dispatch(worker.listeners.get("activate"));
-  assert.deepEqual([...worker.stores.keys()], [worker.cacheName]);
-  assert.deepEqual(worker.deleted.sort(), ["devmoter-fast-v1", "devmoter-fast-v20", "unrelated-old"].sort());
+  assert.deepEqual([...worker.stores.keys()], ["other-app-cache", worker.cacheName]);
+  assert.deepEqual(worker.deleted.sort(), ["devmoter-fast-v1", "devmoter-fast-v20-build"]);
   assert.equal(worker.state().claimed, true);
 });
 
@@ -142,8 +148,7 @@ test("upgrading from v21 removes old login and cross-origin entries", async () =
 
   assert.deepEqual(worker.deleted, [legacyCache]);
   assert.deepEqual([...worker.stores.keys()], [worker.cacheName]);
-  assert.ok(worker.stores.get(worker.cacheName).has(`${ORIGIN}/`));
-  for (const url of urls) assert.equal(worker.stores.get(worker.cacheName).has(url), false);
+  assert.equal(worker.stores.get(worker.cacheName).size, 0);
 });
 
 test("cache name is versioned so a new build replaces the old shell", () => {
@@ -151,27 +156,35 @@ test("cache name is versioned so a new build replaces the old shell", () => {
   assert.match(worker.cacheName, /^devmoter-fast-v\d+$/);
 });
 
-test("navigation and assets are network-first with no-store and refresh the cache", async () => {
-  const calls = [];
-  const worker = loadWorker({
-    network: async (request, init) => {
-      calls.push({ url: request.url, init });
-      return { ok: true, redirected: false, clone() { return { body: "fresh-copy" }; }, body: "fresh" };
-    }
-  });
-  const request = { method: "GET", url: "https://devmoter.test/assets/app.js" };
-  const response = await dispatch(worker.listeners.get("fetch"), { request });
-  assert.equal(response.body, "fresh");
-  assert.equal(calls[0].init.cache, "no-store");
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(worker.stores.get(worker.cacheName).get(request.url).body, "fresh-copy");
+const publicPath = `${ORIGIN}/manifest.webmanifest`;
+const get = (url, options = {}) => ({ method: "GET", url, ...options });
+const publicResponse = text => new Response(text, { headers: { "cache-control": "public, max-age=60" } });
+
+test("navigation is network-first without storing the authenticated shell", async () => {
+  const worker = loadWorker({ network: async () => new Response("shell") });
+  await dispatch(worker.listeners.get("install"));
+  const { response } = await dispatchFetch(worker, get(`${ORIGIN}/`, { mode: "navigate" }));
+  assert.equal(await response.text(), "shell");
+  assert.equal(worker.fetchCalls[0].init.cache, "no-store");
+  assert.equal(worker.stores.get(worker.cacheName).size, 0);
 });
 
-test("offline requests fall back to the cached copy", async () => {
+test("public metadata refreshes the cache with credentials omitted", async () => {
+  const worker = loadWorker({ network: async () => publicResponse("fresh") });
+  const { response } = await dispatchFetch(worker, get(publicPath));
+  assert.equal(await response.text(), "fresh");
+  assert.equal(worker.fetchCalls[0].init.cache, "no-store");
+  assert.equal(worker.fetchCalls[0].init.credentials, "omit");
+  assert.equal(await worker.stores.get(worker.cacheName).get(publicPath).text(), "fresh");
+});
+
+test("offline navigation never pulls a prior authenticated shell from any cache", async () => {
   const worker = loadWorker();
   await dispatch(worker.listeners.get("install"));
-  const response = await dispatch(worker.listeners.get("fetch"), { request: { method: "GET", url: `${ORIGIN}/` } });
-  assert.equal(response.shell, true);
+  worker.stores.get(worker.cacheName).set(`${ORIGIN}/`, new Response("old shell"));
+  const { response } = await dispatchFetch(worker, get(`${ORIGIN}/`, { mode: "navigate" }));
+  assert.deepEqual(worker.matchCalls, []);
+  await assertUnavailable(response, "offline authenticated navigation");
 });
 
 async function assertUnavailable(response, label) {
@@ -191,8 +204,8 @@ test("network failure with a cache miss answers an explicit 503, never undefined
 
 test("network failure with a failing cache lookup answers an explicit 503", async () => {
   const worker = loadWorker({ matchFails: true });
-  const { response } = await dispatchFetch(worker, { method: "GET", url: `${ORIGIN}/` });
-  assert.deepEqual(worker.matchCalls, [`${ORIGIN}/`]);
+  const { response } = await dispatchFetch(worker, get(publicPath));
+  assert.deepEqual(worker.matchCalls, [publicPath]);
   await assertUnavailable(response, "cache rejection");
 });
 
@@ -202,11 +215,22 @@ test("a network fetch that resolves with nothing still falls back to a valid Res
   await assertUnavailable(response, "empty fetch result");
 });
 
-test("network failure serves a cached copy when one exists", async () => {
+test("offline metadata serves a previously cached public response", async () => {
   const worker = loadWorker();
   await dispatch(worker.listeners.get("install"));
-  const { response } = await dispatchFetch(worker, { method: "GET", url: `${ORIGIN}/manifest.webmanifest` });
-  assert.equal(response.shell, true);
+  worker.stores.get(worker.cacheName).set(publicPath, publicResponse("cached manifest"));
+  const { response } = await dispatchFetch(worker, get(publicPath));
+  assert.equal(await response.text(), "cached manifest");
+});
+
+test("a change to private metadata cache policy evicts the old public response", async () => {
+  const live = new Response("current manifest", { headers: { "cache-control": "private, no-store" } });
+  const worker = loadWorker({ network: async () => live });
+  await dispatch(worker.listeners.get("install"));
+  worker.stores.get(worker.cacheName).set(publicPath, publicResponse("previous manifest"));
+  const { response } = await dispatchFetch(worker, get(publicPath));
+  assert.equal(response, live);
+  assert.equal(worker.stores.get(worker.cacheName).has(publicPath), false);
 });
 
 test("HTTP error responses pass through unchanged and are not cached", async () => {
@@ -221,10 +245,12 @@ test("HTTP error responses pass through unchanged and are not cached", async () 
 });
 
 test("a throwing response clone does not lose the live response", async () => {
-  const live = { ok: true, redirected: false, clone() { throw new Error("body used"); }, body: "live" };
+  const live = publicResponse("live");
+  live.clone = () => { throw new Error("body used"); };
   const worker = loadWorker({ network: async () => live });
-  const { response } = await dispatchFetch(worker, { method: "GET", url: `${ORIGIN}/page` });
+  const { response } = await dispatchFetch(worker, get(publicPath));
   assert.equal(response, live);
+  assert.equal(await response.text(), "live");
 });
 
 test("API, login, and non-GET requests are never intercepted or cached", async () => {
@@ -276,10 +302,11 @@ test("cross-origin and non-http(s) fetches are never intercepted, fetched, or ca
 });
 
 test("redirected or failed responses are not written to the cache", async () => {
-  for (const response of [{ ok: false, redirected: false }, { ok: true, redirected: true }]) {
-    const worker = loadWorker({ network: async () => ({ ...response, clone() { return { body: "x" }; } }) });
-    const request = { method: "GET", url: "https://devmoter.test/page" };
-    await dispatch(worker.listeners.get("fetch"), { request });
+  for (const response of [new Response("error", { status: 404 }), publicResponse("redirected")]) {
+    if (response.ok) Object.defineProperty(response, "redirected", { value: true });
+    const worker = loadWorker({ network: async () => response });
+    const request = get(publicPath);
+    await dispatchFetch(worker, request);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(worker.stores.get(worker.cacheName)?.has(request.url) ?? false, false);
   }

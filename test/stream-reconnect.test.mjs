@@ -36,7 +36,7 @@ test("#327: both backends close the dropped stream and schedule one reconnect", 
   for (const [name, ref, source] of backends) {
     const connect = functionBody(source, "function connectEvents()");
     assert.match(connect, new RegExp(`if \\(!shouldOpenEventSource\\(online, Boolean\\(${ref}\\)\\)\\) return;`), `${name}: guarded open`);
-    assert.match(connect, /\.onerror = \(\) => \{\s*\w+\?\.close\(\);\s*\w+ = null;\s*scheduleEventReconnect\(\);/, `${name}: onerror`);
+    assert.match(connect, /\.onerror = \(\) => \{\s*(?:clearRecoveryTimer\(\);\s*)?\w+\?\.close\(\);\s*\w+ = null;\s*scheduleEventReconnect\(\);/, `${name}: onerror`);
     assert.match(connect, /\.onopen = \(\) => \{\s*reconnectAttempts = 0;/, `${name}: onopen resets backoff`);
     assert.match(connect, /executionState === "reconnecting"[\s\S]*recoverAfterEventOpen/, `${name}: resync after reconnect`);
 

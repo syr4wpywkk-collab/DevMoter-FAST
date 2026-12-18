@@ -37,13 +37,18 @@ test("React Home pilot bundles, delegates navigation and unmounts its own root",
       await new Promise(resolve => setTimeout(resolve, 15));
     }
     const buttons = host.querySelectorAll("button");
-    assert.equal(buttons.length, 3, "show three supported backend choices while DeepSeek is hidden");
+    assert.deepEqual(
+      [...buttons].map(button => button.getAttribute("aria-label")),
+      ["Open OpenCode workspace", "Open Codex workspace", "Open API Chat workspace", "Open Antigravity workspace"],
+      "only the four supported backends appear with DeepSeek disabled",
+    );
     assert.equal(host.querySelector("nav")?.getAttribute("aria-label"), "Switch chat backend");
     assert.equal(buttons[0].getAttribute("type"), "button");
     host.querySelector("[aria-label='Open Codex workspace']").click();
     host.querySelector("[aria-label='Open OpenCode workspace']").click();
+    host.querySelector("[aria-label='Open Antigravity workspace']").click();
     assert.equal(host.querySelector("[aria-label='Open DeepSeek workspace']"), null, "DeepSeek shortcut stays hidden behind DEEPSEEK_UI_ENABLED");
-    assert.deepEqual(changes, ["codex", "opencode"], "React must delegate and not bypass shell navigation");
+    assert.deepEqual(changes, ["codex", "opencode", "antigravity"], "React must delegate and not bypass shell navigation");
     dispose();
     dispose = null;
     assert.equal(host.childElementCount, 0, "React must clean up its own DOM when unmounted");

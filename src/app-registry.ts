@@ -1,5 +1,6 @@
 export const APP_IDS = [
   "chat",
+  "antigravity",
   "office",
   "projects",
   "mission-control",
@@ -32,8 +33,9 @@ export type AppDefinition = Readonly<{
 
 // Identity and presentation only. Launch behavior stays in code-owned handlers.
 const APP_DEFINITIONS: AppDefinition[] = [
+  { id: "antigravity", title: "Antigravity", shortDescription: "Dedicated Antigravity CLI console", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 9-8 9-8-9Z"/><path d="M8 12h8"/></svg>', category: "Workspace", availability: "available", launchKind: "surface" },
   { id: "office", title: "Office", shortDescription: "DOCX editing, original files and AI proposals", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>', category: "Productivity", availability: "available", launchKind: "feature" },
-  { id: "chat", title: "Chat", shortDescription: "Codex, OpenCode and API conversations", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.1A8 8 0 1 1 20 12Z"/></svg>', category: "Workspace", availability: "available", launchKind: "surface" },
+  { id: "chat", title: "Chat", shortDescription: "Codex, OpenCode, Antigravity and API conversations", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.1A8 8 0 1 1 20 12Z"/></svg>', category: "Workspace", availability: "available", launchKind: "surface" },
   { id: "projects", title: "Projects", shortDescription: "Browse registered workspaces", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>', category: "Workspace", availability: "available", launchKind: "feature" },
   { id: "mission-control", title: "Mission Control", shortDescription: "Agents, sessions, host and projects at a glance", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M10 10v10"/></svg>', category: "Activity", availability: "available", launchKind: "feature" },
   { id: "knowledge", title: "Knowledge", shortDescription: "Notes and project knowledge", icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z"/><path d="M4 21V5M19 19v2H6"/></svg>', category: "Workspace", availability: "available", launchKind: "feature" },

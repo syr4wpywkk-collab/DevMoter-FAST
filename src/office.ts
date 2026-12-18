@@ -1570,11 +1570,12 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   const createNewDocument = () =>
     void task(async () => {
       if (!(await settle())) return;
-      const format = (get<HTMLSelectElement>("[data-new-format]").value || "docx") as OfficeFormat;
+      const format = get<HTMLSelectElement>("[data-new-format]").value;
+      if (!["docx", "pptx", "pdf", "excel"].includes(format)) return;
       showDoc(await api<Doc>("/api/office/documents", "POST", { blank: true, format, name: t(`office.untitled.${format}`) }));
       setPane("editor");
       await library();
-      if (format === "docx") editor.focus();
+      editor.focus();
     });
   const openDocxPicker = () => get<HTMLInputElement>("[data-upload]").click();
   get<HTMLSelectElement>("[data-format-filter]").addEventListener("change", (e) => {
@@ -1594,10 +1595,11 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     controls();
     get<HTMLTextAreaElement>("[data-goal]").focus();
   });
-  for (const select of root.querySelectorAll<HTMLSelectElement>("[data-new-format]"))
+  for (const select of root.querySelectorAll<HTMLSelectElement>("[data-new-format]")) {
     select.addEventListener("change", () => {
       for (const other of root.querySelectorAll<HTMLSelectElement>("[data-new-format]")) other.value = select.value;
     });
+  }
   get("[data-new]").addEventListener("click", createNewDocument);
   get("[data-empty-new]").addEventListener("click", createNewDocument);
   get<HTMLInputElement>("[data-upload]").addEventListener("change", (e) =>

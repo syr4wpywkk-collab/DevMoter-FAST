@@ -1,0 +1,40 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { createHomeLifetimes, scopedStart, attachSocketScope, verifySocketScope } from "../server/home-lifetime.mjs";
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+test("revocation stops only resources of the affected session, after HTTP ends", async () => {
+  const active = new Map([["a",true],["b",true]]);
+  const registry = createHomeLifetimes({ verify: async s => active.get(s.id), intervalMs: 5 });
+  const a = registry.scope({id:"a"}), b = registry.scope({id:"b"});
+  let stopped = 0, other = 0;
+  await scopedStart(a,"run",async()=>({id:1}),async()=>stopped++);
+  await scopedStart(b,"run",async()=>({id:2}),async()=>other++);
+  const socket = new EventEmitter(); socket.terminate = () => socket.emit("close");
+  let closed = false; socket.on("close",()=>closed=true);
+  assert.equal(attachSocketScope(a,socket),true);
+  active.set("a",false);
+  await sleep(70);
+  assert.equal(stopped,1); assert.equal(other,0); assert.equal(closed,true);
+  assert.equal(await verifySocketScope(a),false); assert.equal(await verifySocketScope(b),true);
+  registry.close();
+});
+test("late resource registration after revocation is cancelled exactly once", async () => {
+  const registry = createHomeLifetimes({verify: async()=>true});
+  const scope=registry.scope({id:"a"});
+  let resolveStart, stopped=0;
+  const start=scopedStart(scope,"run",()=>new Promise(r=>resolveStart=r),async result=>{assert.equal(result.id,9);stopped++;});
+  while(!resolveStart) await sleep(1);
+  registry.revoke("a"); resolveStart({id:9});
+  await assert.rejects(start,/HOME authorization ended/);
+  await sleep(10); assert.equal(stopped,1);
+  registry.revoke("a"); assert.equal(stopped,1);
+});
+test("finished resources release capacity without stopping", async () => {
+  const registry=createHomeLifetimes({verify:async()=>true,intervalMs:5,maxResources:1});
+  const scope=registry.scope({id:"a"});
+  let stopped=0;
+  await scopedStart(scope,"run",async()=>1,()=>stopped++,()=>true);
+  await sleep(50); assert.equal(scope.size,0);
+  registry.revoke("a"); assert.equal(stopped,0);
+});

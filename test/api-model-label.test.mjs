@@ -37,5 +37,6 @@ test("accent-filled API buttons use an on-accent text color in every theme", asy
   assert.match(extras, /\.api-settings-toolbar button\.primary,\n\.api-provider-form-actions button\.primary \{[^}]*color: var\(--api-on-accent, #fff\)/);
   assert.match(extras, /\.api-auto-connect-button \{[^}]*color: var\(--api-on-accent, #fff\)/);
   assert.match(unified, /--api-on-accent: var\(--dw-chat-bg\)/);
-  assert.match(surface, /--api-on-accent: #13151a/);
+  assert.match(surface, /--api-on-accent: var\(--on-accent, #ffffff\)/);
+  assert.match(surface, /--api-on-accent: var\(--on-accent, #0b1120\)/);
 });

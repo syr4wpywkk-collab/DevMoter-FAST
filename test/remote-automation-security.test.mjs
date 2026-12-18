@@ -8,7 +8,7 @@ test("only the exact GitHub webhook bypasses owner auth outside explicit login r
   const webhook = source.indexOf('req.method === "POST" && url.pathname === "/api/control/events/github"', handler);
   const login = source.indexOf("LOGIN_ASSETS.has(url.pathname)", handler);
   const publicStatic = source.indexOf("PUBLIC_STATIC_PATHS.has(url.pathname)", handler);
-  const owner = source.indexOf("if (!basicAuthenticated && !ownerSession)", handler);
+  const owner = source.indexOf("if (!basicAuthenticated && !ownerSession && !ssoSession)", handler);
   const origin = source.indexOf("requireSameOriginMutation(req, res, DEVMOTER_PUBLIC_ORIGIN)", owner);
   const passkey = source.indexOf("if (await passkeyRoute(req, res, url)) return", handler);
   const control = source.indexOf("if (await controlRoute(req, res, url)) return", handler);

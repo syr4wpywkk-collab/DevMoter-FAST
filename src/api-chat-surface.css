@@ -219,8 +219,8 @@ html[data-devmoter-theme="dark"] .api-app .dm-agent-switch-menu > button.active 
 html[data-devmoter-theme="dark"] .api-app .dm-agent-switch-menu > button.active small { color: var(--api-muted); }
 html[data-devmoter-theme="dark"] .api-app .dm-agent-switch-menu > button.active > span:last-child { color: var(--api-accent); }
 html[data-devmoter-theme="dark"] .api-app {
-  --api-bg: var(--canvas-base, #191f1c); --api-surface: var(--surface-panel, #232a26); --api-text: var(--text-primary, #ecefed); --api-muted: var(--text-secondary, #b2beb8);
-  --api-border: var(--border-hairline, #424a44); --api-accent: var(--accent, #92c3b4); --api-on-accent: #13151a; --api-composer-surface: var(--surface-card, #29312d);
+  --api-bg: var(--canvas-base, #0e1116); --api-surface: var(--surface-panel, #161b22); --api-text: var(--text-primary, #f3f4f6); --api-muted: var(--text-secondary, #cbd5e1);
+  --api-border: var(--border-hairline, #2d3643); --api-accent: var(--accent, #60a5fa); --api-on-accent: var(--on-accent, #0b1120); --api-composer-surface: var(--surface-card, #1f2630);
   color-scheme: dark;
 }
 html[data-devmoter-theme="dark"] .api-app .api-sidebar,

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createSetupStatus } from "../server/setup/engine.mjs";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const password = "setup-integration-auth-password-1234";
@@ -271,13 +272,14 @@ test("setup API retains auth, ignores command-shaped browser input, and redacts 
     body: JSON.stringify({ planId: plan.planId, confirmedActions: [] })
   });
   assert.equal(crossOriginExecution.status, 403);
+  const ownerCookie = await createLocalFixtureOwnerCookie(root, origin);
   const forgedExecution = await fetch(`${origin}/api/setup/execute`, {
-    method: "POST", headers: { authorization, origin, "content-type": "application/json" },
+    method: "POST", headers: { authorization, origin, cookie: ownerCookie, "content-type": "application/json" },
     body: JSON.stringify({ planId: plan.planId, confirmedActions: [], cwd: "/tmp/attacker", source: "https://attacker.invalid" })
   });
   assert.equal(forgedExecution.status, 400);
   const execution = await fetch(`${origin}/api/setup/execute`, {
-    method: "POST", headers: { authorization, origin, "content-type": "application/json" },
+    method: "POST", headers: { authorization, origin, cookie: ownerCookie, "content-type": "application/json" },
     body: JSON.stringify({ planId: plan.planId, confirmedActions: [] })
   });
   assert.equal(execution.status, 200);

@@ -2,13 +2,9 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readHandle, withOpenFile } from "./safe-file.mjs";
+import { ALLOWED_IMAGE_FORMATS, verifyImageAttachment } from "./attachment-format.mjs";
 
-const ALLOWED_IMAGE_TYPES = new Map([
-  ["image/jpeg", ".jpg"],
-  ["image/png", ".png"],
-  ["image/webp", ".webp"],
-  ["image/gif", ".gif"]
-]);
+const ALLOWED_IMAGE_TYPES = ALLOWED_IMAGE_FORMATS;
 
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -45,11 +41,11 @@ export function createMultiApiAttachmentStore({
   }
 
   async function save({ name, mime, buffer }) {
-    const normalizedMime = String(mime || "").split(";", 1)[0].trim().toLowerCase();
-    const extension = ALLOWED_IMAGE_TYPES.get(normalizedMime);
-    if (!extension) throw new Error("Only JPEG, PNG, WebP, and GIF images are supported");
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw new Error("Image is empty");
-    if (buffer.length > maxBytes) throw new Error("Image is larger than 15MB");
+    if (buffer.length > maxBytes) throw Object.assign(new Error("Image is larger than 15MB"), { status: 413 });
+    const verified = verifyImageAttachment({ buffer, declaredMime: mime, fileName: name });
+    const normalizedMime = verified.mime;
+    const extension = verified.extension;
 
     await ensureDirectory();
     const id = randomUUID();

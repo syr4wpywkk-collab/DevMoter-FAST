@@ -30,6 +30,7 @@ export const VISIBLE_CHAT_BACKENDS = Object.freeze([
   "codex",
   "opencode",
   "api",
+  "antigravity",
   ...(DEEPSEEK_UI_ENABLED ? ["deepseek"] : []),
   ...(DEVIN_UI_ENABLED ? ["devin"] : []),
   ...(QWEN_UI_ENABLED ? ["qwen"] : [])
@@ -37,6 +38,10 @@ export const VISIBLE_CHAT_BACKENDS = Object.freeze([
 
 const VISIBLE_CHAT_BACKEND_SET = new Set(VISIBLE_CHAT_BACKENDS);
 
+/**
+ * @param {unknown} value
+ * @returns {value is "opencode" | "codex" | "api" | "antigravity" | "deepseek" | "devin" | "qwen"}
+ */
 export function isVisibleChatBackend(value) {
   return typeof value === "string" && VISIBLE_CHAT_BACKEND_SET.has(value);
 }

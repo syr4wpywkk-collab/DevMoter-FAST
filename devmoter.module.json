@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "id": "fast",
+  "name": {
+    "ja": "DevMoter FAST",
+    "en": "DevMoter FAST"
+  },
+  "description": {
+    "ja": "AI 支援開発の統合ワークスペース。",
+    "en": "AI-assisted integrated development workspace."
+  },
+  "version": "0.1.0",
+  "kind": "service",
+  "boundary": {
+    "process": "separate",
+    "inbound": "loopback",
+    "egress": "user-configured",
+    "authentication": [
+      "own-session",
+      "security-agent"
+    ],
+    "secrets": [
+      "security-agent-broker",
+      "environment"
+    ],
+    "telemetry": "disabled"
+  },
+  "endpoints": {
+    "health": {
+      "path": "/api/health",
+      "methods": [
+        "GET"
+      ],
+      "apiVersion": 1,
+      "auth": {
+        "scheme": "none"
+      }
+    }
+  },
+  "api": [
+    {
+      "basePath": "/api",
+      "major": 1,
+      "state": "current"
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "workspace",
+      "status": "available",
+      "label": {
+        "ja": "統合ワークスペース",
+        "en": "Unified workspace"
+      }
+    },
+    {
+      "id": "ai-sessions",
+      "status": "available",
+      "label": {
+        "ja": "AI セッション",
+        "en": "AI sessions"
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "module": "security-agent",
+      "version": "^0.2.0",
+      "optional": false,
+      "reason": "authorization-and-audit"
+    },
+    {
+      "module": "base",
+      "version": "^0.1.0",
+      "optional": false,
+      "reason": "workspace-and-session-storage"
+    },
+    {
+      "module": "vault",
+      "version": "^1.0.0-alpha.1",
+      "optional": false,
+      "reason": "provider-api-key-broker"
+    }
+  ]
+}

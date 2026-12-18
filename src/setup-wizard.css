@@ -1,14 +1,14 @@
 .dm-setup {
-  --setup-bg: var(--canvas-base, #191f1c);
-  --setup-card: var(--surface-panel, #232a26);
-  --setup-raised: var(--surface-card, #29312d);
-  --setup-border: var(--border-subtle, rgba(226, 232, 228, .18));
-  --setup-muted: var(--text-secondary, #b2beb8);
-  --setup-text: var(--text-primary, #ecefed);
+  --setup-bg: var(--canvas-base, #0e1116);
+  --setup-card: var(--surface-panel, #161b22);
+  --setup-raised: var(--surface-card, #1f2630);
+  --setup-border: var(--border-subtle, #2d3643);
+  --setup-muted: var(--text-secondary, #cbd5e1);
+  --setup-text: var(--text-primary, #f3f4f6);
   min-height: 100vh;
   padding: max(24px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(32px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
   color: var(--setup-text);
-  background: radial-gradient(ellipse at 50% -15%, color-mix(in srgb, var(--accent, #92c3b4) 16%, transparent) 0, var(--setup-bg) 48%);
+  background: radial-gradient(ellipse at 50% -15%, color-mix(in srgb, var(--accent, #2563eb) 14%, transparent) 0, var(--setup-bg) 48%);
   font-family: var(--font-ui);
 }
 

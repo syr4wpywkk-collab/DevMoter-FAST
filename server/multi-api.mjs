@@ -321,7 +321,7 @@ export function normalizeModelCapabilities(value, models = []) {
       normalized.request = normalizeReasoningRequest(reasoning.request);
       if (!normalized.request) throw new Error("Model reasoning request is invalid");
     }
-    out[model] = { reasoning: normalized };
+    Object.defineProperty(out, model, { value: { reasoning: normalized }, enumerable: true });
   }
   return out;
 }
@@ -335,13 +335,14 @@ function capabilityModelKey(model) {
 
 function catalogReasoningCapability(provider, model) {
   const preset = String(provider?.presetId || "custom");
-  const catalog = MODEL_REASONING_CATALOG[preset];
+  const catalog = Object.hasOwn(MODEL_REASONING_CATALOG, preset) ? MODEL_REASONING_CATALOG[preset] : null;
   const key = capabilityModelKey(model);
-  return catalog?.[key] || null;
+  return catalog && Object.hasOwn(catalog, key) ? catalog[key] : null;
 }
 
 export function reasoningCapabilityFor(provider, model) {
-  const explicit = provider?.modelCapabilities?.[model]?.reasoning;
+  const models = provider?.modelCapabilities;
+  const explicit = models && Object.hasOwn(models, model) ? models[model]?.reasoning : null;
   if (explicit) return { reasoning: explicit };
   return catalogReasoningCapability(provider, model);
 }
@@ -350,7 +351,13 @@ export function publicModelCapabilities(provider) {
   const out = {};
   for (const model of provider.models || []) {
     const capability = reasoningCapabilityFor(provider, model);
-    if (capability) out[model] = capability;
+    if (capability) {
+      const { supported, mode, effort } = capability.reasoning;
+      Object.defineProperty(out, model, {
+        value: { reasoning: { supported, mode, ...(effort ? { effort } : {}) } },
+        enumerable: true
+      });
+    }
   }
   return out;
 }
@@ -896,12 +903,8 @@ async function runOpenAiCompatible(provider, model, messages, reasoningMode, fet
     stream: false
   };
 
-  if (reasoningMode !== "auto") {
-    const capability = reasoningCapabilityFor(provider, model)?.reasoning;
-    if (capability?.request) Object.assign(body, capability.request);
-    if (["openai", "gemini"].includes(provider.presetId) || capability?.effort === reasoningMode) {
-      body.reasoning_effort = reasoningMode;
-    }
+  if (reasoningMode !== "auto" && ["openai", "gemini"].includes(provider.presetId)) {
+    body.reasoning_effort = reasoningMode;
   }
 
   const upstream = await fetchImpl(`${provider.baseUrl}/chat/completions`, {
@@ -973,7 +976,7 @@ export async function runMultiApiChat(
   providers,
   payload,
   fetchImpl = fetch,
-  { attachmentStore = null, signal } = {}
+  { attachmentStore = null, signal, stagedReasoningGuard = null, stagedReasoningEnabled = false } = {}
 ) {
   signal?.throwIfAborted();
   const providerId = String(payload?.providerId || "").trim();
@@ -984,18 +987,26 @@ export async function runMultiApiChat(
   if (!provider) throw new Error("Unknown API provider");
   if (!provider.apiKey) throw new Error(`API credential is not configured for ${provider.name}`);
   if (!provider.models.includes(model)) throw new Error("Model is not allowed for this provider");
-  const modelReasoning = reasoningCapabilityFor(provider, model)?.reasoning;
-  const explicitReasoningControl = Boolean(
-    reasoning !== "auto" && modelReasoning?.supported && modelReasoning.mode === "switchable"
-  );
-  if (!reasoningModesForProvider(provider).includes(reasoning) && !explicitReasoningControl) {
+  if (!reasoningModesForProvider(provider).includes(reasoning)) {
     throw new Error("Reasoning mode is not supported by this provider");
   }
 
+  // Staged opt-in is server-owned only; existing callers retain legacy behavior.
+  // A supplied guard never enables the candidate path by itself.
+  const checkStagedReasoning = () => {
+    if (stagedReasoningEnabled !== true || reasoning === "auto") return;
+    if (!stagedReasoningGuard || stagedReasoningGuard.assert(provider, model, reasoning) !== true) {
+      throw new Error("Unverified reasoning adapter");
+    }
+  };
+  checkStagedReasoning();
   const messages = await resolveMessageAttachments(
     normalizeMessages(payload?.messages),
     attachmentStore
   );
+  signal?.throwIfAborted();
+  // Recheck after asynchronous attachment resolution, before constructing the request.
+  checkStagedReasoning();
   const result = provider.protocol === "anthropic"
     ? await runAnthropic(provider, model, messages, reasoning, fetchImpl, signal)
     : await runOpenAiCompatible(provider, model, messages, reasoning, fetchImpl, signal);

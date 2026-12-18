@@ -154,10 +154,18 @@ export class AcpAdapter extends EventEmitter {
     });
     this.child = child;
     child.stderr?.resume?.();
-    child.stdin?.on?.("error", error => this.#fail(error));
+    child.stdin?.on?.("error", error => {
+      if (this.child !== child) return;
+      this.#fail(error);
+    });
 
-    child.once("error", error => this.#fail(error));
+    child.once("error", error => {
+      if (this.child !== child) return;
+      this.#fail(error);
+    });
     child.once("exit", (code, signal) => {
+      if (this.child !== child) return;
+      this.child = null;
       this.#fail(new Error("ACP agent exited (code=" + (code ?? "null") + ", signal=" + (signal ?? "null") + ")"));
     });
 
@@ -245,11 +253,37 @@ export class AcpAdapter extends EventEmitter {
     this.notify("session/cancel", { sessionId: String(sessionId) });
   }
 
-  close() {
+  sleep() {
+    const child = this.child;
+    if (!child) return;
+    this.child = null;
     this.lines?.close?.();
     this.lines = null;
-    if (this.child && !this.child.killed) this.child.kill();
+    this.initialized = null;
+    for (const pending of this.pending.values()) pending.reject(new Error("ACP adapter entered low-memory sleep"));
+    this.pending.clear();
+    try { child.stdin?.end?.(); } catch { /* ignore */ }
+    if (!child.killed) {
+      try { child.kill("SIGTERM"); } catch { /* ignore */ }
+    }
+    const forceTimer = setTimeout(() => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      } catch {
+        // Ignore already exited child.
+      }
+    }, 3_000);
+    forceTimer.unref?.();
+    child.once?.("exit", () => clearTimeout(forceTimer));
+    this.emit("sleeping", { reason: "idle" });
+  }
+
+  close() {
+    const child = this.child;
     this.child = null;
+    this.lines?.close?.();
+    this.lines = null;
+    if (child && !child.killed) child.kill();
     this.initialized = null;
     this.#fail(new Error("ACP adapter closed"));
   }

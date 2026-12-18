@@ -6,6 +6,7 @@ import { mountApiChat } from "./api-chat";
 import { startI18n } from "./i18n";
 import { mountIntegrations } from "./integrations";
 import { mountQwenChat } from "./qwen-chat";
+import { mountAntigravityChat } from "./antigravity";
 import { mountDevinChat } from "./devin-chat";
 import { mountAgentConsole } from "./agent-console";
 import { mountSessionControl } from "./session-control";
@@ -74,6 +75,7 @@ app.innerHTML = `
   <div id="openCodeView" class="pocket-view"><div id="openCodeMount"></div></div>
   <div id="codexView" class="pocket-view hidden"><div id="codexMount"></div></div>
   <div id="apiView" class="pocket-view hidden"><div id="apiMount"></div></div>
+  <div id="antigravityView" class="pocket-view hidden"><div id="antigravityMount"></div></div>
   <div id="deepseekView" class="pocket-view hidden"><div id="deepseekMount"></div></div>
   <div id="qwenView" class="pocket-view hidden"><div id="qwenMount"></div></div>
   <div id="devinView" class="pocket-view hidden"><div id="devinMount"></div></div>
@@ -85,6 +87,7 @@ const openCodeView = document.querySelector<HTMLDivElement>("#openCodeView")!;
 const homeView = document.querySelector<HTMLElement>("#devmoterHomeView")!;
 const codexView = document.querySelector<HTMLDivElement>("#codexView")!;
 const apiView = document.querySelector<HTMLDivElement>("#apiView")!;
+const antigravityView = document.querySelector<HTMLDivElement>("#antigravityView")!;
 const deepseekView = document.querySelector<HTMLDivElement>("#deepseekView")!;
 const qwenView = document.querySelector<HTMLDivElement>("#qwenView")!;
 const devinView = document.querySelector<HTMLDivElement>("#devinView")!;
@@ -92,17 +95,18 @@ const integrationsView = document.querySelector<HTMLDivElement>("#integrationsVi
 const openCodeMount = document.querySelector<HTMLDivElement>("#openCodeMount")!;
 const codexMount = document.querySelector<HTMLDivElement>("#codexMount")!;
 const apiMount = document.querySelector<HTMLDivElement>("#apiMount")!;
+const antigravityMount = document.querySelector<HTMLDivElement>("#antigravityMount")!;
 const deepseekMount = document.querySelector<HTMLDivElement>("#deepseekMount")!;
 const integrationsMount = document.querySelector<HTMLDivElement>("#integrationsMount")!;
 const workflowMount = document.querySelector<HTMLDivElement>("#workflowMount")!;
 
-type Backend = "opencode" | "codex" | "api" | "deepseek" | "devin" | "qwen" | "integrations";
+type Backend = "opencode" | "codex" | "api" | "antigravity" | "deepseek" | "devin" | "qwen" | "integrations";
 
 const deepLinkBackend = startupParams.get("backend");
 const deepLinkSession = startupParams.get("session");
 if (isVisibleChatBackend(deepLinkBackend)) {
   localStorage.setItem("opencode-pocket-backend", deepLinkBackend);
-  if (deepLinkSession && deepLinkBackend !== "api" && deepLinkBackend !== "deepseek" && deepLinkBackend !== "qwen" && deepLinkBackend !== "devin") {
+  if (deepLinkSession && deepLinkBackend !== "api" && deepLinkBackend !== "antigravity" && deepLinkBackend !== "deepseek" && deepLinkBackend !== "qwen" && deepLinkBackend !== "devin") {
     localStorage.setItem(
       deepLinkBackend === "codex" ? "opencode-pocket-codex-thread" : "opencode-pocket-opencode-session",
       deepLinkSession
@@ -136,6 +140,7 @@ function applyBackend(next: Backend) {
   openCodeView.classList.toggle("hidden", resolved !== "opencode");
   codexView.classList.toggle("hidden", resolved !== "codex");
   apiView.classList.toggle("hidden", resolved !== "api");
+  antigravityView.classList.toggle("hidden", resolved !== "antigravity");
   deepseekView.classList.toggle("hidden", !DEEPSEEK_UI_ENABLED || resolved !== "deepseek");
   qwenView.classList.toggle("hidden", !QWEN_UI_ENABLED || resolved !== "qwen");
   devinView.classList.toggle("hidden", !DEVIN_UI_ENABLED || resolved !== "devin");
@@ -143,11 +148,13 @@ function applyBackend(next: Backend) {
   document.body.classList.toggle("codex-mode", resolved === "codex");
   document.body.classList.toggle("opencode-mode", resolved === "opencode");
   document.body.classList.toggle("api-mode", resolved === "api");
+  document.body.classList.toggle("antigravity-mode", resolved === "antigravity");
   document.body.classList.toggle("deepseek-mode", DEEPSEEK_UI_ENABLED && resolved === "deepseek");
   document.body.classList.toggle("qwen-mode", QWEN_UI_ENABLED && resolved === "qwen");
   document.body.classList.toggle("devin-mode", DEVIN_UI_ENABLED && resolved === "devin");
   document.body.classList.toggle("integrations-mode", resolved === "integrations");
   if (resolved === "api") void apiRemote.refresh();
+  if (resolved === "antigravity") void antigravityRemote.refresh();
   if (DEEPSEEK_UI_ENABLED && resolved === "deepseek") void deepseekRemote.refresh();
   if (QWEN_UI_ENABLED && resolved === "qwen") void qwenRemote?.refresh();
   if (DEVIN_UI_ENABLED && resolved === "devin") void devinRemote.refresh();
@@ -174,11 +181,12 @@ function applySurface(surface: MainSurface) {
     openCodeView.classList.add("hidden");
     codexView.classList.add("hidden");
     apiView.classList.add("hidden");
+    antigravityView.classList.add("hidden");
     deepseekView.classList.add("hidden");
     qwenView.classList.add("hidden");
     devinView.classList.add("hidden");
     integrationsView.classList.add("hidden");
-    document.body.classList.remove("codex-mode", "opencode-mode", "api-mode", "deepseek-mode", "qwen-mode", "devin-mode", "integrations-mode");
+    document.body.classList.remove("codex-mode", "opencode-mode", "api-mode", "antigravity-mode", "deepseek-mode", "qwen-mode", "devin-mode", "integrations-mode");
     document.body.classList.add("devmoter-home-mode");
     if (restoreHomeFocus) window.requestAnimationFrame(() => homeView.querySelector<HTMLElement>("#devmoterHomeTitle")?.focus({ preventScroll: true }));
     return;
@@ -215,6 +223,9 @@ const codexRemote = mountCodexRemote(codexMount, {
 const apiRemote = mountApiChat(apiMount, {
   onCodex: () => setBackend("codex"),
   onOpenCode: () => setBackend("opencode")
+});
+const antigravityRemote = mountAntigravityChat(antigravityMount, {
+  onIntegrations: () => setBackend("integrations")
 });
 
 // DeepSeek is a top-level backend that reuses the API Chat surface with the
@@ -289,7 +300,8 @@ async function checkHealth() {
     codexRemote.setOnline(
       Boolean(codexHealth?.online),
       codexLaunchFailed ? String(codexHealth?.error || "") : "",
-      codexLaunchFailed ? codexCode : ""
+      codexLaunchFailed ? codexCode : "",
+      Boolean(codexHealth?.sleeping)
     );
   } catch {
     openCodeRemote.setOnline(false);

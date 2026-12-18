@@ -111,17 +111,33 @@ for value in "$READY_REQUEST_TIMEOUT" "$READY_TIMEOUT" "$HEALTH_REQUEST_TIMEOUT"
   fi
 done
 
-echo "Starting OpenCode: $OPENCODE_BIN_RESOLVED"
-env \
-  OPENCODE_SERVER_USERNAME=opencode \
-  OPENCODE_SERVER_PASSWORD="$OC_PASS" \
-  "$OPENCODE_BIN_RESOLVED" serve --hostname 127.0.0.1 --port "$OC_PORT" &
-OC_PID=$!
+is_low_memory_mode() {
+  local raw="${DEVMOTER_CLI_LOW_MEMORY:-}"
+  if [ -n "$raw" ]; then
+    case "${raw,,}" in
+      1|true|yes|on|enabled|low-memory|on-demand) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+  local cfg="$STATE_DIR/cli-runtime-mode.json"
+  if [ -f "$cfg" ]; then
+    python3 - "$cfg" <<'PY' 2>/dev/null && return 0 || return 1
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+enabled = data.get("enabled")
+mode = str(data.get("mode") or "").lower()
+raise SystemExit(0 if (enabled is True or mode in ("on-demand", "low-memory")) else 1)
+PY
+  fi
+  return 1
+}
+
+OC_PID=""
 POCKET_PID=""
 
 cleanup() {
   if [ -n "$POCKET_PID" ]; then kill "$POCKET_PID" 2>/dev/null || true; fi
-  kill "$OC_PID" 2>/dev/null || true
+  if [ -n "$OC_PID" ]; then kill "$OC_PID" 2>/dev/null || true; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -178,35 +194,49 @@ if not isinstance(m, list) or not m:
 PY
 }
 
-READY=0
-DEADLINE=$((SECONDS + READY_TIMEOUT))
-for _ in $(seq 1 120); do
-  if [ "$SECONDS" -ge "$DEADLINE" ]; then break; fi
-  if ! kill -0 "$OC_PID" 2>/dev/null; then
-    echo "OpenCode exited before its runtime became ready" >&2
-    break
-  fi
-  if runtime_ready; then
-    READY=1
-    break
-  fi
-  sleep .25
-done
+if is_low_memory_mode; then
+  echo "CLI low-memory mode enabled: OpenCode, Codex, and Devin will start on demand"
+else
+  echo "Starting OpenCode: $OPENCODE_BIN_RESOLVED"
+  env \
+    OPENCODE_SERVER_USERNAME=opencode \
+    OPENCODE_SERVER_PASSWORD="$OC_PASS" \
+    "$OPENCODE_BIN_RESOLVED" serve --hostname 127.0.0.1 --port "$OC_PORT" &
+  OC_PID=$!
 
-if [ "$READY" -ne 1 ]; then
-  echo "OpenCode failed to become ready (version endpoint, /api/location or /api/model warmup incomplete)" >&2
-  exit 1
+  READY=0
+  DEADLINE=$((SECONDS + READY_TIMEOUT))
+  for _ in $(seq 1 120); do
+    if [ "$SECONDS" -ge "$DEADLINE" ]; then break; fi
+    if ! kill -0 "$OC_PID" 2>/dev/null; then
+      echo "OpenCode exited before its runtime became ready" >&2
+      break
+    fi
+    if runtime_ready; then
+      READY=1
+      break
+    fi
+    sleep .25
+  done
+
+  if [ "$READY" -ne 1 ]; then
+    echo "OpenCode failed to become ready (version endpoint, /api/location or /api/model warmup incomplete)" >&2
+    exit 1
+  fi
+
+  echo "OpenCode runtime ready"
 fi
-
-echo "OpenCode runtime ready"
 
 env \
   OPENCODE_URL="http://127.0.0.1:$OC_PORT" \
+  OPENCODE_BIN="$OPENCODE_BIN_RESOLVED" \
   OPENCODE_SERVER_USERNAME=opencode \
   OPENCODE_SERVER_PASSWORD="$OC_PASS" \
   OPENCODE_DIRECTORY="$OC_DIR" \
   DEVMOTER_AUTH_USERNAME="$AUTH_USER" \
   DEVMOTER_AUTH_PASSWORD="$AUTH_PASS" \
+  DEVMOTER_CLI_LOW_MEMORY="${DEVMOTER_CLI_LOW_MEMORY:-}" \
+  DEVMOTER_CLI_IDLE_TIMEOUT_MS="${DEVMOTER_CLI_IDLE_TIMEOUT_MS:-}" \
   POCKET_HOST="$POCKET_HOST" \
   POCKET_PORT="$POCKET_PORT" \
   CODEX_BIN="$CODEX_BIN_RESOLVED" \
