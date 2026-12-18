@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveBuildId } from "../scripts/build-id.mjs";
@@ -67,6 +67,21 @@ test("untracked source contents participate in the dirty build generation", asyn
   assert.notEqual(first, second);
   await unlink(file);
   assert.equal(id(module), sha);
+});
+
+test("untracked symlinks hash their link text rather than the target contents", { skip: process.platform === "win32" }, async t => {
+  const { root, module } = await repository(t);
+  const link = join(module, "Project notes");
+  await symlink("../README.md", link);
+  const original = id(module);
+  assert.match(original, /-dirty-[0-9a-f]{16}$/);
+
+  await writeFile(join(root, "README.md"), "updated outside the module\n");
+  assert.equal(id(module), original);
+
+  await unlink(link);
+  await symlink("../NOTES.md", link);
+  assert.notEqual(id(module), original);
 });
 
 test("staged and binary contents participate in the dirty build generation", async t => {
