@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
@@ -140,6 +141,7 @@ test(`${generation} session mode authority is server-side; the agent-mode header
       headers: {
         authorization,
         origin: `http://127.0.0.1:${appPort}`,
+        ...(!["GET", "HEAD"].includes(method) ? { "x-pocket-operation-id": randomUUID() } : {}),
         ...(body !== undefined ? { "content-type": "application/json" } : {}),
         ...headers
       },
