@@ -21,10 +21,10 @@ from run_agent import AIAgent
 
 MODEL = "claude-opus-5-5"
 BASE_URL = "https://api.anthropic.com"
-EXPLICIT = "sk-ant-api03-explicit-launch-key-AAAA"
-ENV_KEY = "sk-ant-api03-ambient-env-key-BBBB"
-OLD, NEW = "sk-ant-oat01-revoked-CCCC", "sk-ant-oat01-current-DDDD"
-CC_ACCESS, CC_REFRESH = "sk-ant-oat01-claude-code-EEEE", "sk-ant-ort01-claude-code-EEEE"
+EXPLICIT = "launch-key-canary"
+ENV_KEY = "ambient-key-canary"
+OLD, NEW = "cc-old-holder-canary", "cc-current-holder-canary"
+CC_ACCESS, CC_REFRESH = "cc-grant-access-canary", "cc-refresh-grant-canary"
 
 
 @pytest.fixture

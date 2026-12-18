@@ -10,7 +10,7 @@ import json
 
 from tools import terminal_tool
 
-SECRET = "sk-proj-AbCdEf1234567890SecretValue999"
+SECRET = "sk-proj-AbCdEf1EXAMPLE90SecretValue999"
 
 
 def _force_exception(monkeypatch, exc):

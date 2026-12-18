@@ -7,7 +7,7 @@ from agent import redact
 from tools import terminal_tool
 
 
-SECRET = "OPENAI_API_KEY=sk-testterminalerrorredaction1234567890"
+SECRET = "OPENAI_API_KEY=sk-testterminaleexampleaction1234567890"
 
 
 def _minimal_terminal_config(cwd="/tmp"):
@@ -39,7 +39,7 @@ def _patch_common(monkeypatch, env):
 
 def assert_secret_redacted(payload, field):
     assert SECRET not in payload[field]
-    assert "sk-testterminalerrorredaction1234567890" not in payload[field]
+    assert "sk-testterminaleexampleaction1234567890" not in payload[field]
     assert "***" in payload[field]
 
 

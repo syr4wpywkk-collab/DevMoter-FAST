@@ -234,7 +234,7 @@ class _FakeConverse:
 def bedrock_claude_agent(monkeypatch):
     import run_agent
 
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIATESTTESTTESTTEST")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIAIOSFODNN7EXAMPLE")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     monkeypatch.setattr("hermes_cli.plugins.discover_plugins", lambda: None)

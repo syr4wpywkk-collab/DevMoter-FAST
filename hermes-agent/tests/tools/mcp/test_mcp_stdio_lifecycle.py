@@ -203,7 +203,7 @@ def test_stdio_child_env_scrubs_hermes_secrets_and_vault_withholds_provider_keys
 ) -> None:
     from hermes_cli import env_loader
 
-    leaked_openai = "sk-proj-canary-never-forward-1234567890"
+    leaked_openai = "local-openai-env-canary"
     leaked_tg = "123456789:AAFakeTelegramBotTokenNeverForward"
     leaked_provider = "prov-secret-canary-99887766"
     vault_user_val = "vault-user-tool-token-ok"

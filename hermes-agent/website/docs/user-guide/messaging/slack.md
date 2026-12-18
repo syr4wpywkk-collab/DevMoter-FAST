@@ -989,7 +989,7 @@ This file is a JSON object mapping team IDs to token entries:
 ```json
 {
   "T01ABC2DEF3": {
-    "token": "xoxb-workspace-token-here",
+    "token": "YOUR_SLACK_BOT_TOKEN",
     "team_name": "My Workspace"
   }
 }

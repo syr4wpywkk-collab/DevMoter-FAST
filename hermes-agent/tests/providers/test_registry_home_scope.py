@@ -46,7 +46,7 @@ def homes(tmp_path, monkeypatch):
     bare_home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(bare_home))
     monkeypatch.setenv("FAKE_AMBIENT_GH_TOKEN", TOKEN)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-deepseek-0123456789abcdef0123456789")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-provider-routing-canary")
     monkeypatch.setattr(providers, "_REGISTRY", dict(providers._REGISTRY))
     monkeypatch.setattr(providers, "_ALIASES", dict(providers._ALIASES))
     monkeypatch.setattr(providers, "_PROVIDER_LIST_CACHE", None)

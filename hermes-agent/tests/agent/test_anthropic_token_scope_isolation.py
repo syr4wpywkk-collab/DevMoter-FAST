@@ -69,20 +69,20 @@ class TestApiKeyScopeIsolation:
         key when a profile scope with a different value is active.
         Fix: replace with get_secret("ANTHROPIC_API_KEY").
         """
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api-WRONG-OTHER-PROFILE")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-ambient-team")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
 
         ss.set_multiplex_active(True)
-        tok = ss.set_secret_scope({"ANTHROPIC_API_KEY": "sk-ant-api-CORRECT-PROFILE"})
+        tok = ss.set_secret_scope({"ANTHROPIC_API_KEY": "fixture-scoped-agent"})
         try:
             result = resolve_anthropic_token()
         finally:
             ss.reset_secret_scope(tok)
 
-        assert result == "sk-ant-api-CORRECT-PROFILE", (
+        assert result == "fixture-scoped-agent", (
             f"resolve_anthropic_token() returned {result!r} (from os.environ) "
-            f"instead of 'sk-ant-api-CORRECT-PROFILE' (from profile scope). "
+            f"instead of 'fixture-scoped-agent' (from profile scope). "
             f"Bug confirmed at anthropic_adapter.py:1245 — os.getenv bypasses get_secret()."
         )
 
@@ -92,28 +92,28 @@ class TestApiKeyScopeIsolation:
         This is the canonical credential-isolation invariant.
         With the bug, both calls return the same os.environ value.
         """
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api-SHARED-ENVIRON-WRONG")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-ambient-global")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
 
         ss.set_multiplex_active(True)
 
-        tok_a = ss.set_secret_scope({"ANTHROPIC_API_KEY": "sk-ant-api-PROFILE-A"})
+        tok_a = ss.set_secret_scope({"ANTHROPIC_API_KEY": "fixture-profile-one"})
         try:
             result_a = resolve_anthropic_token()
         finally:
             ss.reset_secret_scope(tok_a)
 
-        tok_b = ss.set_secret_scope({"ANTHROPIC_API_KEY": "sk-ant-api-PROFILE-B"})
+        tok_b = ss.set_secret_scope({"ANTHROPIC_API_KEY": "fixture-profile-two"})
         try:
             result_b = resolve_anthropic_token()
         finally:
             ss.reset_secret_scope(tok_b)
 
-        assert result_a == "sk-ant-api-PROFILE-A", (
+        assert result_a == "fixture-profile-one", (
             f"Profile A got {result_a!r} — expected its own key."
         )
-        assert result_b == "sk-ant-api-PROFILE-B", (
+        assert result_b == "fixture-profile-two", (
             f"Profile B got {result_b!r} — expected its own key."
         )
         assert result_a != result_b, (
@@ -141,22 +141,22 @@ class TestOAuthTokenLeakageFromEnviron:
         Fix: replace with get_secret("ANTHROPIC_TOKEN"), which returns None when
         ANTHROPIC_TOKEN is absent from the active scope.
         """
-        monkeypatch.setenv("ANTHROPIC_TOKEN", "sk-ant-oat-LEAKED-PROFILE-B")
+        monkeypatch.setenv("ANTHROPIC_TOKEN", "cc-ambient-oauth-fixture")
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
         ss.set_multiplex_active(True)
-        tok = ss.set_secret_scope({"ANTHROPIC_API_KEY": "sk-ant-api-PROFILE-A"})
+        tok = ss.set_secret_scope({"ANTHROPIC_API_KEY": "fixture-profile-one"})
         try:
             result = resolve_anthropic_token()
         finally:
             ss.reset_secret_scope(tok)
 
-        assert result != "sk-ant-oat-LEAKED-PROFILE-B", (
+        assert result != "cc-ambient-oauth-fixture", (
             "Profile B's OAuth token leaked from os.environ[ANTHROPIC_TOKEN] "
             "(anthropic_adapter.py:1218). Profile A received the wrong credential."
         )
-        assert result == "sk-ant-api-PROFILE-A", (
+        assert result == "fixture-profile-one", (
             f"Expected Profile A's API key but got {result!r}."
         )
 
@@ -170,13 +170,13 @@ class TestOAuthTokenLeakageFromEnviron:
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
         ss.set_multiplex_active(True)
-        tok = ss.set_secret_scope({"ANTHROPIC_TOKEN": "sk-ant-oat-PROFILE-A-OWN-OAUTH"})
+        tok = ss.set_secret_scope({"ANTHROPIC_TOKEN": "cc-profile-a-fixture"})
         try:
             result = resolve_anthropic_token()
         finally:
             ss.reset_secret_scope(tok)
 
-        assert result == "sk-ant-oat-PROFILE-A-OWN-OAUTH", (
+        assert result == "cc-profile-a-fixture", (
             f"Profile A's own OAuth token (in scope) was not returned; got {result!r}."
         )
 
@@ -196,21 +196,21 @@ class TestClaudeCodeOAuthTokenLeakage:
         Fix: replace with get_secret("CLAUDE_CODE_OAUTH_TOKEN").
         """
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
-        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-CC-LEAKED-ENVIRON")
+        monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "cc-ambient-session-fixture")
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
         ss.set_multiplex_active(True)
-        tok = ss.set_secret_scope({"ANTHROPIC_API_KEY": "sk-ant-api-PROFILE-X"})
+        tok = ss.set_secret_scope({"ANTHROPIC_API_KEY": "fixture-scoped-plain"})
         try:
             result = resolve_anthropic_token()
         finally:
             ss.reset_secret_scope(tok)
 
-        assert result != "sk-ant-oat-CC-LEAKED-ENVIRON", (
+        assert result != "cc-ambient-session-fixture", (
             "CLAUDE_CODE_OAUTH_TOKEN leaked from os.environ (anthropic_adapter.py:1226). "
             "Profile X's Anthropic call used the wrong credential."
         )
-        assert result == "sk-ant-api-PROFILE-X", (
+        assert result == "fixture-scoped-plain", (
             f"Expected Profile X's API key but got {result!r}."
         )
 
@@ -243,7 +243,7 @@ class TestCronSchedulerUnscopedCall:
         Fix: use get_secret(), which raises UnscopedSecretError when multiplex is
         active and no scope is installed (matching secret_scope.py's fail-closed contract).
         """
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api-PROCESS-LEVEL-SHOULD-NOT-LEAK")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-unscoped-env")
         monkeypatch.delenv("ANTHROPIC_TOKEN", raising=False)
         monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
 

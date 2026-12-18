@@ -5,8 +5,8 @@ from unittest.mock import MagicMock, patch
 from agent.route_binding import reinstall_primary_runtime
 from run_agent import AIAgent
 
-_API_KEY = "sk-ant-api03-explicit-fallback-key"
-_OAUTH = "sk-ant-oat01-claude-code-subscription-token"
+_API_KEY = "explicit-route-static-canary"
+_OAUTH = "cc-resolved-route-canary"
 
 
 def _agent(key=_API_KEY, explicit=_API_KEY):
@@ -39,14 +39,14 @@ def test_explicit_api_key_not_replaced_by_global_oauth_token():
 
 
 def test_without_explicit_key_global_refresh_still_applies():
-    agent = _agent(key="sk-ant-api03-old", explicit=None)
+    agent = _agent(key="ambient-route-static-canary", explicit=None)
     changed, _ = _refresh(agent, _OAUTH)
     assert changed is True
     assert agent._anthropic_api_key == _OAUTH
 
 
 def test_explicit_oauth_token_still_rotates():
-    old = "sk-ant-oat01-old-explicit"
+    old = "cc-explicit-old-route-canary"
     agent = _agent(key=old, explicit=old)
     agent._is_anthropic_oauth = True
     changed, _ = _refresh(agent, _OAUTH)
@@ -86,7 +86,7 @@ def test_bind_route_entry_records_entry_key(monkeypatch):
     assert agent._explicit_route_api_key == _API_KEY
 
 
-_PRIMARY_OAUTH = "sk-ant-oat01-test-primary"
+_PRIMARY_OAUTH = "cc-primary-route-canary"
 
 
 def test_stale_explicit_key_marker_does_not_block_oauth_rotation():
@@ -99,11 +99,11 @@ def test_stale_explicit_key_marker_does_not_block_oauth_rotation():
 
 
 def test_explicit_key_in_use_still_skips_refresh():
-    agent = _agent(key="sk-ant-api03-test-in-use", explicit="sk-ant-api03-test-in-use")
+    agent = _agent(key="pinned-static-route-canary", explicit="pinned-static-route-canary")
     changed, build = _refresh(agent, _OAUTH)
     assert changed is False
     build.assert_not_called()
-    assert agent._anthropic_api_key == "sk-ant-api03-test-in-use"
+    assert agent._anthropic_api_key == "pinned-static-route-canary"
 
 
 def test_voice_turn_end_restore_reenables_oauth_refresh(monkeypatch):
@@ -111,7 +111,7 @@ def test_voice_turn_end_restore_reenables_oauth_refresh(monkeypatch):
     primary via reinstall_runtime_snapshot (which never clears the marker)."""
     from agent import route_binding, voice_turn_route
 
-    voice_key = "sk-ant-api03-test-voice"
+    voice_key = "voice-route-canary"
     monkeypatch.setenv("VOICE_TEST_KEY", voice_key)
     agent = _agent(key=_PRIMARY_OAUTH, explicit=None)
     agent._is_anthropic_oauth = True
@@ -158,7 +158,7 @@ def test_voice_turn_end_restore_reenables_oauth_refresh(monkeypatch):
 
 def test_rotated_key_env_value_follows_its_source_not_the_global_resolver(monkeypatch):
     """The operator rotated the fallback's ``key_env`` variable: the new value goes out, never the OAuth token."""
-    rotated = "sk-ant-api03-explicit-fallback-key-rotated"
+    rotated = "rotated-static-route-canary"
     agent = _agent()
     agent._explicit_route_entry = {"provider": "anthropic", "key_env": "ANTHROPIC_FALLBACK_API_KEY"}
     monkeypatch.setenv("ANTHROPIC_FALLBACK_API_KEY", rotated)
