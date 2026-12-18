@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, open, opendir } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, open, opendir, statfs } from "node:fs/promises";
 import { join } from "node:path";
 
 export const HOME_CHAT_SEND_PATH = "/v1/home/chat/send";
@@ -25,27 +26,43 @@ export function parseSendRequest(value) {
  * No automatic expiry/retry: an operator must reconcile uncertain outcomes.
  */
 export async function claimSend(directory, owner, threadId, requestId) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await lstat(directory);
-  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0 ||
-      (typeof process.getuid === "function" && info.uid !== process.getuid())) throw new Error("unsafe claim directory");
-  const key = hash(JSON.stringify([owner, threadId, requestId]));
-  const file = join(directory, key);
-  let count = 0;
-  const dir = await opendir(directory);
-  for await (const entry of dir) {
-    if (entry.name === key) return false;
-    if (++count >= MAX_CLAIMS) throw new Error("claim ledger full");
+  // The supported FAST host is Linux. Node does not expose a portable openat(2)
+  // for child paths. Fail closed rather than fall back to a checked pathname.
+  if (process.platform !== "linux" || typeof process.getuid !== "function" ||
+      !constants.O_NOFOLLOW || !constants.O_DIRECTORY ||
+      (await statfs("/proc/self/fd")).type !== 0x9fa0) {
+    throw new Error("private claim ledger unavailable");
   }
-  let handle;
-  try { handle = await open(file, "wx", 0o600); }
-  catch (error) { if (error?.code === "EEXIST") return false; throw error; }
-  try { await handle.sync(); }
-  finally { await handle.close(); }
-  const parent = await open(directory, "r");
-  try { await parent.sync(); }
-  finally { await parent.close(); }
-  return true;
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const parent = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    // All further use, including both durability points, is relative to or
+    // through this exact open directory. The configured path is not reused.
+    const info = await parent.stat();
+    if (!info.isDirectory() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid()) {
+      throw new Error("unsafe claim directory");
+    }
+    const anchor = "/proc/self/fd/" + parent.fd;
+    const key = hash(JSON.stringify([owner, threadId, requestId]));
+    let count = 0;
+    const dir = await opendir(anchor);
+    for await (const entry of dir) {
+      if (entry.name === key) return false;
+      if (++count >= MAX_CLAIMS) throw new Error("claim ledger full");
+    }
+    let handle;
+    try {
+      handle = await open(join(anchor, key),
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    } catch (error) {
+      if (error?.code === "EEXIST") return false;
+      throw error;
+    }
+    try { await handle.sync(); }
+    finally { await handle.close(); }
+    await parent.sync();
+    return true;
+  } finally { await parent.close(); }
 }
 
 /** No arbitrary model, cwd, sandbox, approval or tools in client input. */
