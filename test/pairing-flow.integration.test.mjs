@@ -16,6 +16,7 @@ import * as deviceGate from "../src/device-gate.mjs";
 import * as sheetHeader from "../src/sheet-header.mjs";
 import { createSystemFeatures } from "../server/system-features.mjs";
 import { describeHealthFetch, formatBuildId, formatNodeVersion } from "../src/diagnostics-format.mjs";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const password = "pairing-flow-integration-password-1234";
@@ -245,9 +246,15 @@ test("live server reflects trusted device state, supports local recovery pairing
     });
     assert.equal(replayClaim.status, 400);
 
-    // With the paired device cookie, terminal permission succeeds.
-    const grantedTerminal = await fetch(`${origin}/api/terminal/sessions`, {
+    // Pairing alone is not sufficient for a privileged Terminal route.
+    const withoutMfa = await fetch(`${origin}/api/terminal/sessions`, {
       headers: { authorization, cookie: cookieB }
+    });
+    assert.equal(withoutMfa.status, 403);
+    assert.equal((await withoutMfa.json()).error, "mfa-required");
+    const ownerCookie = await createLocalFixtureOwnerCookie(home, origin);
+    const grantedTerminal = await fetch(`${origin}/api/terminal/sessions`, {
+      headers: { authorization, cookie: `${cookieB}; ${ownerCookie}` }
     });
     assert.equal(grantedTerminal.status, 200);
 

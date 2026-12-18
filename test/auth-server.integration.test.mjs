@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const password = "integration-auth-password-1234";
@@ -245,8 +246,13 @@ test("server requires auth and exact Origin for mutations", async () => {
     assert.match(deviceCookie, /^devmoter_device=/);
     assert.equal(Object.hasOwn(devicePayload, "token"), false);
     assert.equal(Object.hasOwn(devicePayload.device, "tokenHash"), false);
+    const unverifiedTerminal = await fetch(`${origin}/api/terminal/sessions`, { headers: { authorization, cookie: deviceCookie } });
+    assert.equal(unverifiedTerminal.status, 403);
+    assert.equal((await unverifiedTerminal.json()).error, "mfa-required");
+    const ownerCookie = await createLocalFixtureOwnerCookie(home, origin);
+    const elevatedCookie = `${deviceCookie}; ${ownerCookie}`;
     const terminalSessions = await fetch(`${origin}/api/terminal/sessions`, {
-      headers: { authorization, cookie: deviceCookie }
+      headers: { authorization, cookie: elevatedCookie }
     });
     assert.equal(terminalSessions.status, 200);
     assert.deepEqual((await terminalSessions.json()).sessions, []);
@@ -263,7 +269,7 @@ test("server requires auth and exact Origin for mutations", async () => {
     assert.equal(knowledgeRead.status, 200);
     assert.equal((await knowledgeRead.json()).note.content, "private note");
     const knowledgeDeleted = await fetch(`${origin}/api/knowledge/notes/${encodeURIComponent(knowledgeNote.id)}`, {
-      method: "DELETE", headers: { authorization, cookie: deviceCookie, origin, "x-pocket-operation-id": "knowledge-delete-test" }
+      method: "DELETE", headers: { authorization, cookie: elevatedCookie, origin, "x-pocket-operation-id": "knowledge-delete-test" }
     });
     assert.equal(knowledgeDeleted.status, 200);
 
@@ -323,7 +329,7 @@ test("server requires auth and exact Origin for mutations", async () => {
       method: "POST",
       headers: {
         authorization,
-        cookie: deviceCookie,
+        cookie: elevatedCookie,
         origin,
         "content-type": "application/json",
         "x-devmoter-terminal-entry": "explicit",
@@ -396,6 +402,7 @@ test("server requires auth and exact Origin for mutations", async () => {
       method: "POST",
       headers: {
         authorization,
+        cookie: elevatedCookie,
         origin,
         "content-type": "application/json",
         "x-pocket-operation-id": "opaque-upload-test"
@@ -415,6 +422,7 @@ test("server requires auth and exact Origin for mutations", async () => {
       method: "POST",
       headers: {
         authorization,
+        cookie: elevatedCookie,
         origin,
         "content-type": "application/json",
         "x-pocket-operation-id": "direct-path-rejection"
@@ -423,7 +431,7 @@ test("server requires auth and exact Origin for mutations", async () => {
         method: "turn/start",
         params: {
           threadId: "thread-does-not-matter",
-          input: [{ type: "localImage", path: "/etc/passwd" }]
+          input: [{ type: "localImage", path: join(home, "not-an-upload-fixture.txt") }]
         }
       })
     });

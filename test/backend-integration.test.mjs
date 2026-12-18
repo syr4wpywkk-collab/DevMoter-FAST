@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -178,8 +179,10 @@ rl.on("line", line => {
 
     const baseUrl = `http://127.0.0.1:${port}`;
     const authorization = `Basic ${Buffer.from(`devmoter:${authPassword}`).toString("base64")}`;
+    const ownerCookie = await createLocalFixtureOwnerCookie(home, baseUrl);
     const headers = (extra = {}) => ({
       authorization,
+      cookie: ownerCookie,
       origin: baseUrl,
       ...extra
     });
