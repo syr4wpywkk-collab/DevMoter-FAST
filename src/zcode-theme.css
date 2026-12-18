@@ -22,8 +22,8 @@ html[data-devmoter-theme="light"] {
   --on-accent: #ffffff;
   --surface-overlay: rgba(17, 24, 39, .48);
   --status-error: #dc2626;
-  --status-warning: #d97706;
-  --status-success: #16a34a;
+  --status-warning: #92400e;
+  --status-success: #28643e;
 }
 
 html, body { background: var(--canvas-base); color: var(--text-primary); }
