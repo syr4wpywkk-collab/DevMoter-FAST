@@ -34,6 +34,7 @@ export function openCodeModelChoice(model: any): {
   selectable: boolean;
   reason: string;
   free: boolean;
+  pricingTier: "free" | "paid" | "unknown";
 };
 
 export function filterOpenCodePickerModels(providers: any[], options?: {
@@ -55,6 +56,7 @@ export function filterOpenCodePickerModels(providers: any[], options?: {
     selectable: boolean;
     reason: string;
     free: boolean;
+    pricingTier: "free" | "paid" | "unknown";
   }>;
   deprecated: Array<{
     providerID: string;
@@ -68,6 +70,7 @@ export function filterOpenCodePickerModels(providers: any[], options?: {
     selectable: boolean;
     reason: string;
     free: boolean;
+    pricingTier: "free" | "paid" | "unknown";
   }>;
   counts: { shown: number; free: number; available: number; needsKey: number };
 };

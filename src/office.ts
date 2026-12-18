@@ -97,14 +97,7 @@ type AiRun = {
   sharing?: { excluded: number; truncated: boolean };
 };
 type AiMode = "edit" | "shape" | "ask" | "generate";
-type Provider = {
-  id: string;
-  name: string;
-  models: string[];
-  ready: boolean;
-  projectId?: string;
-  modelCapabilities?: Record<string, { reasoning?: { supported?: boolean; mode?: string } }>;
-};
+type Provider = { id: string; name: string; models: string[]; ready: boolean; projectId?: string };
 type Pane = "list" | "editor" | "ai";
 
 // Inline line icons (18px, 1.5 stroke) so the module also loads standalone in tests.
@@ -173,13 +166,6 @@ const readStorage = (key: string) => {
 const writeStorage = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
-  } catch {
-    /* storage unavailable */
-  }
-};
-const removeStorage = (key: string) => {
-  try {
-    localStorage.removeItem(key);
   } catch {
     /* storage unavailable */
   }
@@ -939,9 +925,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     get("[data-empty-message]").textContent = t(zero ? "office.emptyLibrary" : "office.emptyDocPrompt");
     get("[data-history-section]").hidden = !libraryLoaded || docsCount === 0;
   };
-  const reasoningModels = (p: Provider) =>
-    (p.models || []).filter((value) => p.modelCapabilities?.[value]?.reasoning?.supported === true);
-  const availableProviders = () => providers.filter((p) => p.ready && reasoningModels(p).length > 0);
+  const availableProviders = () => providers.filter((p) => p.ready && p.models.length > 0);
   const selectedProvider = () => availableProviders().find((p) => p.id === provider.value);
   const aiReady = () => availableProviders().length > 0;
   const renderStatus = () => {
@@ -1220,7 +1204,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     const available = availableProviders();
     const selected = selectedProvider();
     const singleProvider = available.length <= 1;
-    const singleModel = [...model.options].filter((o) => o.value).length <= 1 && model.value !== "";
+    const singleModel = model.options.length <= 1;
     provider.disabled = busy || singleProvider;
     model.disabled = busy || singleModel;
     project.disabled = busy;
@@ -1245,10 +1229,7 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     if (isPdfDoc(doc) && aiMode.value === "edit") aiMode.value = "ask";
     const needsDoc = aiMode.value !== "generate";
     get("[data-ai-format-label]").hidden = needsDoc;
-    const configuredWithoutReasoning = !ready && providers.some((p) => p.ready && p.models.length > 0);
-    const unconfigured = get("[data-ai-unconfigured]");
-    unconfigured.querySelector("p")!.textContent = t(configuredWithoutReasoning ? "office.noReasoningModels" : "office.aiUnconfigured");
-    unconfigured.hidden = ready;
+    get("[data-ai-unconfigured]").hidden = ready;
     get("[data-ai-empty]").hidden = !ready || !!doc || !needsDoc;
     get("[data-ai-form]").hidden = !ready || (!doc && needsDoc);
     syncProviderNotice();
@@ -1266,23 +1247,11 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   const fillModels = (preferredModel = "") => {
     model.replaceChildren();
     const selected = selectedProvider();
-    for (const value of selected ? reasoningModels(selected) : []) model.append(new Option(apiModelLabel(value), value));
-    const officeSaved = selected ? readStorage(officeAiModelKey(selected.id)) : null;
-    const sharedSaved = selected ? readStorage(`devmoter-api-model:${selected.id}`) : null;
-    const requested = preferredModel || officeSaved || sharedSaved || "";
-    const validSaved = requested && [...model.options].some((o) => o.value === requested) ? requested : "";
-    if (validSaved) model.value = validSaved;
-    else if (requested) {
-      // Office never falls back to a non-reasoning model. Clear only the
-      // Office-specific saved value; the shared API-chat preference belongs
-      // to normal chat and remains untouched.
-      if (selected && officeSaved) removeStorage(officeAiModelKey(selected.id));
-      const prompt = new Option(t("office.aiSelectReasoningModel"), "");
-      prompt.disabled = true;
-      prompt.selected = true;
-      model.prepend(prompt);
-      model.value = "";
-    }
+    for (const value of selected?.models || []) model.append(new Option(apiModelLabel(value), value));
+    const saved =
+      (preferredModel && [...model.options].some((o) => o.value === preferredModel) ? preferredModel : null) ||
+      (selected ? readStorage(officeAiModelKey(selected.id)) || readStorage(`devmoter-api-model:${selected.id}`) : null);
+    if (saved && [...model.options].some((o) => o.value === saved)) model.value = saved;
     syncProjectForProvider();
     controls();
   };
@@ -1570,11 +1539,12 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
   const createNewDocument = () =>
     void task(async () => {
       if (!(await settle())) return;
-      const format = (get<HTMLSelectElement>("[data-new-format]").value || "docx") as OfficeFormat;
+      const format = get<HTMLSelectElement>("[data-new-format]").value;
+      if (!["docx", "pptx", "pdf", "excel"].includes(format)) return;
       showDoc(await api<Doc>("/api/office/documents", "POST", { blank: true, format, name: t(`office.untitled.${format}`) }));
       setPane("editor");
       await library();
-      if (format === "docx") editor.focus();
+      editor.focus();
     });
   const openDocxPicker = () => get<HTMLInputElement>("[data-upload]").click();
   get<HTMLSelectElement>("[data-format-filter]").addEventListener("change", (e) => {
@@ -1594,10 +1564,11 @@ export function openOffice(options: { configureAi?: () => void } = {}) {
     controls();
     get<HTMLTextAreaElement>("[data-goal]").focus();
   });
-  for (const select of root.querySelectorAll<HTMLSelectElement>("[data-new-format]"))
+  for (const select of root.querySelectorAll<HTMLSelectElement>("[data-new-format]")) {
     select.addEventListener("change", () => {
       for (const other of root.querySelectorAll<HTMLSelectElement>("[data-new-format]")) other.value = select.value;
     });
+  }
   get("[data-new]").addEventListener("click", createNewDocument);
   get("[data-empty-new]").addEventListener("click", createNewDocument);
   get<HTMLInputElement>("[data-upload]").addEventListener("change", (e) =>

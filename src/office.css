@@ -1,19 +1,19 @@
 /* Office/Docs. Colours come from the shared theme tokens (zcode-theme.css),
  * so light and dark follow the app theme. Fallbacks keep it usable alone. */
 .dm-office {
-  --of-bg: var(--canvas-base, #191f1c);
-  --of-panel: var(--surface-panel, #232a26);
-  --of-card: var(--surface-card, #29312d);
-  --of-hover: var(--surface-hover, #303934);
-  --of-line: var(--border-hairline, #3a4540);
-  --of-line-strong: var(--border-subtle, #4a5750);
-  --of-focus: var(--border-focus, #b8ddcf);
-  --of-accent: var(--accent, #92c3b4);
-  --of-on-accent: var(--on-accent, #191f1c);
-  --of-text: var(--text-primary, #edf4ef);
-  --of-text-2: var(--text-secondary, #b5c0b9);
-  --of-muted: var(--text-muted, #9ba9a1);
-  --of-error: var(--status-error, #f2a39a);
+  --of-bg: var(--canvas-base, #fafafb);
+  --of-panel: var(--surface-panel, #ffffff);
+  --of-card: var(--surface-card, #f3f4f6);
+  --of-hover: var(--surface-hover, #e5e7eb);
+  --of-line: var(--border-hairline, #e5e7eb);
+  --of-line-strong: var(--border-subtle, #d1d5db);
+  --of-focus: var(--border-focus, #2563eb);
+  --of-accent: var(--accent, #2563eb);
+  --of-on-accent: var(--on-accent, #ffffff);
+  --of-text: var(--text-primary, #111827);
+  --of-text-2: var(--text-secondary, #4b5563);
+  --of-muted: var(--text-muted, #6b7280);
+  --of-error: var(--status-error, #dc2626);
   /* The document itself is printed paper on a desk, in either theme. */
   --of-desk: color-mix(in srgb, var(--of-bg) 90%, #000);
   --of-paper: #ffffff;

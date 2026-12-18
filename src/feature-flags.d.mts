@@ -3,7 +3,7 @@ import type { MainSurface } from "./surface-navigation.mjs";
 export const QWEN_UI_ENABLED: boolean;
 export const DEEPSEEK_UI_ENABLED: boolean;
 export const DEVIN_UI_ENABLED: boolean;
-export type ChatBackend = "codex" | "opencode" | "api" | "deepseek" | "devin" | "qwen";
+export type ChatBackend = "codex" | "opencode" | "api" | "antigravity" | "deepseek" | "devin" | "qwen";
 export const DEFAULT_VISIBLE_BACKEND: "opencode";
 export const VISIBLE_CHAT_BACKENDS: readonly ChatBackend[];
 export function isVisibleChatBackend(value: unknown): value is ChatBackend;

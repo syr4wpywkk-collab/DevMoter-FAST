@@ -297,7 +297,7 @@ body.dm-task-first-enabled #app {
   height: var(--dm-viewport-height, 100dvh);
 }
 /* All chat surfaces are fixed to the viewport and track the iOS visual viewport. */
-body.dm-task-first-enabled :is(.cx-app, .ocx-app, .api-app, .ix-app, .qx-app) {
+body.dm-task-first-enabled :is(.cx-app, .ocx-app, .api-app, .ix-app, .qx-app, .agy-app) {
   top: var(--dm-viewport-offset-top, 0px);
   left: 0;
   right: 0;
@@ -305,7 +305,7 @@ body.dm-task-first-enabled :is(.cx-app, .ocx-app, .api-app, .ix-app, .qx-app) {
   height: var(--dm-viewport-height, 100dvh);
   max-height: var(--dm-viewport-height, 100dvh);
 }
-body.dm-task-first-enabled :is(.ocx-app .ocx-topbar, .api-app .api-topbar, .ix-app .ix-topbar, .qx-app .qx-topbar) {
+body.dm-task-first-enabled :is(.ocx-app .ocx-topbar, .api-app .api-topbar, .ix-app .ix-topbar, .qx-app .qx-topbar, .agy-app .agy-topbar) {
   padding-left: calc(max(12px, env(safe-area-inset-left)) + 50px);
 }
 @media (max-width: 1099px) {
@@ -328,6 +328,17 @@ body.dm-task-first-enabled:has(
   .ocx-sidebar.open,
   .api-sidebar.open
 ) .dm-task-first-nav:not(.menu-open) .dm-task-first-menu-button {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Antigravity owns its ChatGPT-style left rail. Its in-surface ☰ is the single
+ * visible menu button; the rail can reopen this global workspace navigator. */
+body.dm-task-first-enabled.antigravity-mode .agy-app .agy-topbar {
+  padding-left: max(var(--space-2), env(safe-area-inset-left));
+}
+body.dm-task-first-enabled.antigravity-mode .dm-task-first-nav:not(.menu-open) .dm-task-first-menu-button {
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
 }

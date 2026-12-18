@@ -14,6 +14,7 @@ const SURFACES = new Set([
   "opencode",
   "codex",
   "api",
+  "antigravity",
   ...(DEEPSEEK_UI_ENABLED ? ["deepseek"] : []),
   ...(DEVIN_UI_ENABLED ? ["devin"] : []),
   ...(QWEN_UI_ENABLED ? ["qwen"] : []),

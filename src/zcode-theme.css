@@ -3,27 +3,27 @@
 html[data-devmoter-theme="dark"] { color-scheme: dark; }
 html[data-devmoter-theme="light"] {
   color-scheme: light;
-  --canvas-base: #f4f6f4;
+  --canvas-base: #fafafb;
   --surface-panel: #ffffff;
-  --surface-card: #ffffff;
-  --surface-elevated: #ffffff;
-  --surface-hover: #ecf1ee;
-  --border-hairline: #d6dfda;
-  --border-subtle: #c4cfc9;
-  --border-focus: #255f53;
-  --accent: #2d6b5d;
-  --accent-pressed: #22554a;
+  --surface-card: #f3f4f6;
+  --surface-elevated: #f3f4f6;
+  --surface-hover: #e5e7eb;
+  --border-hairline: #e5e7eb;
+  --border-subtle: #d1d5db;
+  --border-focus: #2563eb;
+  --accent: #2563eb;
+  --accent-pressed: #1d4ed8;
   --accent-glow: transparent;
-  --text-primary: #1e2924;
-  --text-secondary: #526159;
-  --text-muted: #56645d;
-  --text-dim: #5e6d65;
-  --user-bubble: #edf2ef;
-  --on-accent: #f4f6f4;
-  --surface-overlay: rgba(18, 25, 21, .42);
-  --status-error: #a32e22;
-  --status-warning: #795506;
-  --status-success: #28643e;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --text-dim: #6b7280;
+  --user-bubble: #eff6ff;
+  --on-accent: #ffffff;
+  --surface-overlay: rgba(17, 24, 39, .48);
+  --status-error: #dc2626;
+  --status-warning: #d97706;
+  --status-success: #16a34a;
 }
 
 html, body { background: var(--canvas-base); color: var(--text-primary); }
@@ -37,7 +37,7 @@ body { font-family: var(--font-ui); }
 }
 
 /* Chat providers share the same neutral surfaces and single emerald accent. */
-body.codex-mode, body.opencode-mode, body.api-mode, body.deepseek-mode { background: var(--canvas-base); }
+body.codex-mode, body.opencode-mode, body.api-mode, body.antigravity-mode, body.deepseek-mode { background: var(--canvas-base); }
 .cx-app {
   --cx-surface: var(--canvas-base);
   --cx-raised: var(--surface-card);

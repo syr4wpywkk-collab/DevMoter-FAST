@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { AcpAdapter } from "./acp-adapter.mjs";
 import { assertCliReady, launchCode } from "./cli-launch.mjs";
+import { DEFAULT_CLI_IDLE_TIMEOUT_MS } from "./cli-memory-mode.mjs";
 import { errorMessage } from "./error-message.mjs";
 
 const AUTH_TIMEOUT_MS = 5_000;
 const AUTH_OUTPUT_LIMIT = 64 * 1024;
+const PASSIVE_HEALTH_CACHE_TTL_MS = 60_000;
 
 /**
  * Parse `devin auth status` output.
@@ -107,7 +109,10 @@ export class DevinBridge extends EventEmitter {
     permissionTimeoutMs = 60_000,
     adapter = null,
     env = null,
-    inheritEnvKeys = []
+    inheritEnvKeys = [],
+    onDemand = false,
+    idleTimeoutMs = DEFAULT_CLI_IDLE_TIMEOUT_MS,
+    now = () => Date.now()
   } = {}) {
     super();
     this.bin = bin;
@@ -119,6 +124,13 @@ export class DevinBridge extends EventEmitter {
     this.launchCode = null;
     this.serverInfo = null;
     this.loggedIn = null;
+    this.onDemand = Boolean(onDemand);
+    this.idleTimeoutMs = Math.max(50, Number(idleTimeoutMs) || DEFAULT_CLI_IDLE_TIMEOUT_MS);
+    this.now = now;
+    this.lastActivityAt = null;
+    this.idleTimer = null;
+    this.inFlightRequests = 0;
+    this.passiveHealthCache = { at: 0, result: null };
 
     this.permissionTimeoutMs = Math.max(50, Math.min(120_000, permissionTimeoutMs));
     this.pendingPermissions = new Map();
@@ -139,20 +151,50 @@ export class DevinBridge extends EventEmitter {
 
     // Re-emit adapter events so SSE handlers can subscribe to the bridge
     // exactly like they subscribe to CodexBridge.
-    this.adapter.on("notification", event => this.emit("notification", event));
-    this.adapter.on("client-request", event => this.emit("client-request", event));
+    this.adapter.on("notification", event => {
+      this.#touchActivity();
+      this.emit("notification", event);
+    });
+    this.adapter.on("client-request", event => {
+      this.#touchActivity();
+      this.emit("client-request", event);
+    });
     this.adapter.on("offline", event => {
+      this.#clearIdleTimer();
       this.cancelPendingPermissions();
       this.serverInfo = null;
       this.emit("offline", event);
+    });
+    this.adapter.on("sleeping", event => {
+      this.#clearIdleTimer();
+      this.cancelPendingPermissions();
+      this.serverInfo = null;
+      this.emit("sleeping", event);
     });
     // AcpAdapter emits "ready" with the initialize result.
     if (typeof this.adapter.on === "function") {
       this.adapter.on("ready", info => {
         this.serverInfo = info;
+        this.#touchActivity();
         this.emit("online", info);
         this.emit("ready", info);
       });
+    }
+  }
+
+  configureLowMemory({ enabled, idleTimeoutMs } = {}) {
+    if (typeof enabled === "boolean") {
+      this.onDemand = enabled;
+    }
+    if (idleTimeoutMs !== undefined && Number.isFinite(Number(idleTimeoutMs)) && Number(idleTimeoutMs) > 0) {
+      this.idleTimeoutMs = Math.floor(Number(idleTimeoutMs));
+    }
+    if (this.onDemand) {
+      if (this.adapter.child && !this.adapter.child.killed) {
+        this.#scheduleIdleTimer();
+      }
+    } else {
+      this.#clearIdleTimer();
     }
   }
 
@@ -212,14 +254,25 @@ export class DevinBridge extends EventEmitter {
   }
 
   async connect(options) {
-    return this.adapter.connect(options);
+    this.#touchActivity();
+    const info = await this.adapter.connect(options);
+    this.#touchActivity();
+    return info;
   }
 
   async request(method, params = {}, options = {}) {
-    return this.adapter.request(method, params, options);
+    this.inFlightRequests += 1;
+    this.#touchActivity();
+    try {
+      return await this.adapter.request(method, params, options);
+    } finally {
+      this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
+      this.#touchActivity();
+    }
   }
 
   notify(method, params = {}) {
+    this.#touchActivity();
     // Fast path: already connected — write synchronously like AcpAdapter.
     if (this.adapter.child?.stdin?.writable) {
       this.adapter.notify(method, params);
@@ -227,35 +280,147 @@ export class DevinBridge extends EventEmitter {
     }
     // Otherwise lazily connect first, then send the notification.
     return this.adapter.connect()
-      .then(() => { this.adapter.notify(method, params); });
+      .then(() => {
+        this.adapter.notify(method, params);
+        this.#touchActivity();
+      });
   }
 
   cancel(sessionId) {
     if (!sessionId) return Promise.resolve();
     this.cancelPendingPermissions(String(sessionId));
+    this.#touchActivity();
     if (this.adapter.child?.stdin?.writable) {
       this.adapter.cancel(sessionId);
       return Promise.resolve();
     }
+    if (this.onDemand) return Promise.resolve();
     return this.adapter.connect()
       .then(() => { this.adapter.cancel(sessionId); });
   }
 
   async newSession(options) {
-    return this.adapter.newSession(options);
+    this.inFlightRequests += 1;
+    this.#touchActivity();
+    try {
+      return await this.adapter.newSession(options);
+    } finally {
+      this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
+      this.#touchActivity();
+    }
   }
 
   async prompt(sessionId, text, options) {
-    return this.adapter.prompt(sessionId, text, options);
+    this.inFlightRequests += 1;
+    this.#touchActivity();
+    try {
+      return await this.adapter.prompt(sessionId, text, options);
+    } finally {
+      this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
+      this.#touchActivity();
+    }
+  }
+
+  isBusy() {
+    return this.inFlightRequests > 0 || this.pendingPermissions.size > 0 || (this.adapter.pending?.size || 0) > 0;
+  }
+
+  async sleepIfIdle({ force = false } = {}) {
+    if (!this.adapter.child || this.adapter.child.killed) {
+      return { slept: false, reason: "not_running" };
+    }
+    if (!force && this.isBusy()) {
+      return { slept: false, reason: "busy" };
+    }
+    this.#clearIdleTimer();
+    this.cancelPendingPermissions();
+    try {
+      if (typeof this.adapter.sleep === "function") this.adapter.sleep();
+      else this.adapter.close();
+    } catch { /* ignore */ }
+    this.serverInfo = null;
+    return { slept: true };
   }
 
   close() {
+    this.#clearIdleTimer();
     this.cancelPendingPermissions();
     try { this.adapter.close(); } catch { /* ignore */ }
     this.serverInfo = null;
   }
 
-  async health() {
+  runtimeState() {
+    const running = Boolean(this.adapter.child && !this.adapter.child.killed);
+    const starting = Boolean(this.adapter.connectPromise);
+    const state = starting
+      ? "starting"
+      : running
+        ? "running"
+        : this.onDemand
+          ? (this.passiveHealthCache.result && !this.passiveHealthCache.result.online ? "unavailable" : "sleeping")
+          : "stopped";
+    return {
+      state,
+      pid: running && Number.isInteger(this.adapter.child?.pid) ? this.adapter.child.pid : null,
+      lastUsedAt: this.lastActivityAt,
+      idleMs: this.lastActivityAt ? Math.max(0, this.now() - this.lastActivityAt) : null,
+      pendingRequests: this.inFlightRequests + (this.adapter.pending?.size || 0),
+      pendingPermissions: this.pendingPermissions.size
+    };
+  }
+
+  #touchActivity() {
+    this.lastActivityAt = this.now();
+    if (this.onDemand && this.adapter.child && !this.adapter.child.killed) {
+      this.#scheduleIdleTimer();
+    }
+  }
+
+  #clearIdleTimer() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  #scheduleIdleTimer() {
+    this.#clearIdleTimer();
+    if (!this.onDemand || !this.adapter.child || this.adapter.child.killed) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (!this.onDemand || !this.adapter.child || this.adapter.child.killed) return;
+      if (this.isBusy()) {
+        this.#scheduleIdleTimer();
+        return;
+      }
+      void this.sleepIfIdle();
+    }, this.idleTimeoutMs);
+    this.idleTimer.unref?.();
+  }
+
+  async health({ allowStart = !this.onDemand } = {}) {
+    // Fast path: persistent ACP child is already running.
+    if (this.adapter.initialized && this.adapter.child?.stdin?.writable) {
+      return {
+        online: true,
+        ready: true,
+        sleeping: false,
+        onDemand: this.onDemand,
+        state: "running",
+        loggedIn: this.loggedIn === true ? true : this.loggedIn,
+        bin: this.bin,
+        cwd: this.cwd,
+        serverInfo: this.serverInfo ?? this.adapter.initialized ?? null
+      };
+    }
+
+    if (!allowStart) {
+      const fresh = this.passiveHealthCache.at > 0 &&
+        (this.now() - this.passiveHealthCache.at) < PASSIVE_HEALTH_CACHE_TTL_MS &&
+        this.passiveHealthCache.result;
+      if (fresh) return { ...this.passiveHealthCache.result, onDemand: this.onDemand };
+    }
+
     // 1) Installation check (prepareCli / assertCliReady).
     let resolvedPath = this.bin;
     try {
@@ -274,15 +439,20 @@ export class DevinBridge extends EventEmitter {
         }
       }
       this.lastError = errorMessage(error);
-      return {
+      const result = {
         online: false,
         ready: false,
+        sleeping: false,
+        onDemand: this.onDemand,
+        state: "unavailable",
         loggedIn: false,
         bin: this.bin,
         cwd: this.cwd,
         error: this.lastError,
         code: this.launchCode
       };
+      if (!allowStart) this.passiveHealthCache = { at: this.now(), result };
+      return result;
     }
 
     // 2) Login check via `devin auth status` leading text.
@@ -300,15 +470,38 @@ export class DevinBridge extends EventEmitter {
       const error = "Devin is not logged in. Run `devin auth login` first.";
       this.lastError = error;
       this.launchCode = "not_logged_in";
-      return {
+      const result = {
         online: false,
         ready: false,
+        sleeping: false,
+        onDemand: this.onDemand,
+        state: "unavailable",
         loggedIn: false,
         bin: this.bin,
         cwd: this.cwd,
         error,
         code: "not_logged_in"
       };
+      if (!allowStart) this.passiveHealthCache = { at: this.now(), result };
+      return result;
+    }
+
+    if (!allowStart) {
+      this.lastError = null;
+      this.launchCode = null;
+      const result = {
+        online: true,
+        ready: false,
+        sleeping: true,
+        onDemand: this.onDemand,
+        state: "sleeping",
+        loggedIn: loggedIn === true ? true : loggedIn,
+        bin: this.bin,
+        cwd: this.cwd,
+        serverInfo: null
+      };
+      this.passiveHealthCache = { at: this.now(), result };
+      return result;
     }
 
     // 3) ACP handshake — reuses the persistent child when already up.
@@ -320,6 +513,9 @@ export class DevinBridge extends EventEmitter {
       return {
         online: true,
         ready: true,
+        sleeping: false,
+        onDemand: this.onDemand,
+        state: "running",
         loggedIn: loggedIn === true ? true : loggedIn,
         bin: this.bin,
         cwd: this.cwd,
@@ -332,6 +528,9 @@ export class DevinBridge extends EventEmitter {
       return {
         online: false,
         ready: false,
+        sleeping: false,
+        onDemand: this.onDemand,
+        state: "unavailable",
         loggedIn: loggedIn === true ? true : loggedIn,
         bin: this.bin,
         cwd: this.cwd,

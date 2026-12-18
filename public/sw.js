@@ -1,5 +1,13 @@
-const CACHE = "devmoter-fast-v23";
-const SHELL = ["/", "/manifest.webmanifest"];
+const CACHE = "devmoter-fast-v25";
+const OWN_CACHE = /^devmoter-fast-v\d+(?:-[0-9A-Za-z][0-9A-Za-z._-]{0,63})?$/;
+const isSiblingApp = url => url.pathname === "/apps" || url.pathname.startsWith("/apps/");
+// Only the explicitly public PWA metadata routes in server.mjs are eligible.
+// Never cache the authenticated shell, bundles, previews or arbitrary pages.
+const PUBLIC_ASSETS = new Set([
+  "/manifest.webmanifest", "/icon-192.png", "/icon-512.png",
+  "/icon-maskable-512.png", "/apple-touch-icon.png"
+]);
+const BYPASS = new Set(["/api", "/login.html", "/login.js", "/pair.html", "/pair.js", "/sw.js"]);
 
 function isSameOriginUrl(url) {
   return (url.protocol === "http:" || url.protocol === "https:") && url.origin === self.location.origin;
@@ -10,32 +18,30 @@ function resolveNotificationTarget(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.trim()) return fallback;
   try {
     const parsed = new URL(rawUrl, self.location.origin);
-    return isSameOriginUrl(parsed) ? parsed.href : fallback;
+    return isSameOriginUrl(parsed) && !isSiblingApp(parsed) ? parsed.href : fallback;
   } catch {
     return fallback;
   }
 }
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
-  self.skipWaiting();
+  // No authenticated precache and no network dependency during installation.
+  event.waitUntil((async () => {
+    try { await caches.open(CACHE); } catch { /* Cache storage is optional. */ }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(
-    Promise.all([
-      caches.keys().then(keys =>
-        Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))
-      ),
-      self.clients.claim()
-    ])
-  );
+  event.waitUntil((async () => {
+    try {
+      const keys = await caches.keys();
+      await Promise.allSettled(keys.filter(key => key !== CACHE && OWN_CACHE.test(key)).map(key => caches.delete(key)));
+    } catch { /* Old caches are never consulted by this worker. */ }
+    await self.clients.claim();
+  })());
 });
 
-// event.respondWith() must always settle with a Response. A rejected network
-// fetch, a cache miss (caches.match resolves undefined) or a failing cache
-// lookup would otherwise surface as "Returned response is null" and leave the
-// app unable to start, so every failure path ends in an explicit 503.
 function unavailableResponse() {
   return new Response("DevMoter FAST is temporarily unavailable. Please retry in a moment.", {
     status: 503,
@@ -48,49 +54,50 @@ function unavailableResponse() {
   });
 }
 
-async function cachedResponse(request) {
-  try {
-    return (await caches.match(request)) || null;
-  } catch {
-    return null;
-  }
+function cacheable(response, request) {
+  if (!response || response.status !== 200 || response.redirected || response.type === "opaque") return false;
+  if (response.url && response.url !== request.url) return false;
+  const directives = (response.headers.get("cache-control") || "").toLowerCase().split(",").map(value => value.trim());
+  return directives.includes("public") && !directives.some(value => /^(private|no-store|no-cache)(?:\s*=|$)/.test(value));
 }
 
-async function networkFirst(request) {
+async function networkFirst(request, publicAsset) {
   try {
-    const response = await fetch(request, { cache: "no-store" });
+    const response = await fetch(request, { cache: "no-store", ...(publicAsset ? { credentials: "omit" } : {}) });
     if (response) {
-      if (response.ok && !response.redirected) {
+      if (publicAsset) {
         try {
-          const copy = response.clone();
-          caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => {});
-        } catch {
-          // Caching is best effort; the live response is still returned.
-        }
+          if (cacheable(response, request)) {
+            await (await caches.open(CACHE)).put(request, response.clone());
+          } else {
+            // Revoke a previously cacheable entry when the server changes policy.
+            await (await caches.open(CACHE)).delete(request);
+          }
+        } catch { /* Always preserve the live response. */ }
       }
       return response;
     }
-  } catch {
-    // Fall through to the cached copy, then to the explicit 503.
+  } catch { /* Offline or network failure. */ }
+  if (publicAsset) {
+    try {
+      const cached = await (await caches.open(CACHE)).match(request);
+      if (cacheable(cached, request)) return cached;
+    } catch { /* Cache miss or storage failure. */ }
   }
-  return (await cachedResponse(request)) || unavailableResponse();
+  return unavailableResponse();
 }
 
 self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET") return;
   let url;
-  try {
-    url = new URL(request.url);
-  } catch {
-    return;
-  }
-  if (!isSameOriginUrl(url)) return;
-  if (url.pathname.startsWith("/api/") || url.pathname === "/login.html" || url.pathname === "/login.js" || url.pathname === "/pair.html" || url.pathname === "/pair.js") return;
-
-  event.respondWith(networkFirst(request));
+  try { url = new URL(request.url); } catch { return; }
+  if (!isSameOriginUrl(url) || isSiblingApp(url)) return;
+  if (BYPASS.has(url.pathname) || url.pathname.startsWith("/api/")) return;
+  const publicAsset = PUBLIC_ASSETS.has(url.pathname) && !url.search &&
+    !request.headers.has("authorization") && request.mode !== "navigate";
+  event.respondWith(networkFirst(request, publicAsset));
 });
-
 
 self.addEventListener("push", event => {
   event.waitUntil((async () => {
@@ -133,12 +140,8 @@ self.addEventListener("notificationclick", event => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     for (const client of windows) {
       let clientUrl;
-      try {
-        clientUrl = new URL(client.url);
-      } catch {
-        continue;
-      }
-      if (!isSameOriginUrl(clientUrl)) continue;
+      try { clientUrl = new URL(client.url); } catch { continue; }
+      if (!isSameOriginUrl(clientUrl) || isSiblingApp(clientUrl)) continue;
       await client.navigate(target);
       return client.focus();
     }

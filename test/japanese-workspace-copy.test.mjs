@@ -81,7 +81,7 @@ test("Japanese locale translates Home, workspace navigation, and Review copy and
   const home = window.document.querySelector("#home");
   assert.equal(home.querySelector(".dm-home-search-trigger strong").textContent, "検索");
   const appLabels = {
-    office: "文書", chat: "チャット", projects: "プロジェクト", "mission-control": "状況",
+    office: "文書", chat: "チャット", antigravity: "Antigravity", projects: "プロジェクト", "mission-control": "状況",
     knowledge: "ナレッジ", terminal: "ターミナル", git: "Git", review: "レビュー",
     agents: "エージェント", sessions: "セッション・実行履歴", browser: "ブラウザー",
     automation: "自動化", "developer-workflows": "開発ワークフロー"
@@ -93,7 +93,7 @@ test("Japanese locale translates Home, workspace navigation, and Review copy and
   assert.equal(home.querySelector('[data-home-app="knowledge"]').getAttribute("aria-label"), "ナレッジ");
   assert.equal(home.querySelector('[data-home-app="browser"]').getAttribute("aria-label"), "ブラウザー、プレビュー");
   assert.equal(home.querySelector('[data-home-quick-action="chat"]').getAttribute("aria-label"), "チャットを開く");
-  assert.equal(home.querySelector("[data-home-app-count]").textContent, "14件");
+  assert.equal(home.querySelector("[data-home-app-count]").textContent, "15件");
 
   const nav = window.document.querySelector("#dmTaskFirstWorkspace");
   assert.equal(nav.querySelector("[data-workspace-home]").getAttribute("aria-label"), "DevMoter FAST ホーム");

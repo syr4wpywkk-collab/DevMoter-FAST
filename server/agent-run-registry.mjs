@@ -509,7 +509,7 @@ export function createAgentRunRegistry({
     if (required && !run.capabilityPolicy.allow.includes(required) && normalized === "accept") {
       throw Object.assign(new Error(`${required} capability is denied by the inherited subagent policy`), { status: 403 });
     }
-    codex.respondApproval(approval.id, normalized);
+    await codex.respondApproval(approval.id, normalized);
     return markRun(run, {
       state: normalized === "cancel" ? "cancelled" : "running",
       pendingApproval: null

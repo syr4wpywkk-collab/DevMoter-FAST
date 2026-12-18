@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { DICTIONARIES } from "../src/i18n-core.mjs";
 
 const EXPECTED_APPS = [
-  "office", "chat", "projects", "mission-control", "knowledge", "prompts", "terminal", "git", "review", "agents",
+  "office", "chat", "antigravity", "projects", "mission-control", "knowledge", "prompts", "terminal", "git", "review", "agents",
   "sessions", "browser", "automation", "developer-workflows"
 ];
 
@@ -75,7 +75,7 @@ test("Home delegates all available App launches to the fixed shell allowlist", a
   assert.ok(main.includes('new CustomEvent("devmoter:launch-app", { detail: { id } })'));
   assert.ok(shell.includes('window.addEventListener("devmoter:launch-app"'));
   for (const launched of [
-    'case "chat":', 'case "projects":', 'case "mission-control":', 'case "terminal":', 'case "git":',
+    'case "chat":', 'case "antigravity":', 'case "projects":', 'case "mission-control":', 'case "terminal":', 'case "git":',
     'case "review":', 'case "agents":', 'case "sessions":',
     'case "automation":', 'case "developer-workflows":'
   ]) assert.ok(shell.includes(launched), launched);

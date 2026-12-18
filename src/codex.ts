@@ -43,6 +43,7 @@ import { createLatestRequestGuard } from "./latest-request.mjs";
 import { reconnectAfterSync } from "./reconnect-after-sync.mjs";
 import { normalizeCodexThreadList } from "./codex-thread-list.mjs";
 import { normalizeCodexThreadHistory } from "./codex-thread-history.mjs";
+import { createCodexApprovalQueue } from "./codex-approval-queue.mjs";
 import { createChatDraftBinding } from "./chat-draft.mjs";
 import { createHistoryRetryNotice, latestAssistantText } from "./chat-transcript-actions.mjs";
 import { recoverAfterEventOpen } from "./event-recovery.mjs";
@@ -159,7 +160,7 @@ type CodexRemoteOptions = {
 
 export type CodexRemoteController = {
   /** `code` is the server's CLI launch code (not_installed / not_executable / failed) when Codex cannot start. */
-  setOnline(online: boolean, notice?: string, code?: string): void;
+  setOnline(online: boolean, notice?: string, code?: string, sleeping?: boolean): void;
   refresh(): Promise<boolean>;
 };
 
@@ -428,6 +429,7 @@ export function mountCodexRemote(
     }
   }
   const approval = root.querySelector<HTMLDivElement>("#cxApproval")!;
+  const approvalEyebrow = root.querySelector<HTMLElement>(".cx-approval-eyebrow")!;
   const approvalTitle = root.querySelector<HTMLElement>("#cxApprovalTitle")!;
   const approvalMeta = root.querySelector<HTMLElement>("#cxApprovalMeta")!;
   const approvalDetail = root.querySelector<HTMLElement>("#cxApprovalDetail")!;
@@ -526,8 +528,7 @@ export function mountCodexRemote(
   let activeSendDraft: FailedCodexSendDraft | null = null;
   const failedCodexTurns = new Map<string, FailedCodexTurn>();
   let activeAssistantBubble: HTMLDivElement | null = null;
-  let pendingApproval: { id: string | number; method: string; params: Json } | null = null;
-  let pendingApprovalSafety = "";
+  const approvalQueue = createCodexApprovalQueue();
   let events: EventSource | null = null;
   let reconnectTimer: number | null = null;
   let reconnectAttempts = 0;
@@ -1096,7 +1097,7 @@ export function mountCodexRemote(
     }
   }
 
-  function setOnline(next: boolean, notice = "", code = "") {
+  function setOnline(next: boolean, notice = "", code = "", sleeping = false) {
     const changed = online !== next;
     online = next;
     unavailableCode = next ? null : codexUnavailableCode(code);
@@ -1143,7 +1144,9 @@ export function mountCodexRemote(
     }
 
     connectEvents();
-    void refresh();
+    if (changed && !sleeping) {
+      void refresh();
+    }
   }
 
   function showToast(message: string) {
@@ -1756,6 +1759,7 @@ export function mountCodexRemote(
       activeThreadId = thread.id;
       activeTurnId = null;
       activeAssistantBubble = null;
+      syncApprovalUi();
       localStorage.setItem("opencode-pocket-codex-thread", thread.id);
       title.textContent = thread.name || thread.preview || "Codex";
 
@@ -1823,6 +1827,7 @@ export function mountCodexRemote(
 
       activeThreadId = thread.id;
       activeTurnId = null;
+      syncApprovalUi();
       if (result?.model) persistSelectedModel(result.model);
       localStorage.setItem("opencode-pocket-codex-thread", thread.id);
       title.textContent = t("codex.sidebar.newChat");
@@ -1877,6 +1882,11 @@ export function mountCodexRemote(
       remove.addEventListener("click", () => {
         pendingAttachments = pendingAttachments.filter(item => item.id !== attachment.id);
         renderAttachments();
+        if (attachment.uploadId) {
+          void fetch(`/api/codex/upload/${encodeURIComponent(attachment.uploadId)}`, {
+            method: "DELETE"
+          }).catch(() => {});
+        }
       });
       chip.appendChild(remove);
 
@@ -1946,9 +1956,10 @@ export function mountCodexRemote(
           forceImages || blob.type.startsWith("image/") ? "image" : "file";
         pendingAttachments.push(await uploadAttachment(blob, kind));
       }
-      renderAttachments();
     } catch (error) {
       addMessage("system", error instanceof Error ? translateServerMessage(error.message) : String(error));
+    } finally {
+      renderAttachments();
     }
   }
 
@@ -2208,12 +2219,34 @@ export function mountCodexRemote(
     }
   }
 
-  function renderApprovalRequest(
-    request: { id: string | number; method: string; params: Json },
-    safetyMessage = ""
-  ) {
-    pendingApprovalSafety = safetyMessage;
-    pendingApproval = request;
+  function syncApprovalUi({ updateExecutionState = false } = {}) {
+    const entry = approvalQueue.current(activeThreadId);
+    const pendingCount = approvalQueue.count(activeThreadId);
+    if (!entry) {
+      delete approval.dataset.requestId;
+      approval.dataset.pendingCount = "0";
+      approvalEyebrow.textContent = t("codex.approval.eyebrow");
+      approval.classList.add("hidden");
+      denyApproval.disabled = false;
+      acceptApproval.disabled = false;
+      acceptSessionApproval.disabled = false;
+      if (updateExecutionState && executionState === "waiting_for_approval") {
+        setExecutionState("running");
+      }
+      return;
+    }
+
+    const { request, safetyMessage } = entry;
+    approval.dataset.requestId = String(request.id);
+    approval.dataset.pendingCount = String(pendingCount);
+    approvalEyebrow.textContent = pendingCount > 1
+      ? `${t("codex.approval.eyebrow")} (1/${pendingCount})`
+      : t("codex.approval.eyebrow");
+    const isSubmitting = entry.state === "submitting";
+    denyApproval.disabled = isSubmitting;
+    acceptApproval.disabled = isSubmitting;
+    acceptSessionApproval.disabled = isSubmitting;
+
     setExecutionState("waiting_for_approval");
     approval.classList.remove("hidden");
     const isFileChange = request.method === "item/fileChange/requestApproval";
@@ -2245,15 +2278,24 @@ export function mountCodexRemote(
       request.params?.cwd ? t("codex.approval.cwdLine", { cwd: String(request.params.cwd) }) : "",
       request.params?.grantRoot ? t("codex.approval.grantRootLine", { root: String(request.params.grantRoot) }) : ""
     ].filter(Boolean).join("\n\n") || t("codex.approval.defaultDetail");
-    if (pendingApprovalSafety) {
-      approvalDetail.textContent += `\n\n${t("codex.approval.safetyPauseDetail", { message: pendingApprovalSafety })}`;
+    if (safetyMessage) {
+      approvalDetail.textContent += `\n\n${t("codex.approval.safetyPauseDetail", { message: safetyMessage })}`;
     }
   }
 
-  function clearReplayedApproval() {
-    pendingApproval = null;
-    pendingApprovalSafety = "";
-    approval.classList.add("hidden");
+  function renderApprovalRequest(
+    request: { id: string | number; method: string; params: Json },
+    safetyMessage = "",
+    seq: number | null = null
+  ) {
+    const requestThreadId = eventThreadId(request.params) || activeThreadId || null;
+    approvalQueue.enqueue(request, { safetyMessage, threadId: requestThreadId, seq });
+    syncApprovalUi();
+  }
+
+  function clearReplayedApproval(threadId: string | null = activeThreadId) {
+    approvalQueue.clearThread(threadId);
+    syncApprovalUi();
   }
 
   function applyReplayState(event: Json) {
@@ -2284,8 +2326,9 @@ export function mountCodexRemote(
       const method = String(event?.payload?.method || "");
       if (method === "turn/started") setExecutionState("running");
       if (method === "serverRequest/resolved") {
-        clearReplayedApproval();
-        if (executionState === "waiting_for_approval") setExecutionState("running");
+        const resolvedThreadId = eventThreadId(event?.payload?.params || {}) || activeThreadId;
+        approvalQueue.resolveFromNotification(event?.payload?.params || {}, resolvedThreadId);
+        syncApprovalUi({ updateExecutionState: true });
       }
       if (method === "turn/completed") {
         clearReplayedApproval();
@@ -2502,12 +2545,10 @@ export function mountCodexRemote(
         return;
       }
 
-      if (method === "serverRequest/resolved" && pendingApproval) {
-        pendingApproval = null;
-        pendingApprovalSafety = "";
-        approval.classList.add("hidden");
-        if (executionState === "waiting_for_approval") {
-          setExecutionState("running");
+      if (method === "serverRequest/resolved") {
+        const resolvedThreadId = eventThreadId(params) || activeThreadId;
+        if (approvalQueue.resolveFromNotification(params, resolvedThreadId)) {
+          syncApprovalUi({ updateExecutionState: true });
         }
       }
     });
@@ -2530,6 +2571,9 @@ export function mountCodexRemote(
         addMessage("system", t("codex.events.unsupportedApproval", { method: request.method }));
         return;
       }
+
+      const seq = approvalQueue.reserve(request.id);
+      if (seq === null) return;
 
       const command = String(request.params?.command || "");
       const scope = codexPermissionScope(request);
@@ -2561,7 +2605,9 @@ export function mountCodexRemote(
             body: JSON.stringify({ id: request.id, decision: "accept" })
           });
           if (auto.ok) {
+            approvalQueue.resolve(request.id);
             addMessage("system", t("codex.approval.rememberedApplied"));
+            syncApprovalUi({ updateExecutionState: true });
             return;
           }
         }
@@ -2571,7 +2617,8 @@ export function mountCodexRemote(
 
       renderApprovalRequest(
         request,
-        loopState?.paused ? loopMessage(loopState) : ""
+        loopState?.paused ? loopMessage(loopState) : "",
+        seq
       );
     });
 
@@ -2619,13 +2666,14 @@ export function mountCodexRemote(
   async function answerApproval(
     decision: "accept" | "acceptForSession" | "decline"
   ) {
-    if (!pendingApproval) return;
+    const entry = approvalQueue.current(activeThreadId);
+    if (!entry || entry.state === "submitting") return;
 
-    const request = pendingApproval;
-    denyApproval.disabled = true;
-    acceptApproval.disabled = true;
-    acceptSessionApproval.disabled = true;
+    const { request, safetyMessage } = entry;
+    if (!approvalQueue.markSubmitting(request.id)) return;
+    syncApprovalUi();
 
+    let resolved = false;
     try {
       const command = String(request.params?.command || "");
       const scope = codexPermissionScope(request);
@@ -2653,8 +2701,8 @@ export function mountCodexRemote(
         }
       }
 
-      if (decision !== "decline" && pendingApprovalSafety) {
-        if (!window.confirm(t("codex.approval.loopConfirm", { message: pendingApprovalSafety }))) return;
+      if (decision !== "decline" && safetyMessage) {
+        if (!window.confirm(t("codex.approval.loopConfirm", { message: safetyMessage }))) return;
         await continueAgentRun(codexLoopRunId(request)).catch(() => {});
       }
 
@@ -2684,19 +2732,18 @@ export function mountCodexRemote(
         throw new Error(payload?.error ? translateServerMessage(String(payload.error)) : t("codex.approval.replyFailed"));
       }
 
-      pendingApproval = null;
-      pendingApprovalSafety = "";
-      approval.classList.add("hidden");
-      setExecutionState("running");
+      approvalQueue.resolve(request.id);
+      resolved = true;
     } catch (error) {
       addMessage(
         "system",
         error instanceof Error ? translateServerMessage(error.message) : t("codex.approval.replyFailed")
       );
     } finally {
-      denyApproval.disabled = false;
-      acceptApproval.disabled = false;
-      acceptSessionApproval.disabled = false;
+      if (!resolved) {
+        approvalQueue.markPending(request.id);
+      }
+      syncApprovalUi({ updateExecutionState: resolved });
     }
   }
 

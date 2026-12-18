@@ -73,6 +73,7 @@ The goal:
 | Terminal | Authenticated, project-scoped persistent terminal with bounded replay and reconnect | Experimental |
 | Remote browser | Host Chromium streamed to the phone for the project's loopback live preview: tap, scroll, IME text, user takeover, and agent control through `devmoter browser-mcp` | Experimental; opt-in (`DEVMOTER_BROWSER_AUTOMATION=1`), preview origin only |
 | API Chat and routing | Configurable providers/models, reasoning controls, attachments and routing/failover | Experimental |
+| Antigravity | Dedicated local Antigravity CLI (`agy`) chat with streaming, a ChatGPT-style composer, left-rail workspace/history navigation, plugins list, stop, health/setup guidance and local conversation history | Experimental; requires a locally installed and authenticated Antigravity CLI |
 | Qwen Code | Local Qwen Code CLI chat in the AI selector (streaming, stop, per-device chat history, model selection, "Add API"), plus a Local Integrations launch card | Experimental; requires a locally installed Qwen Code CLI; UI hidden by default (feature flag) |
 | Developer workflows | Skills, rules, MCP management, optional ACP, extensions and configured verification/review workflows | Mixed; see docs |
 | Host protocol | Versioned capability discovery across host adapters | v1 discovery contract; adapters vary |
@@ -135,6 +136,19 @@ DevMoter connects to a local OpenCode runtime and keeps its backend authenticati
 ### Codex
 
 DevMoter communicates with the local Codex app-server over stdio/JSONL. Supported integration areas include threads, history, resume/fork, streamed turns, interruption, approvals, attachments, dynamic model discovery, reasoning effort, and plugin/MCP inventory. RPC access is restricted by a server-side allowlist. Authentication remains with the local Codex CLI.
+
+### Antigravity CLI
+
+The experimental Antigravity surface uses a locally installed Google Antigravity CLI (`agy`; the binary can be overridden with `AGY_BIN` or `ANTIGRAVITY_BIN`). It is independent from the API Chat provider store.
+
+- Install the Antigravity CLI and sign in with its own supported authentication flow before starting DevMoter. DevMoter checks installation with `agy --version` and infers authentication conservatively from lightweight `agy models`/`agy usage` behavior; if the result is ambiguous the UI reports **Unknown** rather than guessing.
+- The dedicated AI-selector chat uses a ChatGPT-style layout: conversation history and registered workspace/working-directory switching live in a left rail opened from the hamburger button (with a return path to the wider DevMoter menu), while the rounded bottom composer contains the prompt, a `+` menu, and one compact model/mode/effort picker chip. The `+` menu opens a read-only plugins panel backed by `agy plugin list`; when the CLI output is not machine-parseable, the panel shows the raw list output instead of inventing structure.
+- The chat sends prompts through the verified headless form `agy --print <prompt> --input-format text --output-format stream-json` and parses the NDJSON stream. It supports model selection from `agy models`, cancellation, an allowlisted working directory inside a registered project, `--add-dir`, `--mode`, `--effort`, and `--print-timeout`. The browser UI does not expose or send a sandbox flag; the adapter's existing server-side capability is retained only for explicitly authenticated API callers.
+- Conversation history is read from `agy conversations list` only when that output is parseable. Otherwise DevMoter keeps a bounded local metadata registry for sessions it started; the registry does not contain prompts or responses.
+- Antigravity runs are spawned with argument arrays and no shell. The integration never passes `--dangerously-skip-permissions`; permission decisions remain with `agy`. Child processes receive only the integration environment allowlist, and surfaced output is passed through DevMoter secret redaction.
+- Simultaneous Antigravity runs are concurrency-limited, time-bounded, and auditable with metadata-only JSONL entries.
+
+Behavior beyond the verified CLI flags above is not assumed. Treat this surface as experimental until it has been validated against more Antigravity releases.
 
 ### Qwen Code
 
@@ -223,7 +237,7 @@ These controls reduce exposure; they do not make an internet-facing deployment s
 - OpenCode CLI
 - OpenAI Codex CLI
 
-Optional integrations include GitHub CLI (`gh`), Tailscale, and Qwen Code CLI (`qwen`). Authenticate upstream CLIs using their own supported flows before starting DevMoter.
+Optional integrations include GitHub CLI (`gh`), Tailscale, Qwen Code CLI (`qwen`), and Antigravity CLI (`agy`). Authenticate upstream CLIs using their own supported flows before starting DevMoter.
 
 ### Quick start
 

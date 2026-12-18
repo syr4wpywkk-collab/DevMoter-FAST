@@ -3,12 +3,13 @@ import { createRoot } from "react-dom/client";
 import { DEEPSEEK_UI_ENABLED } from "../feature-flags.mjs";
 import { t } from "../i18n";
 
-export type ChatBackend = "opencode" | "codex" | "api" | "deepseek";
+export type ChatBackend = "opencode" | "codex" | "api" | "antigravity" | "deepseek";
 
 const WORKSPACES: ReadonlyArray<{ id: ChatBackend; title: string }> = [
   { id: "opencode", title: "OpenCode" },
   { id: "codex", title: "Codex" },
   { id: "api", title: "API Chat" },
+  { id: "antigravity", title: "Antigravity" },
   ...(DEEPSEEK_UI_ENABLED ? [{ id: "deepseek", title: "DeepSeek" }] as Array<{ id: ChatBackend; title: string }> : [])
 ];
 
