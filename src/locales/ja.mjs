@@ -1153,6 +1153,8 @@ export const ja = {
   "office.untitled.pptx": "無題のプレゼンテーション.pptx",
   "office.untitled.pdf": "無題のPDF.pdf",
   "office.untitled.excel": "無題のワークブック.xlsx",
+  "office.noReasoningModels": "推論対応モデルがありません。API Chat設定でモデル能力情報を確認してください。",
+  "office.aiSelectReasoningModel": "推論対応モデルを選択してください",
   "office.maxFileSize": "12MB以下のファイルを選択してください。",
   "office.pdf.viewerAria": "PDFビューア",
   "office.pdf.opsAria": "PDF操作",

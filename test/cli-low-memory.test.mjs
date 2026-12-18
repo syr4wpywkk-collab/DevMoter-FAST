@@ -306,6 +306,18 @@ test("DevinBridge in low-memory mode stays sleeping on health, spawns on demand,
   bridge.close();
 });
 
+test("OpenCodeManager leaves the configured upstream to its supervisor in always-on mode", async (t) => {
+  const manager = new OpenCodeManager({
+    baseUrl: "http://127.0.0.1:49999",
+    onDemand: false,
+    prepareCli: async () => assert.fail("an ordinary request must not inspect a local CLI"),
+    probeHealth: async () => assert.fail("the configured upstream need not provide health metadata"),
+    spawnImpl: () => assert.fail("an ordinary request must not spawn a server")
+  });
+  t.after(() => manager.close());
+  assert.deepEqual(await manager.ensureRunning(), { started: false, managed: false });
+});
+
 test("OpenCodeManager stays sleeping on passive health, spawns on demand, and stops on idle", async () => {
   let spawnCount = 0;
   let running = false;

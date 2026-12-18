@@ -1153,6 +1153,8 @@ export const zhHant = {
   "office.untitled.pptx": "未命名簡報.pptx",
   "office.untitled.pdf": "未命名PDF.pdf",
   "office.untitled.excel": "未命名活頁簿.xlsx",
+  "office.noReasoningModels": "沒有可用的推理模型。請在 API Chat 設定中檢查模型能力資訊。",
+  "office.aiSelectReasoningModel": "請選擇支援推理的模型",
   "office.maxFileSize": "請選取 12 MB 以下的檔案。",
   "office.pdf.viewerAria": "PDF 檢視器",
   "office.pdf.opsAria": "PDF 操作",
