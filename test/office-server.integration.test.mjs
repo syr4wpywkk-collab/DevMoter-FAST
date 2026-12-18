@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ExternalAuth } from "../server/external-auth.mjs";
 
 test("Office real HTTP: owner/origin gates, edits, provider adapter, download and restart", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "office-http-"));
@@ -77,6 +78,12 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
   const port = probe.address().port;
   await new Promise((r) => probe.close(r));
   const origin = `http://127.0.0.1:${port}`;
+  // Seed only this isolated temp server's post-verification state. This is
+  // the normal session-store API, not a change to the server auth boundary.
+  const auth = new ExternalAuth({ configDir: join(home, ".config", "opencode-pocket") });
+  const steppedUp = await auth.createSession({ headers: { host: `127.0.0.1:${port}` } },
+    { provider: "local", subject: "devmoter", name: "Office local test owner" }, { assurance: "passkey" });
+  const cookie = steppedUp.cookie.split(";", 1)[0];
   let child;
   const start = async () => {
     child = spawn(process.execPath, ["server.mjs"], {
@@ -119,7 +126,7 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
   const request = (path, method = "GET", body) =>
     fetch(origin + path, {
       method,
-      headers: { authorization, origin, "content-type": "application/json" },
+      headers: { authorization, origin, cookie, "content-type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   assert.equal((await fetch(origin + "/api/office/documents")).status, 401);
@@ -137,6 +144,12 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     ).status,
     403,
   );
+  const basicOnly = await fetch(origin + "/api/office/ai/runs", {
+    method: "POST", headers: { authorization, origin, "content-type": "application/json" }, body: "{}",
+  });
+  assert.equal(basicOnly.status, 403);
+  assert.equal((await basicOnly.json()).error, "mfa-required");
+
   const missingId = "00000000-0000-0000-0000-000000000000";
   for (const [suffix, method, payload] of [
     ["", "GET"],
@@ -190,6 +203,7 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     protocol: "openai-compatible",
     apiKey: "dummy-office-local-key",
     models: ["office-model", "office-model-alt"],
+    modelCapabilities: { "office-model": { reasoning: { supported: true, mode: "always" } } },
   });
   assert.equal(response.status, 200);
   response = await request("/api/llm/providers", "POST", {
@@ -200,6 +214,7 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     protocol: "openai-compatible",
     apiKey: "dummy-office-local-key-2",
     models: ["office-model-2a", "office-model-2b"],
+    modelCapabilities: { "office-model-2b": { reasoning: { supported: true, mode: "always" } } },
   });
   assert.equal(response.status, 200);
   const contextRes = await (await request("/api/tools-ai/context")).json();

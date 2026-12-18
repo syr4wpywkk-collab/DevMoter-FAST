@@ -7,9 +7,9 @@ test("workspace control uses its own authenticated API namespace", async () => {
   assert.match(source, /handleWorkspaceControlRequest/);
   assert.match(source, /\/api\/workspace-control/);
   assert.match(source, /authenticateDevice: request => systemFeatures\.authenticate\(request\)/);
-  assert.match(source, /if \(!basicAuthenticated && !ownerSession\)/);
+  assert.match(source, /if \(!basicAuthenticated && !ownerSession && !ssoSession\)/);
 
-  const auth = source.indexOf("if (!basicAuthenticated && !ownerSession)");
+  const auth = source.indexOf("if (!basicAuthenticated && !ownerSession && !ssoSession)");
   const route = source.indexOf('url.pathname === "/api/workspace-control"');
   assert.ok(auth >= 0 && route > auth);
 });

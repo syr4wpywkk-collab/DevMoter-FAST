@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { PassThrough } from "node:stream";
 import { CodexBridge } from "../server/codex-bridge.mjs";
 
@@ -69,7 +70,7 @@ test("CodexBridge reaps child, listeners, and pending state when initialize retu
   let spawnCount = 0;
   let firstChild;
   let firstSignals;
-  let firstReadline;
+  let listenerCountAtInitialize;
   let exitedBeforeStartRejected = false;
 
   const bridge = new CodexBridge({
@@ -81,6 +82,7 @@ test("CodexBridge reaps child, listeners, and pending state when initialize retu
         const mock = createMockChild({
           exitDelayMs: 25,
           onInitialize: (msg, child) => {
+            listenerCountAtInitialize = child.stdout.listenerCount("data");
             child.stdout.write(`${JSON.stringify({ id: 999, method: "item/commandExecution/requestApproval", params: {} })}\n`);
             child.stdout.write(`${JSON.stringify({ id: msg.id, error: { code: -32000, message: "init failed" } })}\n`);
           }
@@ -89,9 +91,6 @@ test("CodexBridge reaps child, listeners, and pending state when initialize retu
         firstSignals = mock.signals;
         mock.child.once("exit", () => {
           exitedBeforeStartRejected = true;
-        });
-        queueMicrotask(() => {
-          firstReadline = bridge.readline;
         });
         return mock.child;
       }
@@ -109,15 +108,16 @@ test("CodexBridge reaps child, listeners, and pending state when initialize retu
   assert.equal(exitedBeforeStartRejected, true, "start() must wait for failed child exit before rejecting");
   assert.deepEqual(firstSignals, ["SIGTERM"]);
   assert.equal(bridge.child, null);
-  assert.equal(bridge.readline, null);
+  assert.equal(bridge.stdoutReader, null);
   assert.equal(bridge.ready, false);
   assert.equal(bridge.starting, null);
   assert.equal(bridge.pending.size, 0);
   assert.equal(bridge.serverRequests.size, 0);
   assert.equal(firstChild.listenerCount("exit"), 0);
   assert.equal(firstChild.listenerCount("error"), 0);
-  if (firstReadline) {
-    assert.equal(firstReadline.listenerCount("line"), 0);
+  assert.equal(listenerCountAtInitialize, 1, "bounded reader was attached during initialize");
+  for (const event of ["data", "end", "error"]) {
+    assert.equal(firstChild.stdout.listenerCount(event), 0, `bounded reader detached its ${event} listener`);
   }
 
   const info = await bridge.start();
@@ -127,20 +127,24 @@ test("CodexBridge reaps child, listeners, and pending state when initialize retu
   bridge.close();
 });
 
-test("CodexBridge terminates and reaps a real OS child process on initialize timeout (SIGTERM -> SIGKILL)", async () => {
-  let spawnedChild = null;
+test("CodexBridge terminates and reaps a real OS child process on initialize timeout (SIGTERM -> SIGKILL)", async t => {
+  // Use only a local dummy Node process. Wait for its signal handler before
+  // starting the short RPC timeout, so contended runners test escalation.
+  const spawnedChild = spawn(
+    process.execPath,
+    ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); process.send('ready'); process.disconnect();"],
+    { stdio: ["pipe", "pipe", "pipe", "ipc"] }
+  );
+  t.after(() => {
+    if (spawnedChild.exitCode === null && spawnedChild.signalCode === null) spawnedChild.kill("SIGKILL");
+  });
+  const [ready] = await once(spawnedChild, "message", { signal: AbortSignal.timeout(5000) });
+  assert.equal(ready, "ready");
   const bridge = new CodexBridge({
     prepareCli: async () => ({ resolvedPath: process.execPath }),
     initTimeoutMs: 60,
     killGraceMs: 100,
-    spawnImpl: () => {
-      spawnedChild = spawn(
-        process.execPath,
-        ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
-        { stdio: ["pipe", "pipe", "pipe"] }
-      );
-      return spawnedChild;
-    }
+    spawnImpl: () => spawnedChild
   });
 
   await assert.rejects(bridge.start(), /Codex RPC timeout: initialize/);
@@ -149,7 +153,7 @@ test("CodexBridge terminates and reaps a real OS child process on initialize tim
   assert.equal(spawnedChild.signalCode, "SIGKILL", "hanging child ignoring SIGTERM must be escalated to SIGKILL");
   assert.equal(isPidAlive(spawnedChild.pid), false, "reaped child PID must no longer exist");
   assert.equal(bridge.child, null);
-  assert.equal(bridge.readline, null);
+  assert.equal(bridge.stdoutReader, null);
   assert.equal(bridge.ready, false);
   assert.equal(bridge.starting, null);
   assert.equal(bridge.pending.size, 0);
@@ -258,7 +262,7 @@ test("CodexBridge cleans up child reference and listeners on spawn error without
   assert.equal(error.code, "not_installed");
   assert.equal(killCalls, 0);
   assert.equal(bridge.child, null);
-  assert.equal(bridge.readline, null);
+  assert.equal(bridge.stdoutReader, null);
   assert.equal(bridge.pending.size, 0);
   assert.equal(child.listenerCount("exit"), 0);
   assert.equal(child.listenerCount("error"), 0);

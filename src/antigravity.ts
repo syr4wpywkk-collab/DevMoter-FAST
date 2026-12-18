@@ -994,6 +994,6 @@ export function mountAntigravityChat(root: HTMLElement, options: AntigravityOpti
   window.addEventListener("devmoter:close-chat-history", closeHistory);
   resizeInput();
   renderModelPicker();
-  void refresh();
+  // The shell calls refresh when Antigravity becomes the active surface.
   return { refresh };
 }

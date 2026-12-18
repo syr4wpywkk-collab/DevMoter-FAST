@@ -560,7 +560,7 @@ test("CodexBridge tracks multiple concurrent approval requests by ID and respond
   assert.equal(bridge.isBusy(), true);
 
   // Respond out-of-order: req-102 first, then 101.
-  bridge.respondApproval("req-102", "decline");
+  await bridge.respondApproval("req-102", "decline");
   assert.equal(bridge.serverRequests.size, 1);
   assert.equal(bridge.isBusy(), true);
 
@@ -568,7 +568,7 @@ test("CodexBridge tracks multiple concurrent approval requests by ID and respond
   assert.throws(() => bridge.respondApproval("req-102", "accept"), /no longer pending/);
   assert.equal(bridge.serverRequests.size, 1);
 
-  bridge.respondApproval(101, "accept");
+  await bridge.respondApproval(101, "accept");
   assert.equal(bridge.serverRequests.size, 0);
   assert.equal(bridge.isBusy(), false);
 
