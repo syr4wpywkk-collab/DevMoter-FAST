@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, openSync, readSync, readlinkSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
 
 const BUILD_ID_PATTERN = /^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$/;
 const DIRTY_HASH_LENGTH = 16;
+const WORKTREE_FILE_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
 function git(args, cwd) {
   return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -21,21 +22,29 @@ function hashWorktreeFile(hash, cwd, path) {
   const fullPath = join(cwd, path);
   let stat;
   try {
-    stat = lstatSync(fullPath);
+    stat = lstatSync(fullPath, { bigint: true });
   } catch (error) {
     hash.update(`missing:${error.code || "unknown"}\0`);
     return;
   }
-  hash.update(`${stat.mode}:${stat.size}\0`);
   try {
-    if (stat.isSymbolicLink()) {
-      hash.update(readlinkSync(fullPath));
-    } else if (stat.isFile()) {
-      const fd = openSync(fullPath, "r");
+    if (!stat.isFile()) {
+      hash.update(`${stat.mode}:${stat.size}\0`);
+      if (stat.isSymbolicLink()) hash.update(readlinkSync(fullPath));
+    } else {
+      // Do not follow a replacement symlink or wait for a replacement pipe where supported.
+      const fd = openSync(fullPath, WORKTREE_FILE_FLAGS);
       try {
-        const buffer = Buffer.allocUnsafe(64 * 1024);
-        let bytes = 0;
-        while ((bytes = readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, bytes));
+        const opened = fstatSync(fd, { bigint: true });
+        if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+          hash.update("unreadable:changed\0");
+        } else {
+          // Hash the metadata and contents of the same opened regular file.
+          hash.update(`${opened.mode}:${opened.size}\0`);
+          const buffer = Buffer.allocUnsafe(64 * 1024);
+          let bytes = 0;
+          while ((bytes = readSync(fd, buffer, 0, buffer.length, null)) > 0) hash.update(buffer.subarray(0, bytes));
+        }
       } finally {
         closeSync(fd);
       }
