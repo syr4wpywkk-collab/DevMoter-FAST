@@ -9,15 +9,15 @@ const i18nCoreSource = await readFile(new URL("../src/i18n-core.mjs", import.met
 import { DICTIONARIES } from "../src/i18n-core.mjs";
 
 test("multi-API routes remain behind the v3 owner authentication gates", () => {
-  const auth = serverSource.indexOf("if (!basicAuthenticated && !ownerSession)");
+  const auth = serverSource.indexOf("if (!basicAuthenticated && !ownerSession && !ssoSession)");
   const origin = serverSource.indexOf("if (!requireSameOriginMutation(req, res, DEVMOTER_PUBLIC_ORIGIN)) return;", auth);
-  const passkey = serverSource.indexOf("PASSKEY_REQUIRED &&", origin);
+  const workspaceGate = serverSource.indexOf("const denied = checkWorkspaceAccess(level, req.method, url.pathname, ownerSession);", origin);
   const llm = serverSource.indexOf('url.pathname === "/api/llm/providers"');
 
   assert.ok(auth > 0);
   assert.ok(origin > auth);
-  assert.ok(passkey > origin);
-  assert.ok(llm > passkey);
+  assert.ok(workspaceGate > origin);
+  assert.ok(llm > workspaceGate);
   assert.match(serverSource, /claimOperation\(req, res, `\$\{req\.method\}:\$\{url\.pathname\}`\)/);
 });
 
@@ -31,7 +31,12 @@ test("API chat bounds history and invalidates stale completions on New Chat", ()
 
 test("API chat is mounted as a first-class v3 surface and chat content is excluded from i18n mutation", () => {
   assert.match(mainSource, /mountApiChat/);
-  assert.match(mainSource, /"opencode" \| "codex" \| "api" \| "deepseek" \| "devin" \| "qwen" \| "integrations"/);
+  const backends = mainSource.match(/^type Backend = ([^;]+);$/m);
+  assert.ok(backends, "Backend surface union must exist");
+  const exposed = new Set([...backends[1].matchAll(/"([^"]+)"/g)].map(match => match[1]));
+  for (const backend of ["opencode", "codex", "api", "antigravity", "deepseek", "devin", "qwen", "integrations"]) {
+    assert.ok(exposed.has(backend), `missing backend surface: ${backend}`);
+  }
   assert.doesNotMatch(i18nCoreSource, /MutationObserver/);
   assert.match(apiChatSource, /row\.className = `api-message \$\{message\.role\}`;/);
   assert.match(apiChatSource, /bubble\.textContent = message\.content;/);
