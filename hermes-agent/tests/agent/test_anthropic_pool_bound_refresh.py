@@ -22,10 +22,10 @@ from agent.credential_pool import CredentialPool, PooledCredential, load_pool
 from run_agent import AIAgent
 
 
-BOUND = "sk-ant-oat01-bound-account-test-only"
-OTHER = "sk-ant-oat01-other-account-test-only"
-CLI = "sk-ant-oat01-claude-code-login-test-only"
-RENEWED = "sk-ant-oat01-bound-account-renewed-test-only"
+BOUND = "cc-bound-pool-seat"
+OTHER = "cc-other-pool-seat"
+CLI = "cc-cli-external-seat"
+RENEWED = "cc-renewed-pool-seat"
 
 
 def _entry(entry_id: str, token: str, priority: int, **overrides) -> PooledCredential:
@@ -179,7 +179,7 @@ def test_unknown_binding_without_a_key_does_not_fall_back_to_the_cursor(pool, no
     agent._anthropic_client.close()
 
 
-@pytest.mark.parametrize("auth_type,token", [("api_key", "sk-ant-api03-test-only"), ("oauth", BOUND)])
+@pytest.mark.parametrize("auth_type,token", [("api_key", "static-pool-seat"), ("oauth", BOUND)])
 def test_unrefreshable_bound_entry_is_not_benched(pool, auth_type, token):
     entry = replace(pool.entries()[1], auth_type=auth_type, access_token=token, refresh_token=None, expires_at_ms=1)
     single = CredentialPool("anthropic", [entry])
