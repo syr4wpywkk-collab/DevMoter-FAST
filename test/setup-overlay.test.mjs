@@ -101,7 +101,7 @@ test("Home load does not open the system modal", () => {
 });
 
 test("chat surfaces do not auto-open setup", () => {
-  for (const surface of ["codex", "opencode", "api"]) {
+  for (const surface of ["codex", "opencode", "api", "antigravity"]) {
     const panel = panelHarness();
     panel.surface(surface);
     assert.equal(panel.pendingTimers(), 0, surface);

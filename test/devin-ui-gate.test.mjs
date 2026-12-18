@@ -51,7 +51,7 @@ async function bundleWithDevinEnabled(relPath) {
 test("Devin and DeepSeek are absent from all shared backend choices", () => {
   assert.equal(DEVIN_UI_ENABLED, false);
   assert.equal(DEEPSEEK_UI_ENABLED, false);
-  assert.deepEqual([...VISIBLE_CHAT_BACKENDS], ["codex", "opencode", "api"]);
+  assert.deepEqual([...VISIBLE_CHAT_BACKENDS], ["codex", "opencode", "api", "antigravity"]);
   for (const backend of ["devin", "deepseek"]) {
     assert.equal(isVisibleChatBackend(backend), false);
     assert.equal(normalizeVisibleBackend(backend), "opencode");

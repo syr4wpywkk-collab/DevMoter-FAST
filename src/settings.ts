@@ -233,6 +233,8 @@ export function mountSettingsPanel() {
   let page: SettingsPage = "root";
   let authStatus: Json = {};
   let diagnostics: Json = {};
+  let cliMode: Json | null = null;
+  let cliModeBusy = false;
   // #473: when /api/system/diagnostics last succeeded / failed, so stale health is never shown as current.
   const diagnosticsFetch: { fetchedAt: number | null; failedAt: number | null; loading: boolean; failure: FailureKind | null } = { fetchedAt: null, failedAt: null, loading: false, failure: null };
   let cliStatus: Json[] = [];
@@ -915,6 +917,61 @@ export function mountSettingsPanel() {
     return `<div class="devmoter-settings-note" data-diagnostics-host-guide="${escapeHtml(diagnosticsFetch.failure)}"><strong>${escapeHtml(view.label)}</strong><br>${escapeHtml(view.guide)}</div>`;
   }
 
+  function formatRssMb(bytes: unknown): string {
+    const n = Number(bytes);
+    if (!Number.isFinite(n) || n <= 0) return "";
+    return `${Math.round(n / (1024 * 1024))} MB`;
+  }
+
+  function formatIdleTimeoutLabel(ms: unknown): string {
+    const minutes = Math.max(1, Math.round(Number(ms || 300000) / 60000));
+    return t("settings.diagnostics.cliMemoryMinutes", { minutes: formatNumber(minutes) });
+  }
+
+  function cliMemorySection(): string {
+    const enabled = Boolean(cliMode?.enabled);
+    const idleMs = Number(cliMode?.idleTimeoutMs || 300000);
+    const processesObj = (cliMode?.processes && typeof cliMode.processes === "object") ? cliMode.processes : {};
+    const backends: Array<[string, Json]> = Object.entries(processesObj);
+    const totalRss = formatRssMb(cliMode?.totalRssBytes);
+    const presets = [60_000, 300_000, 900_000, 1_800_000];
+    const backendRows = backends.map(([name, item]) => {
+      const state = String(item?.state || "stopped");
+      const stateKey = state === "running"
+        ? "settings.diagnostics.cliMemoryStateRunning"
+        : state === "sleeping"
+          ? "settings.diagnostics.cliMemoryStateSleeping"
+          : state === "external"
+            ? "settings.diagnostics.cliMemoryStateExternal"
+            : state === "unavailable"
+              ? "settings.diagnostics.cliMemoryStateUnavailable"
+              : "settings.diagnostics.cliMemoryStateStopped";
+      const rss = formatRssMb(item?.rssBytes);
+      const detail = rss ? `${t(stateKey)} · ${rss}` : t(stateKey);
+      return `<div class="devmoter-settings-detail-row"><span>${escapeHtml(name)}</span><strong>${escapeHtml(detail)}</strong></div>`;
+    }).join("");
+
+    return `
+      <section class="devmoter-settings-section" data-cli-memory-section>
+        <h2>${escapeHtml(t("settings.diagnostics.cliMemoryHeading"))}</h2>
+        <div class="devmoter-settings-note">${escapeHtml(t("settings.diagnostics.cliMemoryHint"))}</div>
+        <div class="devmoter-settings-card devmoter-settings-detail-card">
+          <div class="devmoter-settings-detail-row"><span>${escapeHtml(t("settings.diagnostics.cliMemoryModeLabel"))}</span><strong data-cli-memory-mode>${escapeHtml(enabled ? t("settings.diagnostics.cliMemoryOn") : t("settings.diagnostics.cliMemoryOff"))}</strong></div>
+          <div class="devmoter-settings-detail-row"><span>${escapeHtml(t("settings.diagnostics.cliMemoryIdleLabel"))}</span><strong data-cli-memory-idle>${escapeHtml(formatIdleTimeoutLabel(idleMs))}</strong></div>
+          <div class="devmoter-settings-detail-row"><span>${escapeHtml(t("settings.diagnostics.cliMemoryProcessesLabel"))}</span><strong>${escapeHtml(t("settings.diagnostics.cliMemoryProcessesValue", { running: formatNumber(Number(cliMode?.runningCount ?? 0)), sleeping: formatNumber(Number(cliMode?.sleepingCount ?? 0)) }))}${totalRss ? ` · ${escapeHtml(totalRss)}` : ""}</strong></div>
+          ${backendRows}
+        </div>
+        <div class="devmoter-settings-actions">
+          <button type="button" data-action="cli-mode:toggle" ${cliModeBusy ? "disabled" : ""}>${escapeHtml(enabled ? t("settings.diagnostics.cliMemoryDisable") : t("settings.diagnostics.cliMemoryEnable"))}</button>
+          <button type="button" data-action="cli-mode:sleep" ${cliModeBusy ? "disabled" : ""}>${escapeHtml(t("settings.diagnostics.cliMemorySleepNow"))}</button>
+        </div>
+        <div class="devmoter-settings-actions">
+          ${presets.map(ms => `<button type="button" data-action="cli-mode:timeout:${ms}" ${cliModeBusy || idleMs === ms ? "disabled" : ""}>${escapeHtml(formatIdleTimeoutLabel(ms))}</button>`).join("")}
+        </div>
+      </section>
+    `;
+  }
+
   function renderDiagnostics() {
     setHeader(t("settings.root.diagnostics"), t("settings.diagnostics.subtitle"));
     const fetchState = describeHealthFetch(diagnosticsFetch);
@@ -951,6 +1008,7 @@ export function mountSettingsPanel() {
         <h2>${escapeHtml(t("settings.diagnostics.connectionsHeading"))}</h2>
         ${connectionRows()}
       </section>
+      ${cliMemorySection()}
       <section class="devmoter-settings-section">
         <h2>${escapeHtml(t("settings.diagnostics.cliHeading"))}</h2>
         <div class="devmoter-settings-card devmoter-settings-health">${cliRows()}</div>
@@ -1222,6 +1280,61 @@ export function mountSettingsPanel() {
           if (page === "diagnostics") renderDiagnostics();
           return;
         }
+        if (action === "cli-mode:toggle") {
+          cliModeBusy = true;
+          renderDiagnostics();
+          try {
+            const nextEnabled = !Boolean(cliMode?.enabled);
+            cliMode = await request("/api/system/cli-mode", {
+              method: "POST",
+              body: JSON.stringify({ enabled: nextEnabled })
+            }, true);
+            toast(nextEnabled ? t("settings.diagnostics.cliMemoryEnabledToast") : t("settings.diagnostics.cliMemoryDisabledToast"));
+          } catch (error) {
+            toast(errorMessage(error, t("common.error")));
+          } finally {
+            cliModeBusy = false;
+            if (page === "diagnostics") renderDiagnostics();
+          }
+          return;
+        }
+        if (action.startsWith("cli-mode:timeout:")) {
+          const idleTimeoutMs = Number(action.slice("cli-mode:timeout:".length));
+          if (!Number.isFinite(idleTimeoutMs)) return;
+          cliModeBusy = true;
+          renderDiagnostics();
+          try {
+            cliMode = await request("/api/system/cli-mode", {
+              method: "POST",
+              body: JSON.stringify({ idleTimeoutMs })
+            }, true);
+            toast(t("settings.diagnostics.cliMemoryTimeoutToast", { label: formatIdleTimeoutLabel(idleTimeoutMs) }));
+          } catch (error) {
+            toast(errorMessage(error, t("common.error")));
+          } finally {
+            cliModeBusy = false;
+            if (page === "diagnostics") renderDiagnostics();
+          }
+          return;
+        }
+        if (action === "cli-mode:sleep") {
+          cliModeBusy = true;
+          renderDiagnostics();
+          try {
+            const result = await request("/api/system/cli-mode/sleep", {
+              method: "POST",
+              body: "{}"
+            }, true);
+            if (result?.status) cliMode = result.status;
+            toast(t("settings.diagnostics.cliMemorySleptToast"));
+          } catch (error) {
+            toast(errorMessage(error, t("common.error")));
+          } finally {
+            cliModeBusy = false;
+            if (page === "diagnostics") renderDiagnostics();
+          }
+          return;
+        }
         if (action === "account:connect") {
           const provider = button.dataset.provider || "";
           try {
@@ -1487,7 +1600,12 @@ export function mountSettingsPanel() {
   async function refreshDiagnostics() {
     diagnosticsFetch.loading = true;
     try {
-      diagnostics = await request("/api/system/diagnostics", { headers: { "x-devmoter-client-origin": window.location.origin } });
+      const [diag, mode] = await Promise.all([
+        request("/api/system/diagnostics", { headers: { "x-devmoter-client-origin": window.location.origin } }),
+        request("/api/system/cli-mode").catch(() => null)
+      ]);
+      diagnostics = diag;
+      if (mode) cliMode = mode;
       diagnosticsFetch.fetchedAt = Date.now();
       diagnosticsFetch.failure = null;
     } catch (error) {

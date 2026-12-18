@@ -135,7 +135,7 @@ test("every response class carries baseline security headers", async () => {
     assertBaseline(login, "login page");
     assert.match(login.headers.get("content-security-policy"), /script-src 'self'/);
 
-    const malformed = await fetch(`${origin}/api/terminal/sessions/%E0%A4%A`, { headers: { authorization } });
+    const malformed = await fetch(`${origin}/api/projects/%E0%A4%A`, { headers: { authorization } });
     assert.equal(malformed.status, 400);
     assert.deepEqual(await malformed.json(), { error: "Malformed request path" });
     assertBaseline(malformed, "malformed path");

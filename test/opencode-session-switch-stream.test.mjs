@@ -61,8 +61,8 @@ async function harness(t) {
   };
   window.clearTimeout = id => timers.delete(id);
   window.localStorage.setItem("opencode-pocket-opencode-session", sessionA.id);
-  window.EventSource = class {
-    constructor() { source = this; }
+  window.EventSource = class extends window.EventTarget {
+    constructor() { super(); source = this; }
     close() {}
   };
   window.fetch = (input, init = {}) => {

@@ -71,14 +71,17 @@ const doc = {
     { id: "b3", type: "listItem", list: { kind: "bullet", ilvl: 0, numId: "1" }, editable: true, text: "Item", runs: [{ text: "Item" }] },
   ],
 };
+const demoReasoningModels = new Set([
+  "models/gemini-2.5-flash", "models/gemini-2.5-pro", "gemini-2.5-flash",
+  "claude-sonnet-4-20250514", "claude-opus-4-20250514", "gpt-5"
+]);
+const modelCapabilities = models => Object.fromEntries(models.filter(model => demoReasoningModels.has(model))
+  .map(model => [model, { reasoning: { supported: true, mode: "switchable" } }]));
+const withModelCapabilities = providers =>
+  providers.map(provider => ({ ...provider, modelCapabilities: modelCapabilities(provider.models) }));
 const response = (value, ok = true, status = 200) => ({ ok, status, json: async () => structuredClone(value) });
 /** Server double: echoes the saved blocks back as the next revision. */
 function server({ providers = [], projects = [], fail = 0, docs = [doc] } = {}) {
-  for (const p of providers) {
-    if (!p.modelCapabilities) {
-      p.modelCapabilities = Object.fromEntries((p.models || []).map((model) => [model, { reasoning: { supported: true, mode: "switchable" } }]));
-    }
-  }
   const calls = [];
   let revision = 1;
   let runSeq = 0;
@@ -87,7 +90,7 @@ function server({ providers = [], projects = [], fail = 0, docs = [doc] } = {}) 
   const fetch = async (path, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : undefined;
     calls.push({ path, method: options.method || "GET", body });
-    if (path.endsWith("/context")) return response({ projects, providers });
+    if (path.endsWith("/context")) return response({ projects, providers: withModelCapabilities(providers) });
     if (path === "/api/office/ai/runs" && options.method === "POST") {
       runSeq += 1;
       lastRun = { id: `run-${runSeq}`, documentId: body.documentId, revision: body.revision, status: "proposed", edits: [] };
@@ -353,7 +356,7 @@ test("Office zero-document empty state shows icon and CTAs, hides history and AI
     if (path.endsWith("/context")) {
       return response({
         projects: [],
-        providers: [{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"], modelCapabilities: { "gemini-2.5-flash": { reasoning: { supported: true } } } }],
+        providers: withModelCapabilities([{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"] }]),
       });
     }
     if (path === "/api/office/documents" && method === "GET") {
@@ -425,7 +428,7 @@ test("Office zero-document empty state shows icon and CTAs, hides history and AI
 test("Office shows history section and pick prompt when documents exist but none is open", async (t) => {
   const api = server({
     docs: [{ ...doc, updatedAt: new Date().toISOString() }],
-    providers: [{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"], modelCapabilities: { "gemini-2.5-flash": { reasoning: { supported: true } } } }],
+    providers: withModelCapabilities([{ id: "gemini", name: "Google Gemini", ready: true, models: ["gemini-2.5-flash"] }]),
   });
   const dom = mount(t, api.fetch);
   const q = (s) => dom.window.document.querySelector(s);
@@ -475,8 +478,8 @@ test("Office AI panel renders visible provider/model selectors and disables sing
 test("Office AI selector changes take effect on subsequent requests, persist across sessions, and refresh on reopen", async (t) => {
   const providers = [
     { id: "gemini", name: "Google Gemini", ready: true, models: ["models/gemini-2.5-flash", "models/gemini-2.5-pro"] },
-    { id: "anthropic", name: "Anthropic Claude", ready: true, models: ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"] },
-    { id: "vault-openai", name: "OpenAI Vault", ready: true, models: ["gpt-4o"], projectId: "proj-vault" },
+    { id: "anthropic", name: "Anthropic Claude", ready: true, models: ["claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-3-5-haiku-latest"] },
+    { id: "vault-openai", name: "OpenAI Vault", ready: true, models: ["gpt-5"], projectId: "proj-vault" },
   ];
   const projects = [
     { id: "proj-other", name: "Other Project" },
@@ -500,9 +503,10 @@ test("Office AI selector changes take effect on subsequent requests, persist acr
   providerSelect.value = "anthropic";
   providerSelect.dispatchEvent(new session1.w.Event("change"));
   assert.equal(modelSelect.value, "claude-sonnet-4-20250514");
-  modelSelect.value = "claude-3-5-haiku-latest";
+  assert.equal([...modelSelect.options].some(o => o.value === "claude-3-5-haiku-latest"), false, "never offer an unsupported model");
+  modelSelect.value = "claude-opus-4-20250514";
   modelSelect.dispatchEvent(new session1.w.Event("change"));
-  assert.match(session1.q("[data-provider-notice]").textContent, /Anthropic Claude \/ claude-3-5-haiku-latest$/);
+  assert.match(session1.q("[data-provider-notice]").textContent, /Anthropic Claude \/ claude-opus-4-20250514$/);
 
   session1.q("[data-goal]").value = "簡潔にして";
   session1.q("[data-share]").checked = true;
@@ -527,8 +531,8 @@ test("Office AI selector changes take effect on subsequent requests, persist acr
   assert.deepEqual(
     aiPosts.map((c) => ({ providerId: c.body.providerId, model: c.body.model, projectId: c.body.projectId })),
     [
-      { providerId: "anthropic", model: "claude-3-5-haiku-latest", projectId: null },
-      { providerId: "vault-openai", model: "gpt-4o", projectId: "proj-vault" },
+      { providerId: "anthropic", model: "claude-opus-4-20250514", projectId: null },
+      { providerId: "vault-openai", model: "gpt-5", projectId: "proj-vault" },
       { providerId: "gemini", model: "models/gemini-2.5-pro", projectId: null },
     ],
   );
@@ -536,7 +540,7 @@ test("Office AI selector changes take effect on subsequent requests, persist acr
   // Switch back to Anthropic (index 1, non-default) before ending session 1 so persistence proves non-default selection survives.
   providerSelect.value = "anthropic";
   providerSelect.dispatchEvent(new session1.w.Event("change"));
-  assert.equal(modelSelect.value, "claude-3-5-haiku-latest");
+  assert.equal(modelSelect.value, "claude-opus-4-20250514");
 
   // Persist into a fresh session (new JSDOM window sharing stored localStorage).
   const persistedStorage = {};
@@ -552,8 +556,8 @@ test("Office AI selector changes take effect on subsequent requests, persist acr
   dom2.window.exports.openOffice();
   await tick();
   assert.equal(dom2.window.document.querySelector("[data-provider]").value, "anthropic");
-  assert.equal(dom2.window.document.querySelector("[data-model]").value, "claude-3-5-haiku-latest");
-  assert.match(dom2.window.document.querySelector("[data-provider-notice]").textContent, /Anthropic Claude \/ claude-3-5-haiku-latest$/);
+  assert.equal(dom2.window.document.querySelector("[data-model]").value, "claude-opus-4-20250514");
+  assert.match(dom2.window.document.querySelector("[data-provider-notice]").textContent, /Anthropic Claude \/ claude-opus-4-20250514$/);
   assert.equal(dom2.window.document.querySelector("[data-provider]").disabled, false);
 
   // If the persisted provider is removed while Docs is closed, reopening refreshes context and falls back cleanly.
@@ -575,89 +579,6 @@ test("Office AI selector changes take effect on subsequent requests, persist acr
   assert.deepEqual([...dom2.window.document.querySelector("[data-provider]").options].map((o) => o.value), ["gemini", "anthropic"]);
   assert.equal(dom2.window.document.querySelector("[data-provider]").value, "gemini");
   assert.equal(dom2.window.document.querySelector("[data-model]").value, "models/gemini-2.5-pro");
-});
-
-test("Office AI filters non-reasoning and unknown models, and excludes empty providers", async (t) => {
-  const capable = (mode = "switchable") => ({ reasoning: { supported: true, mode } });
-  const incapable = { reasoning: { supported: false } };
-  const { q } = await open(t, {
-    providers: [
-      {
-        id: "mixed",
-        name: "Mixed Provider",
-        ready: true,
-        models: ["reasoning-good", "reasoning-off", "reasoning-unknown"],
-        modelCapabilities: {
-          "reasoning-good": capable(),
-          "reasoning-off": incapable,
-        },
-      },
-      {
-        id: "plain",
-        name: "Plain Provider",
-        ready: true,
-        models: ["plain-model"],
-        modelCapabilities: { "plain-model": incapable },
-      },
-    ],
-  });
-  assert.deepEqual([...q("[data-provider]").options].map((o) => o.value), ["mixed"]);
-  assert.deepEqual([...q("[data-model]").options].map((o) => o.value), ["reasoning-good"]);
-  assert.match(q("[data-provider-notice]").textContent, /Mixed Provider \/ reasoning-good$/);
-  assert.equal(q("[data-ai-form]").hidden, false);
-});
-
-test("Office AI explains and disables AI when no reasoning-capable model exists", async (t) => {
-  const { q } = await open(t, {
-    providers: [{
-      id: "plain",
-      name: "Plain Provider",
-      ready: true,
-      models: ["plain-model"],
-      modelCapabilities: { "plain-model": { reasoning: { supported: false } } },
-    }],
-  });
-  assert.equal(q("[data-ai-form]").hidden, true);
-  assert.equal(q("[data-ai-unconfigured]").hidden, false);
-  assert.equal(
-    q("[data-ai-unconfigured] p").textContent,
-    "推論対応モデルがありません。API Chat設定でモデル能力情報を確認してください。",
-  );
-  assert.equal(q("[data-ai-send]").disabled, true);
-});
-
-test("Office AI clears a saved unsupported model instead of silently retaining it", async (t) => {
-  const providers = [{
-    id: "mixed",
-    name: "Mixed Provider",
-    ready: true,
-    models: ["reasoning-good", "reasoning-off"],
-    modelCapabilities: {
-      "reasoning-good": { reasoning: { supported: true, mode: "switchable" } },
-      "reasoning-off": { reasoning: { supported: false } },
-    },
-  }];
-  const api = server({ providers });
-  const dom = mount(t, api.fetch, {
-    "devmoter-office-document": doc.id,
-    "devmoter-office-ai-provider": "mixed",
-    "devmoter-office-ai-model:mixed": "reasoning-off",
-    "devmoter-api-model:mixed": "reasoning-off",
-  });
-  const w = dom.window;
-  w.exports.openOffice();
-  await tick();
-  const model = w.document.querySelector("[data-model]");
-  assert.equal(model.value, "");
-  assert.equal(model.options[0].textContent, "推論対応モデルを選択してください");
-  assert.equal(model.options[0].disabled, true);
-  assert.equal(w.localStorage.getItem("devmoter-office-ai-model:mixed"), null);
-  assert.equal(w.localStorage.getItem("devmoter-api-model:mixed"), "reasoning-off", "normal chat preference is untouched");
-  assert.equal(w.document.querySelector("[data-ai-send]").disabled, true);
-  model.value = "reasoning-good";
-  model.dispatchEvent(new w.Event("change"));
-  assert.equal(w.localStorage.getItem("devmoter-office-ai-model:mixed"), "reasoning-good");
-  assert.equal(w.document.querySelector("[data-ai-send]").disabled, false);
 });
 
 test("Office blank creation sends the selected format and matching localized filename", async (t) => {

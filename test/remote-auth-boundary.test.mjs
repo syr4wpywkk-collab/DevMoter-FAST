@@ -9,7 +9,7 @@ test("webhook and explicit login endpoints are routed before the owner auth boun
   const login = source.indexOf("LOGIN_ASSETS.has(url.pathname)", serverStart);
   const publicStatic = source.indexOf("PUBLIC_STATIC_PATHS.has(url.pathname)", serverStart);
   const publicAuth = source.indexOf('url.pathname.startsWith("/api/auth/")', serverStart);
-  const auth = source.indexOf("if (!basicAuthenticated && !ownerSession)", serverStart);
+  const auth = source.indexOf("if (!basicAuthenticated && !ownerSession && !ssoSession)", serverStart);
   const origin = source.indexOf("requireSameOriginMutation(req, res, DEVMOTER_PUBLIC_ORIGIN)", auth);
   const passkey = source.indexOf("await passkeyRoute(req, res, url)", auth);
   const control = source.indexOf("await controlRoute(req, res, url)", serverStart);
@@ -49,7 +49,7 @@ test("control-plane task execution explicitly reuses backend context", async () 
 test("passkey registration and control APIs stay behind owner auth and same-origin mutation checks", async () => {
   const source = await readFile(new URL("../server.mjs", import.meta.url), "utf8");
   const serverStart = source.indexOf("const server = http.createServer");
-  const auth = source.indexOf("if (!basicAuthenticated && !ownerSession)", serverStart);
+  const auth = source.indexOf("if (!basicAuthenticated && !ownerSession && !ssoSession)", serverStart);
   const origin = source.indexOf("requireSameOriginMutation(req, res, DEVMOTER_PUBLIC_ORIGIN)", auth);
   const passkey = source.indexOf("await passkeyRoute(req, res, url)", auth);
   const control = source.indexOf("await controlRoute(req, res, url)", serverStart);

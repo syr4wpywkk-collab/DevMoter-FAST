@@ -23,12 +23,12 @@ function validHost(value) {
 }
 
 function publicSession(session) {
-  const { id, ownerId, host, identity, provider, assurance, createdAt, lastUsedAt, expiresAt } = session;
-  return structuredClone({ id, ownerId, host, identity, provider, assurance, createdAt, lastUsedAt, expiresAt });
+  const { id, ownerId, host, identity, provider, assurance, passkeyAt, createdAt, lastUsedAt, expiresAt } = session;
+  return structuredClone({ id, ownerId, host, identity, provider, assurance, passkeyAt, createdAt, lastUsedAt, expiresAt });
 }
 
 function normalizeSession(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["id", "tokenHash", "ownerId", "host", "identity", "provider", "assurance", "createdAt", "lastUsedAt", "expiresAt"].includes(key))) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["id", "tokenHash", "ownerId", "host", "identity", "provider", "assurance", "passkeyAt", "createdAt", "lastUsedAt", "expiresAt"].includes(key))) return null;
   if (!value.identity || typeof value.identity !== "object" || Array.isArray(value.identity) || Object.entries(value.identity).some(([key, field]) => !IDENTITY_FIELDS.includes(key) || typeof field !== "string" || field.length > 2048)) return null;
   if (!value.identity.provider || !value.identity.subject || value.provider !== value.identity.provider) return null;
   const session = {
@@ -39,6 +39,7 @@ function normalizeSession(value) {
     identity: value.identity,
     provider: String(value.provider || value.identity?.provider || ""),
     assurance: value.assurance == null ? null : String(value.assurance),
+    passkeyAt: Number.isSafeInteger(value.passkeyAt) ? value.passkeyAt : undefined,
     createdAt: Number(value.createdAt),
     lastUsedAt: Number(value.lastUsedAt),
     expiresAt: Number(value.expiresAt)
@@ -70,7 +71,7 @@ function ownedByCurrentUser(info) {
 }
 
 export class OwnerSessionStore {
-  constructor({ configDir, ttlMs = DEFAULT_TTL_MS, maxSessions = MAX_SESSIONS, now = Date.now } = {}) {
+  constructor({ configDir, ttlMs = DEFAULT_TTL_MS, maxSessions = MAX_SESSIONS, now = Date.now, onRemoved = async () => {}, onRemovalFailure = () => {} } = {}) {
     if (!configDir) throw new Error("configDir is required.");
     const ttl = Number(ttlMs);
     if (!Number.isFinite(ttl) || ttl < 60_000 || ttl > MAX_TTL_MS) throw new Error("Session TTL must be between one minute and 90 days.");
@@ -81,6 +82,8 @@ export class OwnerSessionStore {
     this.ttlMs = ttl;
     this.maxSessions = maximum;
     this.now = now;
+    this.onRemoved = onRemoved;
+    this.onRemovalFailure = onRemovalFailure;
     this.state = null;
     this.readyPromise = null;
   }
@@ -150,6 +153,8 @@ export class OwnerSessionStore {
       // revocation immediately without turning every authentication check into a write.
       const state = await this.readState();
       const sessions = state.sessions;
+      // Compare identities, not bearer hashes: step-up is not a removal.
+      const before = new Map(sessions.map(s => [s.id, publicSession(s)]));
       const now = this.now();
       let dirty = false;
       for (let index = sessions.length - 1; index >= 0; index -= 1) {
@@ -164,10 +169,19 @@ export class OwnerSessionStore {
       });
       if (alwaysPersist || dirty) await this.persist(sessions);
       this.state = { version: VERSION, sessions };
-      return result;
+      const live = new Set(sessions.map(s => s.id));
+      const removed = [...before.values()].filter(s => !live.has(s.id));
+      return { result, removed };
     });
     mutationsByPath.set(this.file, task.catch(() => {}));
-    return task;
+    const { result, removed } = await task;
+    // Post-commit, outside the file mutation queue: a callback may read the registry.
+    // Do not report a durable deletion as failed because parent cleanup failed.
+    if (removed.length) {
+      try { await this.onRemoved(removed); }
+      catch { try { this.onRemovalFailure(removed.map(s => s.id)); } catch {} }
+    }
+    return result;
   }
 
   async mutate(fn) {
@@ -210,6 +224,36 @@ export class OwnerSessionStore {
         markDirty();
       }
       return publicSession(session);
+    });
+  }
+
+  /** Atomically remove the host-bound bearer and return only public metadata. */
+  async revokeSession(token, host) {
+    if (!token) return null;
+    const tokenHash = digest(token), normalizedHost = validHost(host);
+    return this.transact((sessions, { markDirty }) => {
+      const index = sessions.findIndex(s => s.tokenHash === tokenHash && s.host === normalizedHost);
+      if (index < 0) return null;
+      const [removed] = sessions.splice(index, 1);
+      markDirty();
+      return publicSession(removed);
+    });
+  }
+
+  /** Step-up rotates the bearer without extending or detaching its parent. */
+  async rotateHomePasskey(token, host, expectedId) {
+    if (!token || !expectedId) return null;
+    const tokenHash = digest(token), normalizedHost = validHost(host);
+    const next = randomBytes(32).toString("base64url");
+    return this.transact((sessions, { now, markDirty }) => {
+      const session = sessions.find(s => s.tokenHash === tokenHash && s.id === expectedId && s.host === normalizedHost);
+      if (!session || session.provider !== "devmoter" || !["home-mfa", "home-passkey"].includes(session.assurance)) return null;
+      session.tokenHash = digest(next);
+      session.assurance = "home-passkey";
+      session.passkeyAt = now;
+      session.lastUsedAt = now;
+      markDirty();
+      return { token: next, session: publicSession(session) };
     });
   }
 

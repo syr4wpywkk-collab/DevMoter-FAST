@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { PassThrough } from "node:stream";
 import { CodexBridge } from "../server/codex-bridge.mjs";
 import { assertCliReady, cliLaunchErrorFromSpawn } from "../server/cli-launch.mjs";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, {
@@ -111,10 +112,11 @@ test("server answers Codex RPC with 503 not_installed (not 502) when codex is ab
     });
     const baseUrl = `http://127.0.0.1:${port}`;
     const authorization = `Basic ${Buffer.from(`devmoter:${authPassword}`).toString("base64")}`;
+    const ownerCookie = await createLocalFixtureOwnerCookie(home, baseUrl);
 
     const rpc = await fetch(`${baseUrl}/api/codex/rpc`, {
       method: "POST",
-      headers: { authorization, origin: baseUrl, "content-type": "application/json", "x-pocket-operation-id": "codex-missing-rpc" },
+      headers: { authorization, cookie: ownerCookie, origin: baseUrl, "content-type": "application/json", "x-pocket-operation-id": "codex-missing-rpc" },
       body: JSON.stringify({ method: "thread/list", params: {} })
     });
     assert.equal(rpc.status, 503);

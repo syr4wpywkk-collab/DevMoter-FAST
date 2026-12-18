@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+MemoryAccounting=yes
 WorkingDirectory=@WORKDIR@
 ExecStart=/usr/bin/env bash @WORKDIR@/scripts/systemd-entrypoint.sh
 Restart=on-failure

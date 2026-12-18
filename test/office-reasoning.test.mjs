@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  createMultiApiStore,
   normalizeModelCapabilities,
   publicMultiApiProviders,
   reasoningCapabilityFor,
@@ -66,4 +70,23 @@ test("normal chat provider metadata and reasoning modes are unchanged for unknow
   assert.deepEqual(provider.reasoningModes, ["auto"]);
   assert.equal(provider.modelCapabilities, undefined);
   assert.deepEqual(provider.models, ["unknown-chat-model"]);
+});
+
+
+test("Office preserves configured model capabilities across reload without exposing adapter request fields", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "fast-reasoning-models-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const filePath = join(dir, "providers.json");
+  const store = createMultiApiStore({ filePath, env: {} });
+  const custom = { reasoning: { supported: true, mode: "always", request: { enable_thinking: true } } };
+  await store.upsert({
+    id: "demo", name: "Demo", presetId: "custom", baseUrl: "https://example.invalid/v1", apiKey: "fixture",
+    models: ["demo-model"], modelCapabilities: { "demo-model": custom }
+  });
+  const reloaded = createMultiApiStore({ filePath, env: {} });
+  const [provider] = await reloaded.listResolved();
+  assert.deepEqual(reasoningCapabilityFor(provider, "demo-model"), custom);
+  const [visible] = publicMultiApiProviders([provider]);
+  assert.deepEqual(visible.modelCapabilities, { "demo-model": { reasoning: { supported: true, mode: "always" } } });
+  assert.equal(visible.apiKey, undefined);
 });
