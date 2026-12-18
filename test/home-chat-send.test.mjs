@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -34,9 +34,13 @@ test("denied tickets and blocked execution never claim or dispatch", async () =>
   const duplicate = await prepareDelegatedSend(input, { authorize: async () => "owner", checkExecution: async () => {}, claim: async () => false });
   assert.equal(duplicate.status, 409);
   assert.equal(duplicate.payload, undefined);
+  const unavailable = await prepareDelegatedSend(input, { authorize: async () => "owner", checkExecution: async () => {}, claim: async () => { throw new Error("ledger unavailable"); } });
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(unavailable.body, { error: "send-unavailable", outcome: "not-dispatched" });
+  assert.equal(unavailable.payload, undefined);
 });
 
-test("filesystem ledger survives new callers and concurrent duplicate attempts", async () => {
+test("filesystem ledger survives new callers and concurrent duplicate attempts", { skip: process.platform !== "linux" }, async () => {
   const root = await mkdtemp(join(tmpdir(), "devmoter-claims-"));
   try {
     const dir = join(root, "claims");
@@ -45,6 +49,16 @@ test("filesystem ledger survives new callers and concurrent duplicate attempts",
     assert.equal(await claimSend(dir, "owner", "thread-1", "request-1"), false);
     assert.equal(await claimSend(dir, "owner", "thread-2", "request-1"), true);
     assert.equal(await claimSend(dir, "different-owner", "thread-1", "request-1"), true);
+    assert.equal((await stat(dir)).mode & 0o077, 0);
+    const entries = await readdir(dir);
+    assert.equal(entries.length, 3);
+    for (const entry of entries) {
+      assert.match(entry, /^[0-9a-f]{64}$/);
+      const file = await stat(join(dir, entry));
+      assert.equal(file.isFile(), true);
+      assert.equal(file.mode & 0o077, 0);
+      assert.equal(file.size, 0);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -58,4 +72,15 @@ test("FAST sends only the action digest and its own service token to Security Ag
   } });
   assert.equal(await gate.redeemChatSend(input.ticket, input.threadId, input.requestId, digest), "owner");
   assert.equal(await gate.redeemChatSend(input.ticket, input.threadId, input.requestId, "invalid"), null);
+});
+
+test("unsupported ledger host refuses before dispatch", { skip: process.platform === "linux" }, async () => {
+  const prepared = await prepareDelegatedSend(input, {
+    authorize: async () => "fixture-owner",
+    checkExecution: async () => {},
+    claim: async () => claimSend("", "fixture-owner", "thread-1", "request-1")
+  });
+  assert.equal(prepared.status, 503);
+  assert.deepEqual(prepared.body, { error: "send-unavailable", outcome: "not-dispatched" });
+  assert.equal(prepared.payload, undefined);
 });
