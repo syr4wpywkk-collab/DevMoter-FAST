@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveBuildId } from "../scripts/build-id.mjs";
@@ -41,11 +43,11 @@ test("consecutive dirty tracked-file builds get distinct valid ids and cleaning 
   const file = join(module, "app.js");
   await writeFile(file, "export const value = 1;\n");
   const first = id(module);
-  assert.match(first, new RegExp(`^${sha.slice(0, 12)}-dirty-[0-9a-f]{16}$`));
+  assert.match(first, new RegExp(`^${sha.slice(0, 12)}-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$`));
 
   await writeFile(file, "export const value = 2;\n");
   const second = id(module);
-  assert.match(second, new RegExp(`^${sha.slice(0, 12)}-dirty-[0-9a-f]{16}$`));
+  assert.match(second, new RegExp(`^${sha.slice(0, 12)}-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$`));
   assert.notEqual(first, second);
   assert.notEqual(
     cacheName(stampServiceWorkerCache(workerSource, first)),
@@ -74,14 +76,50 @@ test("untracked symlinks hash their link text rather than the target contents", 
   const link = join(module, "Project notes");
   await symlink("../README.md", link);
   const original = id(module);
-  assert.match(original, /-dirty-[0-9a-f]{16}$/);
+  assert.match(original, /-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$/);
 
   await writeFile(join(root, "README.md"), "updated outside the module\n");
-  assert.equal(id(module), original);
+  if (original.includes("-dirty-run-")) assert.notEqual(id(module), original);
+  else assert.equal(id(module), original);
 
   await unlink(link);
   await symlink("../NOTES.md", link);
   assert.notEqual(id(module), original);
+});
+
+test("pinned Linux reads give the same content id on repeated builds", {
+  skip: !(process.platform === "linux" && ["x64", "arm64"].includes(process.arch) && fs.existsSync("/proc/self/fd"))
+}, async t => {
+  const { module } = await repository(t);
+  await writeFile(join(module, "test source.txt"), "ordinary fixture");
+  const first = id(module);
+  assert.match(first, /-dirty-[0-9a-f]{16}$/);
+  assert.equal(id(module), first);
+});
+
+test("an unavailable fingerprint gets fresh cache ids, not a fixed unreadable hash", async t => {
+  const { module, sha } = await repository(t);
+  await writeFile(join(module, "source.js"), "sample\n");
+  const originalOpen = fs.openSync;
+  const override = t.mock.method(fs, "openSync", function(path, ...args) {
+    if (typeof path === "string" && path.startsWith("/proc/self/fd/")) {
+      throw Object.assign(new Error("proc unavailable"), { code: "ENOENT" });
+    }
+    return originalOpen.call(fs, path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const first = id(module);
+    const second = id(module);
+    assert.match(first, new RegExp(`^${sha.slice(0, 12)}-dirty-run-[0-9a-f]{32}$`));
+    assert.notEqual(second, first);
+    assert.notEqual(cacheName(stampServiceWorkerCache(workerSource, first)), cacheName(stampServiceWorkerCache(workerSource, second)));
+    await unlink(join(module, "source.js"));
+    assert.equal(id(module), sha);
+  } finally {
+    override.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("staged and binary contents participate in the dirty build generation", async t => {
@@ -90,7 +128,7 @@ test("staged and binary contents participate in the dirty build generation", asy
   await writeFile(file, Buffer.from([0, 1, 2, 0, 255]));
   git(module, ["add", "blob.bin"]);
   const staged = id(module);
-  assert.match(staged, new RegExp(`^${sha.slice(0, 12)}-dirty-[0-9a-f]{16}$`));
+  assert.match(staged, new RegExp(`^${sha.slice(0, 12)}-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$`));
 
   await writeFile(file, Buffer.from([0, 1, 3, 0, 255]));
   const mixed = id(module);
@@ -106,13 +144,13 @@ test("staged-only state is part of the dirty fingerprint even when the worktree 
   git(module, ["add", "app.js"]);
   await writeFile(file, clean);
   const first = id(module);
-  assert.match(first, new RegExp(`^${sha.slice(0, 12)}-dirty-[0-9a-f]{16}$`));
+  assert.match(first, new RegExp(`^${sha.slice(0, 12)}-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$`));
 
   await writeFile(file, "export const value = 2;\n");
   git(module, ["add", "app.js"]);
   await writeFile(file, clean);
   const second = id(module);
-  assert.match(second, new RegExp(`^${sha.slice(0, 12)}-dirty-[0-9a-f]{16}$`));
+  assert.match(second, new RegExp(`^${sha.slice(0, 12)}-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$`));
   assert.notEqual(first, second);
 });
 
@@ -131,13 +169,13 @@ test("large dirty diffs do not overflow build-id resolution or freeze the cache 
 test("deleted files and scoped monorepo paths are represented honestly", async t => {
   const { root, module, sha } = await repository(t);
   await unlink(join(module, "app.js"));
-  assert.match(id(module), new RegExp(`^${sha.slice(0, 12)}-dirty-[0-9a-f]{16}$`));
+  assert.match(id(module), new RegExp(`^${sha.slice(0, 12)}-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$`));
 
   await writeFile(join(module, "app.js"), "export const value = 0;\n");
   assert.equal(id(module), sha);
   await writeFile(join(root, "README.md"), "outside the module\n");
   assert.equal(id(module), sha, "a module-scoped FAST build is not invalidated by an unrelated monorepo file");
-  assert.match(id(root), /-dirty-[0-9a-f]{16}$/, "a root-scoped build still observes that file");
+  assert.match(id(root), /-dirty-(?:[0-9a-f]{16}|run-[0-9a-f]{32})$/, "a root-scoped build still observes that file");
 });
 
 test("explicit build environment overrides retain their existing precedence", async t => {
