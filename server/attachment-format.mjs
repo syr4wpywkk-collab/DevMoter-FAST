@@ -226,11 +226,11 @@ function decodeValidUtf8Text(buffer) {
 }
 
 function detectActiveMarkup(text) {
-  const head = text.replace(/^\uFEFF/, "").trimStart().slice(0, 1024).toLowerCase();
-  if (/^<svg(?:\s|>|\/)/.test(head) || (/^<\?xml[\s\S]*?<svg(?:\s|>|\/)/.test(head))) {
+  const head = text.replace(/^\uFEFF/, "").trimStart().slice(0, 1024);
+  if (/^<svg(?:\s|>|\/)/i.test(head) || (/^<\?xml[\s\S]*?<svg(?:\s|>|\/)/i.test(head))) {
     return "image/svg+xml";
   }
-  if (/^(?:<!doctype\s+html\b|<html(?:\s|>)|<head(?:\s|>)|<body(?:\s|>)|<script(?:\s|>)|<iframe(?:\s|>)|<object(?:\s|>)|<embed(?:\s|>))/.test(head)) {
+  if (/^(?:<!doctype\s+html\b|<html(?:\s|>)|<head(?:\s|>)|<body(?:\s|>)|<script(?:\s|>)|<iframe(?:\s|>)|<object(?:\s|>)|<embed(?:\s|>))/i.test(head)) {
     return "text/html";
   }
   return null;
