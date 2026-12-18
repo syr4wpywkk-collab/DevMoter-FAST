@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-KEY = "sk-ant-api03-synthetic-test-key-0000"
+KEY = "fixture-seat-for-model-cooldown"
 MODEL_A = "claude-sonnet-4-5"
 MODEL_B = "claude-haiku-4-5"
 

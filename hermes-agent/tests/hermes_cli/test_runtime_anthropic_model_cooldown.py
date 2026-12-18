@@ -19,7 +19,7 @@ def home(tmp_path, monkeypatch):
     hermes_constants._default_hermes_root_memo = None  # type: ignore[attr-defined]
     (root / "auth.json").write_text(json.dumps({"version": 1, "credential_pool": {"anthropic": [
         {"id": seat, "label": seat, "auth_type": "api_key", "priority": i, "source": "manual",
-         "access_token": f"sk-ant-api03-synthetic-test-key-000{i}",
+         "access_token": f"fixture-cooldown-seat-{i}",
          "model_cooldowns": {"claude-opus-4-6": time.time() + 3 * 86400}}
         for i, seat in enumerate(("seat1", "seat2"))]}}))
     return root
