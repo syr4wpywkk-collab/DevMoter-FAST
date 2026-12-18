@@ -1957,7 +1957,7 @@ def test_normalize_error_context_redacts_api_keys():
 
     cases = [
         ("Invalid API key: sk-ant-abc123def456ghi789", "sk-ant-abc123def456ghi789"),
-        ("Authentication failed: sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef", "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"),
+        ("Authentication failed: sk-proj-ABCDEFGHEXAMPLEPQRSTUVWXYZabcdef", "sk-proj-ABCDEFGHEXAMPLEPQRSTUVWXYZabcdef"),
         ("Bad xai-key xai-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234", "xai-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"),
     ]
     for raw_msg, full_secret in cases:

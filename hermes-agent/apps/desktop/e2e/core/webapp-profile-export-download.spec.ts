@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test'
 
 import { webappLaunchLink, withWebapp, writeProviderHome } from './harness'
 
-const SYNTHETIC_SECRET = 'sk-proj-synthetic-e2e-secret-do-not-export-1234567890'
+const SYNTHETIC_SECRET = 'sk-proj-syexample-e2e-secret-do-not-export-1234567890'
 const ANALYST_SOUL = 'Focused analyst profile for browser archive export.\n'
 
 function parseTarGzMembers(gzBytes: Buffer): Map<string, Buffer> {
