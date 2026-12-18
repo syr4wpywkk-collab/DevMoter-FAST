@@ -19,6 +19,7 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     for await (const chunk of req) data += chunk;
     const payload = JSON.parse(data);
     firstRequestedModel = payload.model;
+    assert.equal(payload.reasoning_effort, undefined, "custom Office capabilities do not enable transport options");
     shared = JSON.parse(payload.messages.at(-1).content);
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
@@ -203,7 +204,7 @@ test("Office real HTTP: owner/origin gates, edits, provider adapter, download an
     protocol: "openai-compatible",
     apiKey: "dummy-office-local-key",
     models: ["office-model", "office-model-alt"],
-    modelCapabilities: { "office-model": { reasoning: { supported: true, mode: "always" } } },
+    modelCapabilities: { "office-model": { reasoning: { supported: true, mode: "switchable", effort: "high" } } },
   });
   assert.equal(response.status, 200);
   response = await request("/api/llm/providers", "POST", {

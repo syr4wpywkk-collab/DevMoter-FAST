@@ -501,7 +501,13 @@ const prepareToolsAiChat = async (payload, identity, options = {}) => {
       if (!capability?.supported) {
         throw Object.assign(new Error("Office AIでは推論対応モデルのみ利用できます。API Chat設定で能力情報を確認してください。"), { status: 400 });
       }
-      if (capability.mode === "switchable") reasoning = capability.effort || "high";
+      if (capability.mode === "switchable") {
+        const effort = capability.effort || "high";
+        // Custom metadata may qualify a model for Office, but must not add
+        // a provider transport mode that normal chat does not support.
+        const [catalogEntry] = publicMultiApiProviders([provider]);
+        if (catalogEntry?.reasoningModes.includes(effort)) reasoning = effort;
+      }
     }
     const context = { project, hostId: (await hostRuntime.info()).id, deviceId: identity.deviceId,
       backend: "tools-ai-read", permissions: ["project-read", "host-observation"],
