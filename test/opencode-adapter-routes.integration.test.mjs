@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -154,14 +155,19 @@ async function withDevMoter(routes, run) {
   const request = async (method, path, body, headers = {}) => {
     const response = await fetch(`http://127.0.0.1:${appPort}${path}`, {
       method,
-      headers: { authorization, origin: `http://127.0.0.1:${appPort}`, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+      headers: {
+        authorization, origin: `http://127.0.0.1:${appPort}`,
+        ...(!["GET", "HEAD"].includes(method) ? { "x-pocket-operation-id": randomUUID() } : {}),
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+        ...headers
+      },
       ...(body !== undefined ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(5000)
     });
     const text = await response.text();
     let payload = text;
     try { payload = JSON.parse(text); } catch {}
-    return { status: response.status, payload, text };
+    return { status: response.status, payload, text, cookies: response.headers.getSetCookie() };
   };
   try {
     await waitForReady(child);
@@ -287,9 +293,12 @@ test("OpenCode 2.x: queued follow-ups honor the recorded read-only agent", async
   await withDevMoter(routes, async ({ call, request, received }) => {
     const created = await call("POST", "/session", { agent: "plan" });
     assert.equal(created.status, 200, created.text);
+    const device = await request("POST", "/api/devices/bootstrap", { label: "localhost adapter fixture" });
+    assert.equal(device.status, 201, device.text);
+    assert.equal(device.cookies.length, 1);
     const queued = await request("POST", "/api/session-control/queue", {
       backend: "opencode", sessionId: "ses_1", text: "Summarize the current plan"
-    });
+    }, { cookie: device.cookies[0].split(";")[0] });
     assert.equal(queued.status, 201, queued.text);
 
     const deadline = Date.now() + 8000;

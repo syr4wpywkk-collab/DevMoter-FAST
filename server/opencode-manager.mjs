@@ -96,7 +96,7 @@ export class OpenCodeManager extends EventEmitter {
     } else {
       this.#clearIdleTimer();
       if (wasOnDemand && !this.child && !this.externalDetected && this.isLoopbackManagedTarget()) {
-        void this.ensureRunning().catch(() => {});
+        void this.ensureRunning({ leavingOnDemand: true }).catch(() => {});
       }
     }
   }
@@ -118,16 +118,19 @@ export class OpenCodeManager extends EventEmitter {
     }
   }
 
-  async ensureRunning() {
-    if (!this.onDemand && (!this.isLoopbackManagedTarget() || this.externalDetected)) {
-      return { started: false, managed: false };
-    }
+  async ensureRunning({ leavingOnDemand = false } = {}) {
     if (this.child && !this.child.killed && this.ready) {
       this.touchActivity();
       return { started: false, managed: true };
     }
     if (this.starting) {
       return this.starting;
+    }
+    // In always-on mode the launch script/external supervisor owns OpenCode.
+    // A request must never try to replace an unrecognised externally managed
+    // server just because its optional health metadata is missing.
+    if (!this.onDemand && (!leavingOnDemand || !this.isLoopbackManagedTarget() || this.externalDetected)) {
+      return { started: false, managed: false };
     }
 
     this.starting = this.#startInternal();

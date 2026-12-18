@@ -1153,6 +1153,8 @@ export const en = {
   "office.untitled.pptx": "Untitled.pptx",
   "office.untitled.pdf": "Untitled.pdf",
   "office.untitled.excel": "Untitled.xlsx",
+  "office.noReasoningModels": "No reasoning-capable models are available. Check model capability information in API Chat settings.",
+  "office.aiSelectReasoningModel": "Select a reasoning-capable model",
   "office.maxFileSize": "Please select a file of 12 MB or less.",
   "office.pdf.viewerAria": "PDF viewer",
   "office.pdf.opsAria": "PDF operations",

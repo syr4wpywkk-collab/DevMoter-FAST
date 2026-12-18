@@ -1153,6 +1153,8 @@ export const zhHans = {
   "office.untitled.pptx": "未命名演示文稿.pptx",
   "office.untitled.pdf": "未命名PDF.pdf",
   "office.untitled.excel": "未命名工作簿.xlsx",
+  "office.noReasoningModels": "没有可用的推理模型。请在 API Chat 设置中检查模型能力信息。",
+  "office.aiSelectReasoningModel": "请选择支持推理的模型",
   "office.maxFileSize": "请选择 12 MB 以下的文件。",
   "office.pdf.viewerAria": "PDF 查看器",
   "office.pdf.opsAria": "PDF 操作",
