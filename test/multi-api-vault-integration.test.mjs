@@ -8,6 +8,7 @@ import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const password = "integration-auth-password-1234";
@@ -58,10 +59,6 @@ test("API Chat resolves Vault-backed credentials only for the paired device and 
   const home = await mkdtemp(join(tmpdir(), "devmoter-multi-api-vault-"));
   const projectPath = join(home, "workspace");
   await mkdir(projectPath);
-  const port = await freePort();
-  const upstreamPort = await freePort();
-  const origin = `http://127.0.0.1:${port}`;
-  const upstreamOrigin = `http://127.0.0.1:${upstreamPort}`;
   let upstreamMode = "success";
   const seenAuthorization = [];
   const seenRequestBodies = [];
@@ -86,8 +83,11 @@ test("API Chat resolves Vault-backed credentials only for the paired device and 
     }
     res.writeHead(404).end(JSON.stringify({ error: "not found" }));
   });
-  upstream.listen(upstreamPort, "127.0.0.1");
+  upstream.listen(0, "127.0.0.1");
   await once(upstream, "listening");
+  const upstreamOrigin = `http://127.0.0.1:${upstream.address().port}`;
+  const port = await freePort();
+  const origin = `http://127.0.0.1:${port}`;
 
   const child = spawn(process.execPath, ["server.mjs"], {
     cwd: repoRoot,
@@ -162,7 +162,12 @@ test("API Chat resolves Vault-backed credentials only for the paired device and 
   });
   assert.equal(lockedMigration.response.status, 409);
   const passphrase = "a correct and sufficiently long vault passphrase";
-  const initialize = await json("/api/secrets/initialize", { cookie: deviceCookie, method: "POST", body: { passphrase } });
+  const deniedInitialize = await json("/api/secrets/initialize", { cookie: deviceCookie, method: "POST", body: { passphrase } });
+  assert.equal(deniedInitialize.response.status, 403);
+  assert.equal(deniedInitialize.payload.error, "mfa-required");
+  const ownerCookie = await createLocalFixtureOwnerCookie(home, origin);
+  const elevatedCookie = `${deviceCookie}; ${ownerCookie}`;
+  const initialize = await json("/api/secrets/initialize", { cookie: elevatedCookie, method: "POST", body: { passphrase } });
   assert.equal(initialize.response.status, 200);
   const wrongProjectMigration = await json("/api/llm/providers/legacy-openai/migrate-to-vault", { cookie: deviceCookie, method: "POST", body: { projectId: "not-a-project", confirm: true }
   });
@@ -185,12 +190,12 @@ test("API Chat resolves Vault-backed credentials only for the paired device and 
   assert.equal(migratedFile.includes(legacyKey), false);
   assert.equal(migratedFile.includes('"apiKey"'), false);
   assert.equal(migratedFile.includes(migratedLegacy.payload.provider.secretRef), true);
-  const vaultMetadata = await json("/api/secrets", { cookie: deviceCookie });
+  const vaultMetadata = await json("/api/secrets", { cookie: elevatedCookie });
   const migratedMetadata = vaultMetadata.payload.secrets.find(item => item.reference === migratedLegacy.payload.provider.secretRef);
   assert.ok(migratedMetadata);
   assert.deepEqual(migratedMetadata.projectIds, [projectId]);
 
-  const setSecret = await json("/api/secrets", { cookie: deviceCookie, method: "PUT",
+  const setSecret = await json("/api/secrets", { cookie: elevatedCookie, method: "PUT",
     body: { provider: "openai", name: "main", value: secretValue, projectIds: [projectId] }
   });
   assert.equal(setSecret.response.status, 200);

@@ -7,6 +7,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createLocalFixtureOwnerCookie } from "./helpers/local-owner-session.mjs";
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const password = "integration-auth-password-1234";
@@ -113,9 +114,18 @@ test("Secret Vault HTTP API requires trusted devices and never returns secret va
   const projectId = (await projectResponse.json()).projects[0].id;
   const passphrase = "correct horse battery staple for DevMoter Vault";
 
+  const missingMfa = await fetch(endpoint("/initialize"), {
+    method: "POST",
+    headers: mutation(deviceCookie, "vault-initialize-without-mfa"),
+    body: JSON.stringify({ passphrase }),
+  });
+  assert.equal(missingMfa.status, 403);
+  assert.equal((await missingMfa.json()).error, "mfa-required");
+  const ownerCookie = await createLocalFixtureOwnerCookie(home, origin);
+  const elevatedCookie = `${deviceCookie}; ${ownerCookie}`;
   const initialized = await fetch(endpoint("/initialize"), {
     method: "POST",
-    headers: mutation(deviceCookie, "vault-initialize"),
+    headers: mutation(elevatedCookie, "vault-initialize"),
     body: JSON.stringify({ passphrase })
   });
   assert.equal(initialized.status, 200);
@@ -124,7 +134,7 @@ test("Secret Vault HTTP API requires trusted devices and never returns secret va
   const value = "sk-test-never-return-this-value";
   const saved = await fetch(endpoint(""), {
     method: "PUT",
-    headers: mutation(deviceCookie, "vault-set"),
+    headers: mutation(elevatedCookie, "vault-set"),
     body: JSON.stringify({
       provider: "openai",
       name: "integration",
@@ -140,14 +150,14 @@ test("Secret Vault HTTP API requires trusted devices and never returns secret va
 
   const overwriteWithoutConfirmation = await fetch(endpoint(""), {
     method: "PUT",
-    headers: mutation(deviceCookie, "vault-overwrite-without-confirmation"),
+    headers: mutation(elevatedCookie, "vault-overwrite-without-confirmation"),
     body: JSON.stringify({
       provider: "openai", name: "integration", value: "replacement-value", projectIds: [projectId]
     })
   });
   assert.equal(overwriteWithoutConfirmation.status, 409);
 
-  const listed = await fetch(endpoint(""), { headers: { authorization, cookie: deviceCookie } });
+  const listed = await fetch(endpoint(""), { headers: { authorization, cookie: elevatedCookie } });
   assert.equal(listed.status, 200);
   const listedPayload = await listed.json();
   assert.equal(listedPayload.secrets[0].projectIds[0], projectId);
@@ -155,14 +165,14 @@ test("Secret Vault HTTP API requires trusted devices and never returns secret va
 
   const unbound = await fetch(endpoint(""), {
     method: "PUT",
-    headers: mutation(deviceCookie, "vault-set-unbound"),
+    headers: mutation(elevatedCookie, "vault-set-unbound"),
     body: JSON.stringify({ provider: "openai", name: "unbound", value, projectIds: [] })
   });
   assert.equal(unbound.status, 400);
 
   const publicResolve = await fetch(endpoint("/resolve"), {
     method: "POST",
-    headers: mutation(deviceCookie, "vault-no-resolve"),
+    headers: mutation(elevatedCookie, "vault-no-resolve"),
     body: JSON.stringify({ reference: "secret://openai/integration", projectId, provider: "openai" })
   });
   assert.equal(publicResolve.status, 404);
@@ -172,12 +182,12 @@ test("Secret Vault HTTP API requires trusted devices and never returns secret va
 
   const deleteWithoutConfirmation = await fetch(endpoint("/openai/integration"), {
     method: "DELETE",
-    headers: mutation(deviceCookie, "vault-delete-without-confirmation")
+    headers: mutation(elevatedCookie, "vault-delete-without-confirmation")
   });
   assert.equal(deleteWithoutConfirmation.status, 400);
   const deleted = await fetch(endpoint("/openai/integration"), {
     method: "DELETE",
-    headers: mutation(deviceCookie, "vault-delete-confirmed"),
+    headers: mutation(elevatedCookie, "vault-delete-confirmed"),
     body: JSON.stringify({ confirmReference: "secret://openai/integration" })
   });
   assert.equal(deleted.status, 200);

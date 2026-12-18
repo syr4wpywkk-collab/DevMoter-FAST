@@ -60,7 +60,9 @@ test("/api/browser requires owner auth, a trusted device, exact Origin and opt-i
   const { origin, stop } = await startServer({ DEVMOTER_BROWSER_AUTOMATION: "" });
   try {
     assert.equal((await fetch(`${origin}/api/browser`)).status, 401);
-    assert.equal((await fetch(`${origin}/api/browser`, { headers: { authorization } })).status, 401);
+    const unpaired = await fetch(`${origin}/api/browser`, { headers: { authorization } });
+    assert.equal(unpaired.status, 403);
+    assert.equal((await unpaired.json()).error, "device-required");
 
     const bootstrap = await fetch(`${origin}/api/devices/bootstrap`, {
       method: "POST",
@@ -113,7 +115,9 @@ test("/api/browser requires owner auth, a trusted device, exact Origin and opt-i
       method: "DELETE", headers: { authorization, cookie, origin, "x-pocket-operation-id": "browser-device-revoke" }
     });
     assert.equal(revoke.status, 200);
-    assert.equal((await fetch(`${origin}/api/browser`, { headers: { authorization, cookie } })).status, 401);
+    const revoked = await fetch(`${origin}/api/browser`, { headers: { authorization, cookie } });
+    assert.equal(revoked.status, 403);
+    assert.equal((await revoked.json()).error, "device-required");
   } finally {
     await stop();
   }
@@ -131,7 +135,9 @@ test("/api/browser/agent is reached by agent tokens only, never by owner auth or
     const fromBrowser = await fetch(agentPath, { headers: { authorization: "Bearer dmba_" + "a".repeat(64), origin } });
     assert.equal(fromBrowser.status, 403);
     assert.equal((await fromBrowser.json()).code, "agent_not_local");
-    assert.equal((await fetch(origin + "/api/browser/agent-tokens", { headers: { authorization } })).status, 401, "listing tokens needs a trusted device");
+    const unpaired = await fetch(origin + "/api/browser/agent-tokens", { headers: { authorization } });
+    assert.equal(unpaired.status, 403, "listing tokens needs a trusted device");
+    assert.equal((await unpaired.json()).error, "device-required");
     const bootstrap = await fetch(`${origin}/api/devices/bootstrap`, {
       method: "POST",
       headers: { authorization, origin, "content-type": "application/json", "x-pocket-operation-id": "agent-token-device" },
