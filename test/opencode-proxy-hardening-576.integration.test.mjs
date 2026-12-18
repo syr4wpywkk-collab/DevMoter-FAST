@@ -389,9 +389,18 @@ rl.on("line", line => {
     const ocEventObj = JSON.parse(ocEventsText.trim().replace(/^data: /, ""));
     assert.equal(ocEventObj.properties.delta, "upstream token [REDACTED] and [REDACTED]");
 
+    // The mock Codex metadata endpoints require a registered test device.
+    const paired = await fetch(`${baseUrl}/api/devices/bootstrap`, {
+      method: "POST",
+      headers: { ...baseHeaders, "content-type": "application/json", "x-pocket-operation-id": "proxy-test-device-576" },
+      body: JSON.stringify({ label: "Mock metadata client" })
+    });
+    assert.equal(paired.status, 201);
+    const deviceCookie = (paired.headers.get("set-cookie") || "").split(";", 1)[0];
+    assert.match(deviceCookie, /^devmoter_device=/);
     const codexAbort = new AbortController();
     const codexEventsRes = await fetch(`${baseUrl}/api/codex/events`, {
-      headers: { ...baseHeaders, accept: "text/event-stream" },
+      headers: { ...baseHeaders, cookie: deviceCookie, accept: "text/event-stream" },
       signal: codexAbort.signal
     });
     assert.equal(codexEventsRes.status, 200);
@@ -412,7 +421,7 @@ rl.on("line", line => {
     await readUntil(text => text.includes("event: ready\n"));
     const rpcRes = await fetch(`${baseUrl}/api/codex/rpc`, {
       method: "POST",
-      headers: { ...baseHeaders, "content-type": "application/json", "x-pocket-operation-id": "codex-list-576" },
+      headers: { ...baseHeaders, cookie: deviceCookie, "content-type": "application/json", "x-pocket-operation-id": "codex-list-576" },
       body: JSON.stringify({ method: "thread/list", params: {} }),
       signal: AbortSignal.timeout(4000)
     });
