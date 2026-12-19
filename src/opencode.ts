@@ -2470,11 +2470,17 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         : null;
     const modelToSend = selectedModel || confirmedSessionModel;
 
+    const modelKey =
+      typeof modelToSend === "string"
+        ? modelToSend
+        : modelToSend
+          ? `${modelToSend.providerID}/${modelToSend.modelID ?? ""}`
+          : "";
     const sendOpId = pendingPromptOperation.resolve({
       sessionId: sessionID,
       text: promptText,
       agent: selectedAgent,
-      model: modelToSend || ""
+      model: modelKey
     });
 
     try {
