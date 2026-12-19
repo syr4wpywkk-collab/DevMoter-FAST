@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import {
   buildEffectivePolicy,
+  loadBaseDeny,
+  loadProfiles,
   resolveMode,
 } from "../src/policy/policy.js";
 import { generateDevinConfig } from "../src/policy/config-gen.js";
@@ -137,4 +139,66 @@ test("config-gen preserves other keys and unions deny", async () => {
   assert.ok(written.permissions.allow.includes("Read(src/**)"));
   assert.ok(!written.permissions.allow.includes("Read(.env)"));
   assert.deepEqual(written.permissions.ask, ["Exec(git push)"]);
+});
+
+test("config-gen keeps policy guards when user config is missing", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "harness-cfg-missing-"));
+  const missingUserConfig = path.join(dir, "does-not-exist.json");
+  const policy = buildEffectivePolicy({
+    mode: "smart",
+    base: { allow: [], deny: ["Read(.env*)", "Write(.env*)"], ask: [] },
+    profile: {
+      allow: ["Read(.env)", "Read(src/**)"],
+      deny: [],
+      ask: ["Exec(git push)"],
+    },
+  });
+  const dest = path.join(dir, "out", "config.json");
+  await generateDevinConfig({
+    policy,
+    destPath: dest,
+    userConfigPath: missingUserConfig,
+  });
+  const written = JSON.parse(await readFile(dest, "utf8"));
+  assert.deepEqual(written.permissions.deny, ["Read(.env*)", "Write(.env*)"]);
+  assert.deepEqual(written.permissions.allow, ["Read(src/**)"]);
+  assert.deepEqual(written.permissions.ask, ["Exec(git push)"]);
+  const fileStat = await stat(dest);
+  assert.equal(fileStat.mode & 0o777, 0o600);
+});
+
+test("config-gen keeps policy guards when user config is invalid JSON", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "harness-cfg-bad-"));
+  const badUserConfig = path.join(dir, "user-config.json");
+  await writeFile(badUserConfig, "{not valid json", "utf8");
+  const policy = buildEffectivePolicy({
+    mode: "smart",
+    base: { allow: [], deny: ["Read(.env*)"], ask: [] },
+    profile: {
+      allow: ["Read(.env)", "Read(docs/**)"],
+      deny: ["Exec(rm -rf)"],
+      ask: [],
+    },
+  });
+  const dest = path.join(dir, "out", "config.json");
+  await generateDevinConfig({
+    policy,
+    destPath: dest,
+    userConfigPath: badUserConfig,
+  });
+  const written = JSON.parse(await readFile(dest, "utf8"));
+  assert.deepEqual(written.permissions.deny, ["Read(.env*)", "Exec(rm -rf)"]);
+  assert.deepEqual(written.permissions.allow, ["Read(docs/**)"]);
+});
+
+test("loadBaseDeny and loadProfiles fail loudly on missing or corrupt config", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "harness-policy-fail-"));
+  const missing = path.join(dir, "missing.json");
+  const corrupt = path.join(dir, "corrupt.json");
+  await writeFile(corrupt, "{broken", "utf8");
+
+  await assert.rejects(() => loadBaseDeny(missing));
+  await assert.rejects(() => loadBaseDeny(corrupt));
+  await assert.rejects(() => loadProfiles(missing));
+  await assert.rejects(() => loadProfiles(corrupt));
 });

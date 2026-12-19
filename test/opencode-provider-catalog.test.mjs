@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildOpenCodeProviderCatalog, filterOpenCodePickerModels, normalizeOpenCodeProviderCatalog, openCodePickerWindow, validateSelectedOpenCodeModel } from "../src/opencode-provider-catalog.mjs";
+import { buildOpenCodeProviderCatalog, filterOpenCodePickerModels, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, validateSelectedOpenCodeModel } from "../src/opencode-provider-catalog.mjs";
 
 test("OpenCode provider catalog normalizes canonical provider metadata", () => {
   const payload = {
@@ -209,4 +209,27 @@ test("OpenCode revalidates saved model on catalog refresh and session switch", a
   assert.match(source, /const result = validateSelectedOpenCodeModel\(selectedModel,/);
   assert.match(source, /localStorage\.removeItem\("opencode-pocket-model"\)/);
   assert.ok((source.match(/revalidateSelectedModel\(\);/g) || []).length >= 2);
+});
+
+test("openCodeModelImageInputStatus classifies image input capability and blocks unsupported/unknown sends", async () => {
+  assert.equal(openCodeModelImageInputStatus({ tools: true, input: ["text", "image", "pdf"] }), "supported");
+  assert.equal(openCodeModelImageInputStatus({ input: ["text"] }), "unsupported");
+  assert.equal(openCodeModelImageInputStatus({ input: { text: true, image: true } }), "supported");
+  assert.equal(openCodeModelImageInputStatus({ input: { text: true, image: false } }), "unsupported");
+  assert.equal(openCodeModelImageInputStatus({ image: true }), "supported");
+  assert.equal(openCodeModelImageInputStatus({ image: false }), "unsupported");
+  assert.equal(openCodeModelImageInputStatus({ input: [] }), "unknown");
+  assert.equal(openCodeModelImageInputStatus(null), "unknown");
+  assert.equal(openCodeModelImageInputStatus(undefined), "unknown");
+  assert.equal(openCodeModelImageInputStatus({}), "unknown");
+
+  const source = await readFile(new URL("../src/opencode.ts", import.meta.url), "utf8");
+  const start = source.indexOf("pendingAttachments.some(item => item.kind === \"image\")");
+  assert.ok(start > 0, "send flow should gate image attachments on model capabilities");
+  const gate = source.slice(start, start + 900);
+  assert.match(gate, /openCodeModelImageInputStatus\(model\?\.capabilities\)/);
+  assert.match(gate, /if \(imageStatus !== "supported"\)/);
+  assert.match(gate, /showToast\(/);
+  assert.match(gate, /return;/);
+  assert.doesNotMatch(gate, /selectedModel\s*=/);
 });
