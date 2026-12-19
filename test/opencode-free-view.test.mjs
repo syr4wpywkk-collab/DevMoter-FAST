@@ -75,3 +75,24 @@ test("deprecated rows stay hidden until opened", () => {
   assert.equal(flattenOpenCodePickerRows(result, { free: true }).filter(row => row.kind === "model").length, 1);
   assert.equal(flattenOpenCodePickerRows(result, { free: true, deprecatedOpen: true }).filter(row => row.kind === "model").length, 2);
 });
+
+test("Free view prioritizes selectable free models ahead of disabled, unavailable, and needs-key models", () => {
+  const providers = [{
+    id: "mixed",
+    name: "Mixed",
+    models: {
+      needsKey: { name: "A Needs Key", cost: { input: 0, output: 0 }, available: false, requiresKey: ["MIXED_KEY"] },
+      offline: { name: "B Offline", cost: { input: 0, output: 0 }, available: false },
+      disabled: { name: "C Disabled", cost: { input: 0, output: 0 }, available: true, enabled: false },
+      ready: { name: "D Ready", cost: { input: 0, output: 0 }, available: true, enabled: true }
+    }
+  }];
+  const result = filterOpenCodePickerModels(providers, { free: true, connected: ["mixed"] });
+  assert.deepEqual(result.active.map(row => row.model.id), ["ready", "disabled", "offline", "needsKey"]);
+
+  const rows = flattenOpenCodePickerRows(result, { free: true });
+  assert.deepEqual(
+    rows.filter(row => row.kind === "group").map(row => [row.name, row.count]),
+    [["使える", 1], ["利用不可", 2], ["キーが必要", 1]]
+  );
+});
