@@ -62,7 +62,11 @@ try {
         }, draft);
         preparingAttachment = true;
         await page.locator("#ocxFileInput").setInputFiles({ name: "synthetic-private.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic-attachment-content") });
-        await page.waitForFunction(() => document.querySelector("#ocxAttachmentStrip")?.textContent.includes("synthetic-private.txt"));
+        await page.waitForFunction(() => {
+          const chip = [...document.querySelectorAll("#ocxAttachmentStrip .ocx-attachment-chip")]
+            .find(node => node.textContent?.includes("synthetic-private.txt"));
+          return chip?.getAttribute("data-status") === "succeeded";
+        });
         preparingAttachment = false;
         // Vite injects a client even with hmr/ws disabled. Its one known startup
         // attempt is denied and retained, never silently excluded from the audit.
