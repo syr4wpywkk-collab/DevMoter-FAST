@@ -334,8 +334,7 @@ Issue、互換性報告、ドキュメント改善、Pull Requestを歓迎しま
 | パス | ライセンス |
 |---|---|
 | 下の各フォルダー以外すべて | [PolyForm Strict 1.0.0](./LICENSE) |
-| `base/`（DevMoter Base） | [PolyForm Strict 1.0.0](./base/LICENSE) |
-| `base/engines/<名前>/` | 各エンジンの上流ライセンス（PostgreSQL License、SQLite はパブリックドメイン、DuckDB は MIT、Valkey は BSD-3-Clause）。[`base/engines/UPSTREAM.md`](./base/engines/UPSTREAM.md) を参照 |
+| DevMoter Base（個別インストール） | FASTには同梱しません。Baseの配布元のライセンスを参照してください。 |
 | `math-engine/`（DevMoter Calc Engine） | 独占的ライセンス（All rights reserved）。[`math-engine/LICENSE`](./math-engine/LICENSE) を参照 |
 | `vendor/<名前>/`、`deepseek-harness-mobile/` | そのフォルダー内のライセンスファイル |
 

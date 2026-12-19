@@ -29,9 +29,9 @@ GitHub sign-in uses the OAuth Device Flow, so it needs only a public Client ID (
 
 ### Sign-in history in DevMoter Base
 
-DevMoter can keep a sign-in history in [DevMoter Base](../base/README.md) and show it under **Account > Sign-in history**, with the failed and locked attempts of the last 24 hours. The recovery password stays in the local file, so recovery still works when Base is down; history writes are best effort and never block sign-in.
+DevMoter can keep a sign-in history in a separately installed, compatible DevMoter Base service and show it under **Account > Sign-in history**, with the failed and locked attempts of the last 24 hours. The recovery password stays in the local file, so recovery still works when Base is down; history writes are best effort and never block sign-in.
 
-1. Start DevMoter Base on a loopback port other than DevMoter's (its sample config also uses 8787), with an SQLite database such as `app`, and create an API key (`npm run keys -- create devmoter-fast` in `base/`).
+1. Install DevMoter Base separately and follow that installation's setup instructions. Start it on a loopback port different from FAST's, with an SQLite database such as `app`, and create an API key using Base's own key-management command. No Base checkout or repository credentials are required to build or start FAST.
 2. Set `DEVMOTER_BASE_URL=http://127.0.0.1:<base port>`, `DEVMOTER_BASE_API_KEY=<key>` and optionally `DEVMOTER_BASE_DATABASE` (default `app`) in the private environment file, then restart.
 
 DevMoter creates the `devmoter_auth_events` table itself. Each row holds only the time, the method (`local`, `github`, `microsoft`, `passkey`, `paired-device`), the outcome (`success`, `failure`, `locked`) and whether the request came from this PC; no usernames, passwords, tokens or IP addresses. Successful sign-ins are recorded for every method; failures only for local recovery (PC-only) and passkey checks, with remote failures capped at 20 rows per minute, so remote callers cannot flood the history or push out the PC's lockouts. An invalid `DEVMOTER_BASE_URL` turns the history off with one log line instead of stopping the server. Lockout decisions are still made in memory by the server.

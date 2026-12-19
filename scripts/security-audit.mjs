@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { basename } from "node:path";
 import { findSecrets, isBinary, isCredentialFreeNpmrc, isSensitivePath } from "./secret-scan.mjs";
 import { findCiEnforcementGaps } from "./ci-required-checks.mjs";
+import { findEmbeddedBasePaths } from "./check-product-boundaries.mjs";
 
 const failures = [];
 const passes = [];
@@ -169,21 +170,10 @@ try {
   failures.push("git ls-files could not enumerate tracked files");
 }
 
-// base/engines/<name>/ hold upstream database sources (with their own test keys
-// and certificates) that base's `npm run upstream:verify` proves byte-identical
-// to the pinned upstream commits, and Base CI runs it whenever base/ changes.
-const baseManifest = JSON.parse(await text("base/engines/manifest.json"));
-const vendoredPrefixes = baseManifest.engines.map(pin => "base/" + pin.directory + "/");
-const baseCiWorkflow = await text(".github/workflows/base-ci.yml");
-check(vendoredPrefixes.length > 0 && vendoredPrefixes.every(prefix => /^base\/engines\/[a-z0-9-]+\/$/.test(prefix)),
-  "vendored engine trees are pinned in base/engines/manifest.json");
-check(/^\s+(?:- )?run: npm run upstream:verify\b/m.test(baseCiWorkflow),
-  "Base CI verifies the vendored engine trees against upstream");
-const isVendored = path => vendoredPrefixes.some(prefix => path.startsWith(prefix));
-const vendoredCount = tracked.filter(isVendored).length;
-tracked = tracked.filter(path => !isVendored(path));
-passes.push(vendoredCount + " vendored upstream engine files are left to upstream:verify");
+// Base is a separately installed service. Do not retain or exempt its embedded source tree.
+check(findEmbeddedBasePaths(tracked).length === 0, "FAST contains no tracked Base implementation");
 
+// Every tracked FAST file remains subject to the existing secret-scan policy.
 const suspiciousTrackedPaths = [];
 for (const path of tracked.filter(isSensitivePath)) {
   if (!isCredentialFreeNpmrc(path, await readFile(path, "utf8").catch(() => ""))) suspiciousTrackedPaths.push(path);
