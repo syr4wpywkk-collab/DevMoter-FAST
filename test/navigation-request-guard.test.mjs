@@ -32,7 +32,7 @@ test("static GET allowlist covers root, Vite, source and dependency imports only
     ["Vite client", req({ url: `${opts.origin}/@vite/client`, resourceType: "script" }), true],
     ["Vite env", req({ url: `${opts.origin}/node_modules/vite/dist/client/env.mjs`, resourceType: "script" }), true],
     ["extensionless control center", req({ url: `${opts.origin}/src/control-center`, resourceType: "script" }), true],
-    ["known xterm CSS", req({ url: `${opts.origin}/node_modules/@xterm/xterm/css/xterm.css`, resourceType: "script" }), true],
+    ["removed xterm CSS", req({ url: `${opts.origin}/node_modules/@xterm/xterm/css/xterm.css`, resourceType: "script" }), false],
     ["TypeScript source", req({ url: `${opts.origin}/src/main.tsx`, resourceType: "script" }), true],
     ["Vite dependency", req({ url: `${opts.origin}/node_modules/.vite/deps/react.js`, resourceType: "script" }), true],
     ["missing resource type", req({ url: `${opts.origin}/src/main.ts` }), false],

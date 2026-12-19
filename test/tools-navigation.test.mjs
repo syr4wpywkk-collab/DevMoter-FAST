@@ -10,7 +10,7 @@ await vite.close();
 function makeDom() {
   const dom = new JSDOM(`<!doctype html><body>
     <button class="dm-tools-launcher">tools</button>
-    <div class="dm-tools-tabs"><button>Terminal</button><button>Safety</button><button>Project Index</button></div>
+    <div class="dm-tools-tabs"><button>Safety</button><button>Project Index</button></div>
     <button class="pocket-git-trigger">git</button><button id="wfLaunch">review</button>
     <button id="devmoterAgentLauncher">agents</button><button class="sc-fab">sessions</button>
     <button class="adv-fab">advanced</button>
@@ -34,7 +34,7 @@ function mount(dom, calls) {
   globalThis.CustomEvent = dom.window.CustomEvent;
   globalThis.HTMLElement = dom.window.HTMLElement;
   const on = (selector, callback) => dom.window.document.querySelector(selector)?.addEventListener("click", callback);
-  on(".dm-tools-launcher", () => calls.push("terminal-launcher"));
+  on(".dm-tools-launcher", () => calls.push("tools-launcher"));
   [...dom.window.document.querySelectorAll(".dm-tools-tabs button")].forEach((button, index) => {
     button.addEventListener("click", () => calls.push(`tool-tab-${index}`));
   });
@@ -74,9 +74,9 @@ test("Tools sidebar holds only Tools AI; registered apps still launch through th
     assert.equal(doc.querySelector(removed), null, removed);
   }
   const launch = id => dom.window.dispatchEvent(new dom.window.CustomEvent("devmoter:launch-app", { detail: { id } }));
-  for (const id of ["mission-control", "terminal", "git", "review", "agents", "sessions", "automation", "projects", "developer-workflows"]) launch(id);
+  for (const id of ["mission-control", "git", "review", "agents", "sessions", "automation", "projects", "developer-workflows"]) launch(id);
   await tick(dom);
-  for (const action of ["mission-control", "terminal-launcher", "tool-tab-0", "git", "review", "agents", "sessions", "remote-automation", "backend-codex", "projects-nav", "workflows-nav"]) {
+  for (const action of ["mission-control", "git", "review", "agents", "sessions", "remote-automation", "backend-codex", "projects-nav", "workflows-nav"]) {
     assert.ok(calls.includes(action), `missing route ${action}`);
   }
 

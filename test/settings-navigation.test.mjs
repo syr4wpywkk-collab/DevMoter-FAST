@@ -86,15 +86,15 @@ test("A-3: every Settings row either stays (chevron), leaves (arrow-out) or acts
     }
     // Rows that used to be the only mobile entry points stay reachable.
     const targets = rows.map(row => row.dataset.action).filter(action => action.startsWith("open:"));
-    for (const target of ["sessions", "review", "agents", "passkeys", "hosts", "automation", "terminal", "index", "safety", "files"]) {
+    for (const target of ["sessions", "review", "agents", "passkeys", "hosts", "automation", "index", "safety", "files"]) {
       assert.ok(targets.includes(`open:${target}`), `open:${target} is still reachable`);
     }
     const launched = [];
     window.addEventListener("devmoter:launch-app", event => launched.push(event.detail.id));
-    window.document.querySelector('[data-action="open:terminal"]').click();
+    window.document.querySelector('[data-action="open:sessions"]').click();
     assert.equal(isOpen(), false, "leaving rows close Settings first");
     await settle();
-    assert.deepEqual(launched, ["terminal"], "then open the same launcher the app uses");
+    assert.deepEqual(launched, ["sessions"], "then open the same launcher the app uses");
 
     open("root");
     await settle();

@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { DICTIONARIES } from "../src/i18n-core.mjs";
 
 const EXPECTED_APPS = [
-  "office", "chat", "antigravity", "projects", "mission-control", "knowledge", "prompts", "terminal", "git", "review", "agents",
+  "chat", "antigravity", "projects", "mission-control", "knowledge", "prompts", "git", "review", "agents",
   "sessions", "browser", "automation", "developer-workflows"
 ];
 
@@ -58,7 +58,8 @@ test("Shell launches are fixed allowlisted behavior", async () => {
       DICTIONARIES["zh-Hans"]["shell.appUnregistered"] &&
       DICTIONARIES["zh-Hant"]["shell.appUnregistered"]
   );
-  assert.ok(shell.includes('case "terminal": openToolsTab("terminal")'));
+  assert.ok(!shell.includes('case "terminal":'), "terminal moved to a standalone product");
+  assert.ok(!shell.includes('case "office":'), "office moved to a standalone product");
   assert.ok(shell.includes('case "git": clickExisting(".pocket-git-trigger")'));
   assert.ok(shell.includes('case "review": clickExisting("#wfLaunch")'));
   assert.ok(!shell.includes('terminal: () =>'));
@@ -75,7 +76,7 @@ test("Home delegates all available App launches to the fixed shell allowlist", a
   assert.ok(main.includes('new CustomEvent("devmoter:launch-app", { detail: { id } })'));
   assert.ok(shell.includes('window.addEventListener("devmoter:launch-app"'));
   for (const launched of [
-    'case "chat":', 'case "antigravity":', 'case "projects":', 'case "mission-control":', 'case "terminal":', 'case "git":',
+    'case "chat":', 'case "antigravity":', 'case "projects":', 'case "mission-control":', 'case "git":',
     'case "review":', 'case "agents":', 'case "sessions":',
     'case "automation":', 'case "developer-workflows":'
   ]) assert.ok(shell.includes(launched), launched);

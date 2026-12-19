@@ -76,7 +76,6 @@ test("Project index drafts and delayed A responses stay scoped while switching t
       { id: "project-a", name: "Alpha", path: "/work/alpha" },
       { id: "project-b", name: "Beta", path: "/work/beta" }
     ] });
-    if (url === "/api/terminal/sessions") return response({ sessions: [] });
     if (url === "/api/projects/project-a/index/status") {
       statusACalls++;
       return statusACalls === 1 ? statusA.promise : response({ ready: true, files: 4, indexedBytes: 4096, exclude: [".a-default"] });
@@ -115,7 +114,7 @@ test("Project index drafts and delayed A responses stay scoped while switching t
   await settle();
   assert.equal(projectSelect.value, "project-b");
   assert.equal(excludeInput.value, ".b-default", "B should receive its status excludes while its draft is untouched");
-  assert.match(indexPanel.querySelector(".dm-terminal-status").textContent, /22 files/);
+  assert.match(indexPanel.querySelector(".dm-tools-status").textContent, /22 files/);
 
   const results = indexPanel.querySelector(".dm-tools-list");
   assert.equal(results.children.length, 0, "switching projects clears A's in-flight results");
@@ -125,7 +124,7 @@ test("Project index drafts and delayed A responses stay scoped while switching t
   mapA.resolve(response({ error: "Alpha map became unavailable" }, 503));
   await settle();
   assert.equal(excludeInput.value, ".b-default");
-  assert.match(indexPanel.querySelector(".dm-terminal-status").textContent, /22 files/);
+  assert.match(indexPanel.querySelector(".dm-tools-status").textContent, /22 files/);
   assert.equal(results.children.length, 0, "late A map and search responses must not repopulate B's result list");
   assert.doesNotMatch(indexPanel.textContent, /alpha-old|Stale Alpha status failure|Alpha map became unavailable/);
 
@@ -134,7 +133,7 @@ test("Project index drafts and delayed A responses stay scoped while switching t
   await settle();
   assert.equal(excludeInput.value, "private-alpha, generated-alpha");
   assert.equal(queryInput.value, "alpha draft");
-  assert.match(indexPanel.querySelector(".dm-terminal-status").textContent, /4 files/);
+  assert.match(indexPanel.querySelector(".dm-tools-status").textContent, /4 files/);
 });
 
 test("Safety keeps the command draft, ignores stale permission loads, and preserves failed revoke for retry", async t => {
@@ -153,7 +152,6 @@ test("Safety keeps the command draft, ignores stale permission loads, and preser
     const method = init.method || "GET";
     requests.push({ url, method, init });
     if (url === "/api/projects") return response({ projects: [{ id: "project-a", name: "Alpha", path: "/work/alpha" }] });
-    if (url === "/api/terminal/sessions") return response({ sessions: [] });
     if (url.endsWith("/index/status")) return response({ ready: false });
     if (url === "/api/safety/command-scan") return response({ command: "rm -rf ./build", dangerous: true, risk: "high", reasons: ["Recursive delete"], note: "Inspect carefully." });
     if (url === "/api/safety/permissions" && method === "GET") {
@@ -175,7 +173,7 @@ test("Safety keeps the command draft, ignores stale permission loads, and preser
   await settle();
 
   const safetyTab = window.document.querySelector("#dm-tools-safety-tab");
-  safetyTab.click();
+  assert.equal(safetyTab.getAttribute("aria-selected"), "true", "Safety is the default Tools tab");
   await settle();
   const safetyPanel = window.document.querySelector("#dm-tools-safety-panel");
   const command = safetyPanel.querySelector("textarea");

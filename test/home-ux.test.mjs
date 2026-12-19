@@ -54,7 +54,7 @@ test("Home copy describes a development workspace without generic AI slogans", a
   mountHomeSurface(root, { onLaunchApp() {}, onPreviewApp() {} });
   assert.equal(root.querySelector("h1")?.textContent, "Workspace");
   assert.equal(root.querySelector("#dm-home-apps-title")?.textContent, "Tools");
-  assert.equal(root.querySelector("[data-home-app-count]")?.textContent, "15 apps");
+  assert.equal(root.querySelector("[data-home-app-count]")?.textContent, "13 apps");
   assert.match(root.textContent, /Developer Workflows|Knowledge|Browser/);
   assert.doesNotMatch(root.textContent, /開発ワークフロー|ナレッジ|ブラウザー/);
   assert.doesNotMatch(root.textContent, /building with AI|local AI workspace/i);
@@ -99,7 +99,7 @@ test("MAR-111: five accessible Home quick actions reuse the safe App Registry la
     onLaunchApp: id => launched.push(id),
     onPreviewApp: (id, message) => previews.push({ id, message })
   });
-  const ids = ["chat", "projects", "terminal", "review", "sessions"];
+  const ids = ["chat", "projects", "agents", "review", "sessions"];
   const buttons = [...root.querySelectorAll("[data-home-quick-action]")];
   assert.deepEqual(buttons.map(button => button.dataset.homeQuickAction), ids);
   for (const button of buttons) {
@@ -112,7 +112,7 @@ test("MAR-111: five accessible Home quick actions reuse the safe App Registry la
   assert.deepEqual(launched, ids);
   assert.deepEqual(previews, []);
   assert.deepEqual([...root.querySelectorAll(".dm-home-recent-card")].map(button => button.dataset.homeRecentApp),
-    ["sessions", "review", "terminal"]);
+    ["sessions", "review", "agents"]);
   dom.window.close();
 });
 
@@ -146,22 +146,22 @@ test("#459: only available apps can be saved as favorites and they are restored 
   assert.equal(gitToggle.getAttribute("aria-pressed"), "false");
   assert.equal(gitToggle.getAttribute("aria-label"), "Add Git to favorites");
   gitToggle.click();
-  root.querySelector('[data-home-favorite-toggle="terminal"]').click();
+  root.querySelector('[data-home-favorite-toggle="agents"]').click();
   assert.equal(gitToggle.getAttribute("aria-pressed"), "true");
   assert.equal(gitToggle.getAttribute("aria-label"), "Remove Git from favorites");
-  assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["git", "terminal"]);
+  assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["git", "agents"]);
   assert.deepEqual(launched, [], "pinning never launches the app");
 
   ({ root, launched } = mountHomeAt(mountHomeSurface, dom)); // reload
   assert.equal(root.querySelector("[data-home-favorites-section]").hidden, false);
-  assert.deepEqual(favoriteIds(root), ["git", "terminal"]);
+  assert.deepEqual(favoriteIds(root), ["git", "agents"]);
   assert.equal(root.querySelector('[data-home-favorite-toggle="git"]').getAttribute("aria-pressed"), "true");
   root.querySelector('[data-home-favorite-app="git"]').click();
   assert.deepEqual(launched, ["git"], "favorites reuse the registry launcher");
 
   root.querySelector('[data-home-favorite-remove="git"]').click();
-  assert.deepEqual(favoriteIds(root), ["terminal"]);
-  assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["terminal"]);
+  assert.deepEqual(favoriteIds(root), ["agents"]);
+  assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["agents"]);
   dom.window.close();
 });
 
@@ -173,17 +173,17 @@ test("#459/#460: invalid stored favorites are ignored without breaking Home", as
     storage.setItem(FAVORITES_KEY, bad);
     const { root } = mountHomeAt(mountHomeSurface, dom);
     assert.deepEqual(favoriteIds(root), [], bad);
-    assert.equal(root.querySelectorAll("[data-home-app]").length, 15);
+    assert.equal(root.querySelectorAll("[data-home-app]").length, 13);
   }
   storage.setItem(FAVORITES_KEY, JSON.stringify([
-    "terminal", "browser", "settings", "<img src=x onerror=alert(1)>", "__proto__",
-    7, null, { id: "git" }, ["chat"], "terminal", "git"
+    "agents", "browser", "settings", "<img src=x onerror=alert(1)>", "__proto__",
+    7, null, { id: "git" }, ["chat"], "agents", "git"
   ]));
   const { root, launched, previews } = mountHomeAt(mountHomeSurface, dom);
-  assert.deepEqual(favoriteIds(root), ["terminal", "git"]);
+  assert.deepEqual(favoriteIds(root), ["agents", "git"]);
   assert.equal(root.querySelector("[data-home-favorites] img"), null);
   for (const button of root.querySelectorAll("[data-home-favorite-app]")) button.click();
-  assert.deepEqual(launched, ["terminal", "git"]);
+  assert.deepEqual(launched, ["agents", "git"]);
   assert.deepEqual(previews, []);
   dom.window.close();
 });
@@ -192,35 +192,35 @@ test("#460: favorites can be reordered with buttons and Alt+Arrow keys, and the 
   const { mountHomeSurface } = await loadHome();
   const dom = new JSDOM("<main id='home'></main>", { url: "https://devmoter.test" });
   const storage = dom.window.localStorage;
-  storage.setItem(FAVORITES_KEY, JSON.stringify(["chat", "git", "terminal"]));
+  storage.setItem(FAVORITES_KEY, JSON.stringify(["chat", "git", "agents"]));
   let { root } = mountHomeAt(mountHomeSurface, dom);
   const doc = dom.window.document;
 
   assert.equal(root.querySelector('[data-home-favorite-up="chat"]').disabled, true);
-  assert.equal(root.querySelector('[data-home-favorite-down="terminal"]').disabled, true);
+  assert.equal(root.querySelector('[data-home-favorite-down="agents"]').disabled, true);
   assert.equal(root.querySelector('[data-home-favorite-up="git"]').getAttribute("aria-label"), "Move Git up");
   assert.equal(root.querySelector('[data-home-favorite-up="git"]').tagName, "BUTTON");
 
   root.querySelector('[data-home-favorite-down="chat"]').click();
-  assert.deepEqual(favoriteIds(root), ["git", "chat", "terminal"]);
+  assert.deepEqual(favoriteIds(root), ["git", "chat", "agents"]);
   assert.equal(doc.activeElement, root.querySelector('[data-home-favorite-down="chat"]'), "focus follows the moved row");
   assert.equal(root.querySelector("[data-home-status]").textContent, "Chat moved to position 2 of 3.");
 
   const key = (id, name, init = { altKey: true }) => root.querySelector(`[data-home-favorite-app="${id}"]`)
     .dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }));
-  key("terminal", "ArrowUp");
-  key("terminal", "ArrowUp");
-  assert.deepEqual(favoriteIds(root), ["terminal", "git", "chat"]);
-  assert.equal(doc.activeElement, root.querySelector('[data-home-favorite-app="terminal"]'), "at the top edge focus stays on the row");
-  key("terminal", "ArrowUp"); // already first: no-op
+  key("agents", "ArrowUp");
+  key("agents", "ArrowUp");
+  assert.deepEqual(favoriteIds(root), ["agents", "git", "chat"]);
+  assert.equal(doc.activeElement, root.querySelector('[data-home-favorite-app="agents"]'), "at the top edge focus stays on the row");
+  key("agents", "ArrowUp"); // already first: no-op
   key("git", "ArrowDown", {}); // no Alt: plain arrows are left alone
-  assert.deepEqual(favoriteIds(root), ["terminal", "git", "chat"]);
+  assert.deepEqual(favoriteIds(root), ["agents", "git", "chat"]);
   key("git", "ArrowDown");
-  assert.deepEqual(favoriteIds(root), ["terminal", "chat", "git"]);
-  assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["terminal", "chat", "git"]);
+  assert.deepEqual(favoriteIds(root), ["agents", "chat", "git"]);
+  assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["agents", "chat", "git"]);
 
   ({ root } = mountHomeAt(mountHomeSurface, dom));
-  assert.deepEqual(favoriteIds(root), ["terminal", "chat", "git"]);
+  assert.deepEqual(favoriteIds(root), ["agents", "chat", "git"]);
   dom.window.close();
 });
 
@@ -233,7 +233,7 @@ test("#461: clearing recents removes only the recently opened list", async () =>
   const requests = [];
   dom.window.fetch = (...args) => { requests.push(args); return Promise.reject(new Error("no network")); };
   let { root, launched } = mountHomeAt(mountHomeSurface, dom);
-  root.querySelector('[data-home-app="terminal"]').click();
+  root.querySelector('[data-home-app="agents"]').click();
   root.querySelector('[data-home-app="git"]').click();
   assert.equal(root.querySelectorAll(".dm-home-recent-card").length, 2);
   assert.ok(storage.getItem(RECENTS_KEY));
@@ -248,9 +248,9 @@ test("#461: clearing recents removes only the recently opened list", async () =>
   assert.equal(storage.getItem("devmoter-unrelated"), "keep");
   assert.deepEqual(JSON.parse(storage.getItem(FAVORITES_KEY)), ["git"]);
   assert.deepEqual(favoriteIds(root), ["git"]);
-  assert.equal(root.querySelectorAll("[data-home-app]").length, 15);
+  assert.equal(root.querySelectorAll("[data-home-app]").length, 13);
   assert.deepEqual(requests, [], "clearing is local only: no server request");
-  assert.deepEqual(launched, ["terminal", "git"]);
+  assert.deepEqual(launched, ["agents", "git"]);
   assert.equal(dom.window.document.activeElement, root.querySelector("#devmoterHomeTitle"));
 
   ({ root } = mountHomeAt(mountHomeSurface, dom));

@@ -139,7 +139,7 @@ html[data-devmoter-theme="light"] body.dm-task-first-enabled {
 /* Shared sheet frame. Every full-height sheet starts below the unified header
    (--dw-top-height) instead of under it, and fits the visual viewport, so a
    sheet title can never hide behind the header. Used by DevMoter Tools
-   (Terminal / Safety / Project index); Settings can adopt the same class or
+   (Safety / Project index); Settings can adopt the same class or
    read --dm-sheet-top / --dm-sheet-bottom. */
 body {
   --dm-sheet-top: max(10px, env(safe-area-inset-top));

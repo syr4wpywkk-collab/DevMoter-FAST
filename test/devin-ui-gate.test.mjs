@@ -106,7 +106,7 @@ test("re-enabled Devin appears in unified and legacy backend selectors", async (
   try {
     const nav = navModule.mountTaskFirstWorkspace({
       initialSurface: "devin", initialBackend: "devin", switchBackend() {},
-      openHome() {}, openTasks() {}, openReview() {}, openTools() {}, openTerminal() {}
+      openHome() {}, openTasks() {}, openReview() {}, openTools() {}
     });
     const selector = dom.window.document.querySelector("[data-workspace-backend]");
     assert.ok(selector.querySelector('option[value="devin"]'));

@@ -151,7 +151,7 @@ test("all Qwen UI code and i18n dictionaries remain intact and flipping QWEN_UI_
       initialSurface: "qwen",
       initialBackend: "qwen",
       switchBackend() {},
-      openHome() {}, openTasks() {}, openReview() {}, openTools() {}, openTerminal() {}
+      openHome() {}, openTasks() {}, openReview() {}, openTools() {}
     });
     assert.ok(dom.window.document.querySelector('[data-workspace-backend] option[value="qwen"]'));
     nav.destroy();
