@@ -812,6 +812,7 @@ export function mountCodexRemote(
       }
 
       persistSelectedModel(modelValue);
+      syncReasoningLabels();
       showToast(
         activeThreadId
           ? t("codex.model.switched", { name: displayName })
