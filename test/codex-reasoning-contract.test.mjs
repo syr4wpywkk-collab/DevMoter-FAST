@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   applyReasoningToTurnStart,
   normalizeCodexModels,
@@ -68,6 +69,13 @@ test("invalid model/list payload is rejected before replacing a valid catalog", 
   assert.throws(() => normalizeCodexModels({ data: null }), /invalid model catalog/);
   assert.throws(() => normalizeCodexModels({ data: [null, { id: "" }] }), /invalid model catalog/);
   assert.deepEqual(normalizeCodexModels({ data: [] }), []);
+});
+
+test("codex.ts reconciles displayed reasoningMode and applies it to turn/start", () => {
+  const source = readFileSync(new URL("../src/codex.ts", import.meta.url), "utf8");
+  assert.match(source, /reconcileReasoningMode\(reasoningMode,\s*model\)/);
+  assert.match(source, /params\s*=\s*applyReasoningToTurnStart\(params,\s*reasoningMode\)/);
+  assert.match(source, /rpc<[^>]*>\(\s*"turn\/start",\s*params,/);
 });
 
 test("switching between models reconciles saved reasoning effort to the target model", () => {
