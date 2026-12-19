@@ -19,3 +19,36 @@ export function shouldKeepAwaitingReply({ awaitingUntil, now, turnIdle, busy }) 
   if (turnIdle) return false;
   return Number.isFinite(awaitingUntil) && now < awaitingUntil;
 }
+
+// Separate prompt submission state (sending / accepted / unknown / failed)
+// from server execution state (running / idle / completed / failed).
+export function classifySubmissionError(error) {
+  if (error?.outcome === "unknown" || error?.isUnknownOutcome === true) {
+    return "unknown";
+  }
+  const status = Number(error?.status ?? error?.response?.status);
+  if (Number.isFinite(status) && status >= 400 && status < 500) {
+    return "failed";
+  }
+  if (Number.isFinite(status) && status >= 500) {
+    return "unknown";
+  }
+  return error?.name === "AbortError" || error?.cause ? "unknown" : "failed";
+}
+
+export function reconcileSubmissionState({ submissionState, executionState }) {
+  if (executionState === "running") {
+    return submissionState === "sending" ? "sending" : "running";
+  }
+  if (
+    executionState === "completed" ||
+    executionState === "interrupted" ||
+    executionState === "idle"
+  ) {
+    if (submissionState === "sending" || submissionState === "accepted") {
+      return submissionState;
+    }
+    return "idle";
+  }
+  return submissionState;
+}
