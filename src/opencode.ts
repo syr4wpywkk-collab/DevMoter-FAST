@@ -4166,7 +4166,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   });
 
   promptInput.addEventListener("keydown", event => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
 
     if (!slashPalette.classList.contains("hidden")) {
       const first = slashPalette.querySelector<HTMLButtonElement>(".ocx-command-row");
@@ -4187,14 +4187,17 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
 
     event.preventDefault();
-    if (isExecutionActive(executionState)) void interrupt();
-    else void sendMessage();
+    if (isExecutionActive(executionState)) return;
+    void sendMessage();
   });
 
   promptForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (isExecutionActive(executionState)) void interrupt();
-    else void sendMessage();
+    if (isExecutionActive(executionState)) {
+      if (event.submitter === send) void interrupt();
+      return;
+    }
+    void sendMessage();
   });
 
   permissionReject.addEventListener("click", () => void answerPermission("reject"));
