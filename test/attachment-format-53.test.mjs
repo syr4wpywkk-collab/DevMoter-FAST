@@ -437,10 +437,10 @@ test("OpenCode and Codex batch attachment upload always re-renders succeeded att
   ]);
   assert.match(
     opencodeSource,
-    /async function addAttachments[\s\S]*?catch \(error\)[\s\S]*?finally\s*\{\s*renderAttachments\(\);\s*\}/
+    /async function addAttachments[\s\S]*?runAttachmentBatch\([\s\S]*?onUpdate:[\s\S]*?renderAttachments\(\);/
   );
   assert.match(
     codexSource,
-    /async function addFiles[\s\S]*?catch \(error\)[\s\S]*?finally\s*\{\s*renderAttachments\(\);\s*\}/
+    /async function addFiles[\s\S]*?runAttachmentBatch\([\s\S]*?onUpdate:[\s\S]*?renderAttachments\(\);/
   );
 });

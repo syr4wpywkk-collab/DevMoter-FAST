@@ -26,6 +26,14 @@ import { enforceTranscriptLimit } from "./bounded-transcript";
 import { renderChatMarkdown } from "./chat-markdown.mjs";
 import { chatHistoryTriggerMarkup } from "./chat-history-trigger.mjs";
 import { createChatDraftBinding } from "./chat-draft.mjs";
+import {
+  createAttachmentBatchItem,
+  getSendableAttachments,
+  markAttachmentCancelled,
+  runAttachmentBatch,
+  runAttachmentItem,
+  type AttachmentUploadStatus
+} from "./attachment-batch.mjs";
 import { createHistoryRetryNotice, latestAssistantText } from "./chat-transcript-actions.mjs";
 import "./opencode-chat.css";
 import {
@@ -179,6 +187,10 @@ type PendingAttachment = {
   dataUrl?: string;
   uploadId: string;
   size: number;
+  status?: AttachmentUploadStatus;
+  attempts?: number;
+  error?: string;
+  file?: File;
 };
 
 type OpenCodeSkill = {
@@ -649,6 +661,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     localStorage.getItem("opencode-pocket-opencode-agent") || "build";
   let selectedModel: { providerID: string; modelID: string } | null = null;
   let pendingAttachments: PendingAttachment[] = [];
+  const attachmentControllers = new Map<string, AbortController>();
   let selectedContextRefs: Array<{ path: string; kind: "file" | "folder" }> = [];
   let contextRequestSerial = 0;
   // Session selected by a switch whose history has not been rendered yet.
@@ -2418,10 +2431,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (!sessionID) sessionID = await createSession();
     if (!sessionID) return;
 
-    const nativeImageAttachments = pendingAttachments.filter(
+    const sendableAttachments = getSendableAttachments(pendingAttachments);
+    const nativeImageAttachments = sendableAttachments.filter(
       item => item.kind === "image" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:")
     );
-    const fallbackAttachments = pendingAttachments.filter(
+    const fallbackAttachments = sendableAttachments.filter(
       item => !(item.kind === "image" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:"))
     );
     const attachmentText = fallbackAttachments.length
@@ -2435,8 +2449,8 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       ? "\n\n[Project context resolved by DevMoter]\n" + contextText
       : "";
     const promptText = (text + contextBlock + attachmentText).trim();
-    const displayAttachmentText = pendingAttachments.length
-      ? `\n\n${t("opencode.send.attachmentsLabel")}\n` + pendingAttachments
+    const displayAttachmentText = sendableAttachments.length
+      ? `\n\n${t("opencode.send.attachmentsLabel")}\n` + sendableAttachments
           .map(item => {
             const kindLabel = item.kind === "image"
               ? t("codex.threads.imageLabel")
@@ -2582,7 +2596,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     });
   }
 
-  async function uploadAttachment(file: File, kind: "image" | "file") {
+  async function uploadAttachment(file: File, kind: "image" | "file", signal?: AbortSignal) {
     const limitMb = kind === "image" ? 10 : 15;
     const limit = limitMb * 1024 * 1024;
     if (file.size > limit) {
@@ -2595,7 +2609,8 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       {
         method: "POST",
         headers: { "content-type": "application/json", "x-pocket-operation-id": operationId() },
-        body: JSON.stringify({ name: file.name, type: file.type || "application/octet-stream", data })
+        body: JSON.stringify({ name: file.name, type: file.type || "application/octet-stream", data }),
+        signal
       },
       120_000,
       () => new Error(t("opencode.upload.timeout"))
@@ -2619,12 +2634,33 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     } satisfies PendingAttachment;
   }
 
+  function formatUploadError(error: unknown): string {
+    return error instanceof Error ? translateServerMessage(error.message) : t("opencode.upload.failed");
+  }
+
+  async function retryAttachment(attachment: PendingAttachment) {
+    if (!attachment.file) return;
+    const controller = new AbortController();
+    attachmentControllers.set(attachment.id, controller);
+    try {
+      await runAttachmentItem(
+        attachment,
+        (item, signal) => uploadAttachment(item.file!, item.kind, signal),
+        { signal: controller.signal, onUpdate: () => renderAttachments(), formatError: formatUploadError }
+      );
+    } finally {
+      attachmentControllers.delete(attachment.id);
+    }
+  }
+
   function renderAttachments() {
     attachmentStrip.replaceChildren();
     attachmentStrip.classList.toggle("hidden", pendingAttachments.length === 0);
     for (const attachment of pendingAttachments) {
       const chip = document.createElement("div");
+      const status = attachment.status ?? (attachment.uploadId ? "succeeded" : "pending");
       chip.className = "ocx-attachment-chip";
+      chip.dataset.status = status;
       if (attachment.kind === "image" && attachment.dataUrl) {
         const image = document.createElement("img");
         image.src = attachment.dataUrl;
@@ -2637,10 +2673,42 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       }
       const name = document.createElement("span");
       name.textContent = attachment.name;
+      chip.appendChild(name);
+
+      if (status === "uploading") {
+        const state = document.createElement("span");
+        state.className = "ocx-attachment-status";
+        state.textContent = "…";
+        chip.appendChild(state);
+      } else if (status === "failed" || status === "cancelled") {
+        const state = document.createElement("span");
+        state.className = "ocx-attachment-status";
+        state.textContent = status === "failed" ? "!" : "⊘";
+        if (attachment.error) state.title = attachment.error;
+        chip.appendChild(state);
+
+        if (attachment.file) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = "↻";
+          retry.setAttribute("aria-label", `Retry ${attachment.name}`);
+          retry.addEventListener("click", () => { void retryAttachment(attachment); });
+          chip.appendChild(retry);
+        }
+      }
+
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "×";
       remove.addEventListener("click", () => {
+        const controller = attachmentControllers.get(attachment.id);
+        if (controller) {
+          controller.abort();
+          attachmentControllers.delete(attachment.id);
+          markAttachmentCancelled(attachment);
+          renderAttachments();
+          return;
+        }
         pendingAttachments = pendingAttachments.filter(item => item.id !== attachment.id);
         renderAttachments();
         if (attachment.uploadId) {
@@ -2649,21 +2717,43 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
           }).catch(() => {});
         }
       });
-      chip.append(name, remove);
+      chip.appendChild(remove);
       attachmentStrip.appendChild(chip);
     }
   }
 
   async function addAttachments(files: FileList | File[], forceImages = false) {
-    try {
-      for (const file of Array.from(files)) {
-        const kind = forceImages || file.type.startsWith("image/") ? "image" : "file";
-        pendingAttachments.push(await uploadAttachment(file, kind));
+    const items: PendingAttachment[] = Array.from(files).map(file => {
+      const kind = forceImages || file.type.startsWith("image/") ? "image" : "file";
+      return createAttachmentBatchItem({ id: operationId(), file, kind }) as PendingAttachment;
+    });
+    if (!items.length) return;
+    pendingAttachments.push(...items);
+    renderAttachments();
+
+    const summary = await runAttachmentBatch(
+      items,
+      (item, signal) => uploadAttachment(item.file!, item.kind, signal),
+      {
+        getSignal: item => {
+          const controller = new AbortController();
+          attachmentControllers.set(item.id, controller);
+          return controller.signal;
+        },
+        onUpdate: item => {
+          if (item.status !== "uploading") attachmentControllers.delete(item.id);
+          renderAttachments();
+        },
+        formatError: formatUploadError
       }
-    } catch (error) {
-      showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.upload.failed"));
-    } finally {
-      renderAttachments();
+    );
+    if (summary.failed > 0) {
+      const firstError = items.find(item => item.status === "failed")?.error || t("opencode.upload.failed");
+      showToast(
+        summary.hasPartialFailure
+          ? `${summary.succeeded}/${summary.total} uploaded · ${summary.failed} failed: ${firstError}`
+          : firstError
+      );
     }
   }
 

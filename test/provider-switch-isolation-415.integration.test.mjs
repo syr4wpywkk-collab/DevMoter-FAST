@@ -1178,7 +1178,9 @@ test("OpenCode → Codex / API Chat (unifiedUI=1): switch isolates state and exp
     content: SYNTHETIC.ocAttachBody
   });
   await waitFor(
-    () => app.$("#ocxAttachmentStrip").textContent.includes(SYNTHETIC.ocAttachName),
+    () =>
+      app.$("#ocxAttachmentStrip").textContent.includes(SYNTHETIC.ocAttachName) &&
+      app.$("#ocxAttachmentStrip [data-status='succeeded']"),
     "OpenCode pending attachment chip"
   );
 
@@ -1225,7 +1227,9 @@ test("OpenCode → Codex / API Chat (unifiedUI=1): switch isolates state and exp
     content: SYNTHETIC.cxNewAttachBody
   });
   await waitFor(
-    () => app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxNewAttachName),
+    () =>
+      app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxNewAttachName) &&
+      app.$("#cxAttachmentStrip [data-status='succeeded']"),
     "Codex attachment chip"
   );
 
@@ -1392,7 +1396,12 @@ test("legacy ?unifiedUI=0 fallback and native sidebar switchers isolate pending 
     mime: "text/plain",
     content: SYNTHETIC.ocAttachBody
   });
-  await waitFor(() => app.$("#ocxAttachmentStrip").textContent.includes(SYNTHETIC.ocAttachName), "OC attachment ready");
+  await waitFor(
+    () =>
+      app.$("#ocxAttachmentStrip").textContent.includes(SYNTHETIC.ocAttachName) &&
+      app.$("#ocxAttachmentStrip [data-status='succeeded']"),
+    "OC attachment ready"
+  );
 
   // Switch OpenCode -> Codex via legacy Tools fallback selector (?unifiedUI=0).
   const ocForbidden = ALL_SOURCE_SENTINELS.opencode;
@@ -1425,7 +1434,12 @@ test("legacy ?unifiedUI=0 fallback and native sidebar switchers isolate pending 
     mime: "text/plain",
     content: SYNTHETIC.cxAttachBody
   });
-  await waitFor(() => app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxAttachName), "Codex attachment ready");
+  await waitFor(
+    () =>
+      app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxAttachName) &&
+      app.$("#cxAttachmentStrip [data-status='succeeded']"),
+    "Codex attachment ready"
+  );
 
   const ocAndCxForbidden = [
     ...ALL_SOURCE_SENTINELS.opencode,
@@ -1700,7 +1714,12 @@ test("Home React quick-switch shortcuts isolate OpenCode and Codex drafts/attach
     mime: "text/plain",
     content: SYNTHETIC.ocAttachBody
   });
-  await waitFor(() => app.$("#ocxAttachmentStrip").textContent.includes(SYNTHETIC.ocAttachName), "OC attachment ready");
+  await waitFor(
+    () =>
+      app.$("#ocxAttachmentStrip").textContent.includes(SYNTHETIC.ocAttachName) &&
+      app.$("#ocxAttachmentStrip [data-status='succeeded']"),
+    "OC attachment ready"
+  );
 
   // Go to Home via drawer brand button, then switch to Codex via React shortcut.
   const ocForbidden = ALL_SOURCE_SENTINELS.opencode;
@@ -1734,7 +1753,12 @@ test("Home React quick-switch shortcuts isolate OpenCode and Codex drafts/attach
     mime: "text/plain",
     content: SYNTHETIC.cxAttachBody
   });
-  await waitFor(() => app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxAttachName), "Codex attachment ready");
+  await waitFor(
+    () =>
+      app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxAttachName) &&
+      app.$("#cxAttachmentStrip [data-status='succeeded']"),
+    "Codex attachment ready"
+  );
 
   const cxForbidden = [
     ...ALL_SOURCE_SENTINELS.codex,
