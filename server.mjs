@@ -120,7 +120,8 @@ import {
   cancelResponseBody,
   fetchWithConnectTimeout,
   parseTimeoutMs,
-  readStreamWithIdleTimeout
+  readStreamWithIdleTimeout,
+  writeWithBackpressure
 } from "./server/sse-upstream.mjs";
 import {
   canDeliverCodexEvent,
@@ -2470,9 +2471,10 @@ async function readOpenCodeProxyJson(body) {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)));
 }
 
-function writeProxyChunk(res, textOrBuffer) {
-  if (!textOrBuffer || !textOrBuffer.length || res.writableEnded || res.destroyed) return;
-  res.write(typeof textOrBuffer === "string" ? Buffer.from(textOrBuffer, "utf8") : textOrBuffer);
+function writeProxyChunk(res, textOrBuffer, signal = null) {
+  if (!textOrBuffer || !textOrBuffer.length || res.writableEnded || res.destroyed) return Promise.resolve(false);
+  const chunk = typeof textOrBuffer === "string" ? Buffer.from(textOrBuffer, "utf8") : textOrBuffer;
+  return writeWithBackpressure(res, chunk, signal);
 }
 
 async function opencodeSessionRoute(req, res, pathname) {
@@ -2776,7 +2778,8 @@ async function opencodeEvents(req, res) {
     const pump = async entry => {
       const read = createSseReader();
       const decoder = new TextDecoder();
-      const emitFrames = chunk => {
+      const streamSignal = entry.signal || upstreamAbort.signal;
+      const emitFrames = async chunk => {
         for (const frame of read(chunk)) {
           const event = canonicalOpenCodeEvent(generation, frame);
           if (event && !res.writableEnded && !res.destroyed) {
@@ -2810,11 +2813,15 @@ async function opencodeEvents(req, res) {
             if (!canDeliverOpenCodeEvent(sseScope, event)) {
               continue;
             }
-            res.write("data: " + stringifyRedactedJson(event) + "\n\n");
+            const ok = await writeWithBackpressure(
+              res,
+              "data: " + stringifyRedactedJson(event) + "\n\n",
+              streamSignal
+            );
+            if (!ok) return;
           }
         }
       };
-      const streamSignal = entry.signal || upstreamAbort.signal;
       try {
         await readStreamWithIdleTimeout(entry.upstream.body, {
           idleTimeoutMs: OPENCODE_SSE_IDLE_TIMEOUT_MS,
@@ -2824,13 +2831,13 @@ async function opencodeEvents(req, res) {
             if (entry.isPrimary) abortUpstream();
             else entry.abort.abort();
           },
-          onChunk: value => {
-            emitFrames(decoder.decode(value, { stream: true }));
+          onChunk: async value => {
+            await emitFrames(decoder.decode(value, { stream: true }));
           },
-          onDone: () => {
+          onDone: async () => {
             const tail = decoder.decode();
             if (tail && !res.writableEnded && !res.destroyed) {
-              emitFrames(tail);
+              await emitFrames(tail);
             }
           }
         });
@@ -3161,17 +3168,17 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
       signal: upstreamAbort.signal,
       shouldStop: () => res.writableEnded || res.destroyed,
       onTimeout: abortUpstream,
-      onChunk: value => {
+      onChunk: async value => {
         const out = textual
           ? redactor.push(decoder.decode(value, { stream: true }))
           : redactor.push(value);
-        writeProxyChunk(res, out);
+        await writeProxyChunk(res, out, upstreamAbort.signal);
       },
-      onDone: () => {
+      onDone: async () => {
         const tail = textual
           ? redactor.push(decoder.decode()) + redactor.flush()
           : redactor.flush();
-        writeProxyChunk(res, tail);
+        await writeProxyChunk(res, tail, upstreamAbort.signal);
       }
     });
     endIfResponseStarted(res);
@@ -4113,7 +4120,7 @@ const server = http.createServer(async (req, res) => {
     const level = accessLevel(url.pathname, req.method);
     // Paired devices and HOME sessions have already been revalidated by externalAuth.
     const isCliModeMutation = req.method !== "GET" && req.method !== "HEAD" && /^\/api\/system\/cli-mode(?:\/|$)/.test(url.pathname);
-    if (((level === 2 && /^\/api\/(browser|codex|devin|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
+    if (((level === 2 && /^\/api\/(browser|codex|devin|antigravity|integrations\/antigravity|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
         && !["paired-device", "home-mfa", "home-passkey", "passkey"].includes(ownerSession?.assurance)
         && !await systemFeatures.authenticate(req, { optional: true })) {
       json(res, 403, { error: "device-required", message: "この端末を登録してから操作してください。" });
