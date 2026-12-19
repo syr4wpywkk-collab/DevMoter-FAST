@@ -83,3 +83,117 @@ export function openCodeIdleOutcomeToExecutionState(outcome) {
       return "idle";
   }
 }
+
+// ---------- Canonical run state machine (FX02 / #980) ----------
+
+export const CANONICAL_RUN_STATES = new Set([
+  "queued",
+  "running",
+  "awaiting_approval",
+  "cancelling",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "unknown"
+]);
+
+export const TERMINAL_RUN_STATES = new Set([
+  "succeeded",
+  "failed",
+  "cancelled"
+]);
+
+export const CONNECTION_STATES = new Set([
+  "connected",
+  "connecting",
+  "reconnecting",
+  "offline",
+  "disconnected"
+]);
+
+const ALLOWED_RUN_TRANSITIONS = Object.freeze({
+  queued: new Set(["running", "awaiting_approval", "cancelling", "cancelled", "failed", "unknown"]),
+  running: new Set(["awaiting_approval", "cancelling", "succeeded", "failed", "cancelled", "unknown"]),
+  awaiting_approval: new Set(["running", "cancelling", "failed", "cancelled", "unknown"]),
+  cancelling: new Set(["cancelled", "succeeded", "failed", "unknown"]),
+  succeeded: new Set(),
+  failed: new Set(),
+  cancelled: new Set(),
+  // unknown is resolved only via authoritative server query (reconcileUnknownRunState)
+  unknown: new Set()
+});
+
+export function isRunTerminal(state) {
+  return TERMINAL_RUN_STATES.has(state);
+}
+
+export function isRunActive(state) {
+  return (
+    state === "queued" ||
+    state === "running" ||
+    state === "awaiting_approval" ||
+    state === "cancelling"
+  );
+}
+
+export function canTransitionRunState(from, to) {
+  if (!CANONICAL_RUN_STATES.has(from) || !CANONICAL_RUN_STATES.has(to)) return false;
+  if (from === to) return true;
+  if (TERMINAL_RUN_STATES.has(from)) return false;
+  const allowed = ALLOWED_RUN_TRANSITIONS[from];
+  return Boolean(allowed && allowed.has(to));
+}
+
+export function transitionRunState(current, next) {
+  if (!CANONICAL_RUN_STATES.has(current)) {
+    return { ok: false, state: "unknown", reason: "invalid_current_state" };
+  }
+  if (!CANONICAL_RUN_STATES.has(next)) {
+    return { ok: false, state: current, reason: "invalid_next_state" };
+  }
+  if (current === next) {
+    return { ok: true, state: current, changed: false };
+  }
+  if (TERMINAL_RUN_STATES.has(current)) {
+    return { ok: false, state: current, reason: "terminal_state_immutable" };
+  }
+  if (current === "unknown") {
+    return { ok: false, state: current, reason: "unknown_requires_query" };
+  }
+  if (!canTransitionRunState(current, next)) {
+    return { ok: false, state: current, reason: "transition_not_allowed" };
+  }
+  return { ok: true, state: next, changed: true };
+}
+
+export function reconcileUnknownRunState(queriedState) {
+  if (!CANONICAL_RUN_STATES.has(queriedState) || queriedState === "unknown") {
+    return { ok: false, state: "unknown", autoResend: false, reason: "unresolved" };
+  }
+  return { ok: true, state: queriedState, autoResend: false };
+}
+
+export function toCanonicalRunState(legacyState) {
+  switch (String(legacyState || "").toLowerCase()) {
+    case "queued":
+      return "queued";
+    case "running":
+    case "waiting_for_input":
+      return "running";
+    case "waiting_for_approval":
+    case "awaiting_approval":
+      return "awaiting_approval";
+    case "cancelling":
+      return "cancelling";
+    case "completed":
+    case "succeeded":
+      return "succeeded";
+    case "failed":
+      return "failed";
+    case "interrupted":
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
