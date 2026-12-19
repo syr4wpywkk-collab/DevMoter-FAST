@@ -423,6 +423,61 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   await first;
 });
 
+test("timeout terminates the agy process group and rejects with timeout error", async () => {
+  const { dir, bin } = await fakeAgy(`
+const { spawn } = require("child_process");
+const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+require("fs").writeFileSync(require("path").join(dir, "pids.json"), JSON.stringify([process.pid, child.pid]));
+setTimeout(() => {}, 60000);`);
+  await assert.rejects(
+    runAntigravityPrompt({ prompt: "hi", cwd: dir, bin, maxRunMs: 150 }),
+    error => error.code === "timeout" && error.status === 504
+  );
+  const pids = JSON.parse(await readFile(join(dir, "pids.json"), "utf8"));
+  await new Promise(resolve => setTimeout(resolve, 200));
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+});
+
+test("run registry cancelAll aborts active runs and reaps tracked orphan processes", async () => {
+  const { spawn } = await import("node:child_process");
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 2 });
+  const controller = new AbortController();
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+    detached: process.platform !== "win32",
+    stdio: "ignore"
+  });
+  registry.begin(RUN, CID, controller);
+  registry.trackProcess(RUN, child);
+  assert.equal(registry.size, 1);
+  assert.ok(registry.activePids.includes(child.pid));
+
+  const cancelled = registry.cancelAll();
+  assert.equal(cancelled, 1);
+  assert.equal(controller.signal.aborted, true);
+
+  await new Promise(resolve => child.once("close", resolve));
+  assert.equal(registry.activePids.includes(child.pid), false);
+  registry.end(RUN);
+  assert.equal(registry.size, 0);
+});
+
+test("chat handler releases registry slot when response setup throws synchronously", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-leak-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  const brokenRes = fakeResponse();
+  brokenRes.writeHead = () => { throw new Error("socket closed"); };
+  await handleAntigravityChatRequest({
+    res: brokenRes,
+    registry,
+    cwd: dir,
+    payload: { prompt: "hi", runId: RUN },
+    run: async () => ({ text: "unused", conversationId: null })
+  });
+  assert.equal(registry.size, 0);
+  const events = brokenRes.body.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(events.at(-1).type, "error");
+});
+
 test("session ownership is recorded and enforced across list, resume, cancel, delete, and transfer", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agy-owner-"));
   const store = createAntigravitySessionStore(join(dir, "sessions.json"));
