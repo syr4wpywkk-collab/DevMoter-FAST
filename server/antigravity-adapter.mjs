@@ -19,6 +19,7 @@ export const ANTIGRAVITY_MAX_RUN_MS = 30 * 60_000;
 export const ANTIGRAVITY_PROMPT_LIMIT = 20_000;
 export const ANTIGRAVITY_DEFAULT_CONCURRENCY = 2;
 export const ANTIGRAVITY_INSTALL_URL = "https://antigravity.google.com";
+export const ANTIGRAVITY_MIN_VERSION = "0.1.0";
 const TEXT_LIMIT = 200_000;
 const STDERR_LIMIT = 16 * 1024;
 const OUTPUT_LIMIT = 32 * 1024;
@@ -380,21 +381,92 @@ function commandProbe(bin, args, { cwd, env = antigravityChildEnv(), timeoutMs =
   });
 }
 
+const SEMVER_RE = /(?:^|[^\d])v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?/;
+
+/** Extract a major.minor.patch triple from `agy --version` output, or null. */
+export function parseAntigravityVersion(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  if (!text) return null;
+  const match = text.match(SEMVER_RE);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    raw: `${match[1]}.${match[2]}.${match[3]}`
+  };
+}
+
+function compareSemver(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  return a.patch - b.patch;
+}
+
+/** Classify a detected CLI version against the minimum supported version. */
+export function evaluateAntigravityVersion(version, minVersion = ANTIGRAVITY_MIN_VERSION) {
+  const parsed = parseAntigravityVersion(version);
+  const minimum = parseAntigravityVersion(minVersion) || { major: 0, minor: 1, patch: 0, raw: ANTIGRAVITY_MIN_VERSION };
+  const noCaps = { streamJson: false, models: false, usage: false, conversations: false, plugins: false };
+  if (!parsed) {
+    return {
+      status: "unknown_version",
+      supported: false,
+      version: typeof version === "string" && version.trim() ? version.trim() : null,
+      minVersion: minimum.raw,
+      capabilities: noCaps
+    };
+  }
+  const supported = compareSemver(parsed, minimum) >= 0;
+  return {
+    status: supported ? "supported" : "unsupported_version",
+    supported,
+    version: parsed.raw,
+    minVersion: minimum.raw,
+    capabilities: supported
+      ? { streamJson: true, models: true, usage: true, conversations: true, plugins: true }
+      : noCaps
+  };
+}
+
 /** Presence, version and conservative authentication state for the status header. */
 export async function inspectAntigravity({
   bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
   env = process.env,
-  probe = commandProbe
+  probe = commandProbe,
+  minVersion = ANTIGRAVITY_MIN_VERSION
 } = {}) {
   const cli = await inspectCli(bin, { env });
   if (cli.code) {
     return {
       installed: false,
+      status: "not_installed",
+      supported: false,
       version: null,
+      minVersion,
+      capabilities: { streamJson: false, models: false, usage: false, conversations: false, plugins: false },
       auth: { state: "unknown" },
       code: cli.code,
       message: `Antigravity CLI (agy) is not available. Install it from ${ANTIGRAVITY_INSTALL_URL} and sign in with agy.`,
       guidance: `Install Antigravity CLI from ${ANTIGRAVITY_INSTALL_URL}, then run agy once to sign in.`
+    };
+  }
+
+  const versionCheck = evaluateAntigravityVersion(cli.version, minVersion);
+  if (versionCheck.status === "unsupported_version") {
+    return {
+      installed: true,
+      status: versionCheck.status,
+      supported: false,
+      version: cli.version,
+      minVersion: versionCheck.minVersion,
+      capabilities: versionCheck.capabilities,
+      auth: { state: "unknown" },
+      code: "unsupported_version",
+      resolvedPath: cli.resolvedPath,
+      message: `Antigravity CLI version ${versionCheck.version} is older than the minimum supported version ${versionCheck.minVersion}.`,
+      guidance: `Update Antigravity CLI from ${ANTIGRAVITY_INSTALL_URL} to version ${versionCheck.minVersion} or newer, then refresh.`
     };
   }
 
@@ -412,7 +484,11 @@ export async function inspectAntigravity({
     : "";
   return {
     installed: true,
+    status: versionCheck.status,
+    supported: versionCheck.supported,
     version: cli.version,
+    minVersion: versionCheck.minVersion,
+    capabilities: versionCheck.capabilities,
     auth: { state, ...(detail && state === "unknown" ? { detail: redactLogText(detail, antigravitySecretsFromEnv(env)) } : {}) },
     code: null,
     resolvedPath: cli.resolvedPath,
