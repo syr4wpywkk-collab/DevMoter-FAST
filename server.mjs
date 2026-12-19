@@ -19,7 +19,7 @@ import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFai
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
 import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
 import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
-import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile } from "./server/security-helpers.mjs";
+import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
 import { createHostValidator, parseAllowedHosts } from "./server/host-validation.mjs";
@@ -120,7 +120,8 @@ import {
   cancelResponseBody,
   fetchWithConnectTimeout,
   parseTimeoutMs,
-  readStreamWithIdleTimeout
+  readStreamWithIdleTimeout,
+  writeWithBackpressure
 } from "./server/sse-upstream.mjs";
 import {
   canDeliverCodexEvent,
@@ -2121,15 +2122,13 @@ function attachmentPrincipalForRequest(req) {
   });
 }
 
-function resolveUploadPath(id) {
-  try {
-    return uploadRegistry.get(id).path;
-  } catch (error) {
-    if (error?.status) throw error;
-    const wrapped = new Error("Upload id is unavailable or expired");
-    wrapped.status = 400;
-    throw wrapped;
-  }
+async function resolveUploadPath(id, principal) {
+  return resolveAuthorizedUploadPath({
+    id,
+    uploadDir: UPLOAD_DIR,
+    uploadRegistry,
+    principal
+  });
 }
 
 function extractOpenCodeUploadIds(text) {
@@ -2141,11 +2140,17 @@ function extractOpenCodeUploadIds(text) {
   return ids;
 }
 
-function materializeOpenCodeUploadText(text) {
+async function materializeOpenCodeUploadText(text, principal) {
   const ids = extractOpenCodeUploadIds(text);
   if (!ids.length) return text;
   uploadRegistry.validateTurnAttachments(ids);
-  return text.replace(/devmoter-upload:([0-9a-f-]{36})/gi, (_match, id) => resolveUploadPath(id));
+  const resolved = new Map();
+  for (const id of ids) {
+    if (!resolved.has(id)) {
+      resolved.set(id, await resolveUploadPath(id, principal));
+    }
+  }
+  return text.replace(/devmoter-upload:([0-9a-f-]{36})/gi, (_match, id) => resolved.get(id));
 }
 
 function extractCodexUploadIds(method, params) {
@@ -2159,19 +2164,24 @@ function extractCodexUploadIds(method, params) {
   return ids;
 }
 
-async function materializeCodexUploadInputs(method, params) {
+async function materializeCodexUploadInputs(method, params, principal) {
   if ((method !== "turn/start" && method !== "turn/steer") || !Array.isArray(params?.input)) return params;
   const uploadIds = extractCodexUploadIds(method, params);
   if (uploadIds.length) {
     uploadRegistry.validateTurnAttachments(uploadIds);
   }
-  const input = params.input.map(item => {
-    if (!item || typeof item !== "object") return item;
+  const input = [];
+  for (const item of params.input) {
+    if (!item || typeof item !== "object") {
+      input.push(item);
+      continue;
+    }
 
     if (item.uploadId) {
-      const next = { ...item, path: resolveUploadPath(item.uploadId) };
+      const next = { ...item, path: await resolveUploadPath(item.uploadId, principal) };
       delete next.uploadId;
-      return next;
+      input.push(next);
+      continue;
     }
 
     if (
@@ -2182,8 +2192,8 @@ async function materializeCodexUploadInputs(method, params) {
       error.status = 400;
       throw error;
     }
-    return item;
-  });
+    input.push(item);
+  }
   return { ...params, input };
 }
 
@@ -2461,9 +2471,10 @@ async function readOpenCodeProxyJson(body) {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)));
 }
 
-function writeProxyChunk(res, textOrBuffer) {
-  if (!textOrBuffer || !textOrBuffer.length || res.writableEnded || res.destroyed) return;
-  res.write(typeof textOrBuffer === "string" ? Buffer.from(textOrBuffer, "utf8") : textOrBuffer);
+function writeProxyChunk(res, textOrBuffer, signal = null) {
+  if (!textOrBuffer || !textOrBuffer.length || res.writableEnded || res.destroyed) return Promise.resolve(false);
+  const chunk = typeof textOrBuffer === "string" ? Buffer.from(textOrBuffer, "utf8") : textOrBuffer;
+  return writeWithBackpressure(res, chunk, signal);
 }
 
 async function opencodeSessionRoute(req, res, pathname) {
@@ -2551,7 +2562,7 @@ async function opencodeSessionRoute(req, res, pathname) {
       });
       if (freeGuard.active && freeGuard.model) prompt.model = freeGuard.model;
       const openCodeUploadIds = extractOpenCodeUploadIds(prompt.text);
-      prompt.text = materializeOpenCodeUploadText(prompt.text);
+      prompt.text = await materializeOpenCodeUploadText(prompt.text, attachmentPrincipalForRequest(req));
       try {
         await uploadRegistry.withInUse(openCodeUploadIds, () =>
           openCode.prompt(sessionId, prompt, { readOnlyTools: readOnlyToolsFor(effectiveMode) })
@@ -2767,7 +2778,8 @@ async function opencodeEvents(req, res) {
     const pump = async entry => {
       const read = createSseReader();
       const decoder = new TextDecoder();
-      const emitFrames = chunk => {
+      const streamSignal = entry.signal || upstreamAbort.signal;
+      const emitFrames = async chunk => {
         for (const frame of read(chunk)) {
           const event = canonicalOpenCodeEvent(generation, frame);
           if (event && !res.writableEnded && !res.destroyed) {
@@ -2801,11 +2813,15 @@ async function opencodeEvents(req, res) {
             if (!canDeliverOpenCodeEvent(sseScope, event)) {
               continue;
             }
-            res.write("data: " + stringifyRedactedJson(event) + "\n\n");
+            const ok = await writeWithBackpressure(
+              res,
+              "data: " + stringifyRedactedJson(event) + "\n\n",
+              streamSignal
+            );
+            if (!ok) return;
           }
         }
       };
-      const streamSignal = entry.signal || upstreamAbort.signal;
       try {
         await readStreamWithIdleTimeout(entry.upstream.body, {
           idleTimeoutMs: OPENCODE_SSE_IDLE_TIMEOUT_MS,
@@ -2815,13 +2831,13 @@ async function opencodeEvents(req, res) {
             if (entry.isPrimary) abortUpstream();
             else entry.abort.abort();
           },
-          onChunk: value => {
-            emitFrames(decoder.decode(value, { stream: true }));
+          onChunk: async value => {
+            await emitFrames(decoder.decode(value, { stream: true }));
           },
-          onDone: () => {
+          onDone: async () => {
             const tail = decoder.decode();
             if (tail && !res.writableEnded && !res.destroyed) {
-              emitFrames(tail);
+              await emitFrames(tail);
             }
           }
         });
@@ -3152,17 +3168,17 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
       signal: upstreamAbort.signal,
       shouldStop: () => res.writableEnded || res.destroyed,
       onTimeout: abortUpstream,
-      onChunk: value => {
+      onChunk: async value => {
         const out = textual
           ? redactor.push(decoder.decode(value, { stream: true }))
           : redactor.push(value);
-        writeProxyChunk(res, out);
+        await writeProxyChunk(res, out, upstreamAbort.signal);
       },
-      onDone: () => {
+      onDone: async () => {
         const tail = textual
           ? redactor.push(decoder.decode()) + redactor.flush()
           : redactor.flush();
-        writeProxyChunk(res, tail);
+        await writeProxyChunk(res, tail, upstreamAbort.signal);
       }
     });
     endIfResponseStarted(res);
@@ -3252,7 +3268,7 @@ async function codexRpc(req, res) {
     ]).has(method);
 
     const codexUploadIds = extractCodexUploadIds(method, params);
-    params = await materializeCodexUploadInputs(method, params);
+    params = await materializeCodexUploadInputs(method, params, attachmentPrincipalForRequest(req));
 
     const result = await uploadRegistry.withInUse(codexUploadIds, () =>
       codex.request(

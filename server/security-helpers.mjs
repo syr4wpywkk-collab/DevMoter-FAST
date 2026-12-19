@@ -66,6 +66,45 @@ export function createUploadPath(uploadDir, originalName) {
   return { path: join(uploadDir, `${Date.now()}-${randomUUID()}-${safeName}`), safeName };
 }
 
+export async function resolveAuthorizedUploadPath({ id, uploadDir, uploadRegistry, principal }) {
+  let entry;
+  try {
+    entry = uploadRegistry.get(id);
+  } catch (error) {
+    if (error?.status) throw error;
+    const wrapped = new Error("Upload id is unavailable or expired");
+    wrapped.status = 400;
+    throw wrapped;
+  }
+  if (!entry || typeof entry.path !== "string" || !entry.path) {
+    const wrapped = new Error("Upload id is unavailable or expired");
+    wrapped.status = 400;
+    throw wrapped;
+  }
+  if (principal && entry.principal && entry.principal !== principal) {
+    const error = new Error("Forbidden: upload belongs to another principal");
+    error.status = 403;
+    throw error;
+  }
+  let uploadDirReal;
+  let targetReal;
+  try {
+    uploadDirReal = await realpath(uploadDir);
+    targetReal = await realpath(entry.path);
+  } catch {
+    const wrapped = new Error("Upload id is unavailable or expired");
+    wrapped.status = 400;
+    throw wrapped;
+  }
+  const rel = relative(uploadDirReal, targetReal);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) {
+    const error = new Error("Forbidden: upload path escapes storage directory");
+    error.status = 403;
+    throw error;
+  }
+  return targetReal;
+}
+
 export function decodeUploadDataUrl(data, maxBytes = 15 * 1024 * 1024) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error("Invalid upload size limit");
   const raw = String(data || "");
