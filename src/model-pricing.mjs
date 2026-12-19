@@ -12,7 +12,7 @@ const EXTRA_POSITIVE_COST_KEYS = [
 export function normalizeModelPricing(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const cost = {};
-  for (const key of ["input", "output", "cache_read", "cache_write"]) {
+  for (const key of ["input", "output", "cache_read", "cache_write", ...EXTRA_POSITIVE_COST_KEYS]) {
     if (typeof value[key] === "number" && Number.isFinite(value[key]) && value[key] >= 0) cost[key] = value[key];
   }
   const cache = value.cache;
