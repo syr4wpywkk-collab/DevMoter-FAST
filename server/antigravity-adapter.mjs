@@ -750,14 +750,7 @@ function insideRoot(root, target) {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-/** Canonicalize cwd and prove that it is inside one registered workspace root. */
-export async function validateWorkspaceCwd(input, workspaceRoots) {
-  const raw = String(input || "").trim();
-  if (!raw) throw new AntigravityError("Antigravity working directory is required", 400, "invalid_cwd");
-  if (!isAbsolute(raw)) throw new AntigravityError("Antigravity working directory must be absolute", 400, "invalid_cwd");
-  const target = await realpath(resolve(raw));
-  const info = await stat(target);
-  if (!info.isDirectory()) throw new AntigravityError("Antigravity working directory is not a directory", 400, "invalid_cwd");
+async function canonicalRoots(workspaceRoots) {
   const roots = [];
   for (const root of Array.isArray(workspaceRoots) ? workspaceRoots : []) {
     try {
@@ -767,8 +760,68 @@ export async function validateWorkspaceCwd(input, workspaceRoots) {
       // Missing registered roots cannot authorize execution.
     }
   }
+  return roots;
+}
+
+/** Verify that projectId belongs to an explicit allowlist when configured. */
+export function assertAntigravityProjectAllowed(projectId, allowedProjectIds) {
+  if (allowedProjectIds == null) return null;
+  const id = String(projectId || "").trim();
+  const allowed = new Set(Array.isArray(allowedProjectIds) ? allowedProjectIds.map(item => String(item || "").trim()).filter(Boolean) : []);
+  if (!id || !allowed.has(id)) {
+    throw new AntigravityError("Antigravity project is outside the allowed workspace scope", 403, "project_not_allowed");
+  }
+  return id;
+}
+
+/** Canonicalize cwd and prove that it is inside one registered workspace root. */
+export async function validateWorkspaceCwd(input, workspaceRoots) {
+  const raw = String(input || "").trim();
+  if (!raw || raw.includes("\0")) throw new AntigravityError("Antigravity working directory is required", 400, "invalid_cwd");
+  if (!isAbsolute(raw)) throw new AntigravityError("Antigravity working directory must be absolute", 400, "invalid_cwd");
+  const target = await realpath(resolve(raw));
+  const info = await stat(target);
+  if (!info.isDirectory()) throw new AntigravityError("Antigravity working directory is not a directory", 400, "invalid_cwd");
+  const roots = await canonicalRoots(workspaceRoots);
   if (!roots.some(root => insideRoot(root, target))) {
     throw new AntigravityError("Antigravity working directory must stay inside a registered workspace", 403, "outside_workspace");
+  }
+  return target;
+}
+
+/** Canonicalize a file or directory path and prove it stays inside a registered workspace root. */
+export async function validateWorkspacePath(input, workspaceRoots, { allowMissing = false } = {}) {
+  const raw = String(input || "").trim();
+  if (!raw || raw.includes("\0")) throw new AntigravityError("Antigravity path is invalid", 400, "invalid_path");
+  if (!isAbsolute(raw)) throw new AntigravityError("Antigravity path must be absolute", 400, "invalid_path");
+  const candidate = resolve(raw);
+  let target;
+  try {
+    target = await realpath(candidate);
+  } catch (error) {
+    if (!allowMissing || error?.code !== "ENOENT") {
+      throw new AntigravityError("Antigravity path does not exist or cannot be resolved", 400, "invalid_path");
+    }
+    let ancestor = dirname(candidate);
+    const tail = [candidate.slice(ancestor.length).replace(/^[/\\]+/, "")];
+    while (true) {
+      try {
+        const realAncestor = await realpath(ancestor);
+        target = resolve(realAncestor, ...tail);
+        break;
+      } catch (err) {
+        if (err?.code !== "ENOENT" || ancestor === dirname(ancestor)) {
+          throw new AntigravityError("Antigravity path does not exist or cannot be resolved", 400, "invalid_path");
+        }
+        const parent = dirname(ancestor);
+        tail.unshift(ancestor.slice(parent.length).replace(/^[/\\]+/, ""));
+        ancestor = parent;
+      }
+    }
+  }
+  const roots = await canonicalRoots(workspaceRoots);
+  if (!roots.some(root => insideRoot(root, target))) {
+    throw new AntigravityError("Antigravity path must stay inside a registered workspace", 403, "outside_workspace");
   }
   return target;
 }
@@ -937,6 +990,8 @@ export function createAntigravityAdapter({
   bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
   env = process.env,
   workspaceRoots = async () => [],
+  allowedProjectIds = null,
+  requireApproval = false,
   sessionFile = null,
   auditFile = null,
   maxConcurrentRuns = Number(env?.ANTIGRAVITY_MAX_CONCURRENCY || ANTIGRAVITY_DEFAULT_CONCURRENCY),
@@ -963,7 +1018,16 @@ export function createAntigravityAdapter({
     async resolveCwd(input) {
       return validateWorkspaceCwd(input, await readRoots());
     },
-    handleChat({ res, payload, cwd }) {
+    async resolvePath(input, options) {
+      return validateWorkspacePath(input, await readRoots(), options);
+    },
+    handleChat({ res, payload, cwd, approved = false }) {
+      if (allowedProjectIds != null) {
+        assertAntigravityProjectAllowed(payload?.projectId, allowedProjectIds);
+      }
+      if (requireApproval && approved !== true) {
+        throw new AntigravityError("Explicit approval is required for Antigravity workspace access", 403, "approval_required");
+      }
       return handleAntigravityChatRequest({
         res,
         payload,
