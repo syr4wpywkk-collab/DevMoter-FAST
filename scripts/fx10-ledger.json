@@ -1,0 +1,100 @@
+{
+  "issue": 971,
+  "parentIssue": 537,
+  "relatedIssues": [99, 392],
+  "scope": "FX10",
+  "allUnapproved": true,
+  "expectedCounts": {
+    "COND": 12,
+    "ALT": 37,
+    "HOLD": 1,
+    "EXCLUDE": 8,
+    "total": 58
+  },
+  "adrRequiredFields": [
+    "id",
+    "problem",
+    "existingAndAlternatives",
+    "scope",
+    "pinnedSha",
+    "dependencyAndLicenseEvidence",
+    "threatAnalysis",
+    "devicePerformance",
+    "rolloutAndRollback",
+    "approver",
+    "maintenancePlan"
+  ],
+  "candidates": [
+    { "id": "004", "name": "CopilotKit", "status": "COND", "category": "ai", "packages": ["@copilotkit/react-core", "@copilotkit/react-ui", "@copilotkit/runtime"], "commercialPackages": ["@copilotkit/cloud"], "releaseCondition": "OSSパッケージ限定、商用・cloud除外、assistant-ui不足を実証", "approved": false, "childIssue": null },
+    { "id": "007", "name": "MCP TS SDK", "status": "COND", "category": "ai", "packages": ["@modelcontextprotocol/sdk"], "commercialPackages": [], "releaseCondition": "対象版/ファイルごとのMIT/Apache移行状態と通知、既存MCP契約互換", "approved": false, "childIssue": null },
+    { "id": "017", "name": "Dockview", "status": "COND", "category": "ui", "packages": ["dockview", "dockview-react", "dockview-core"], "commercialPackages": ["dockview-enterprise"], "releaseCondition": "MIT coreの正確なpath/package範囲を固定、enterprise混入0、分割UIとの差分", "approved": false, "childIssue": null },
+    { "id": "022", "name": "CodeMirror 6", "status": "COND", "category": "render", "packages": ["@codemirror/state", "@codemirror/view", "codemirror"], "commercialPackages": [], "releaseCondition": "旧archiveを避け、現行上流/npm provenance・全package licenseを照合", "approved": false, "childIssue": null },
+    { "id": "023", "name": "Tree-sitter", "status": "COND", "category": "render", "packages": ["tree-sitter", "web-tree-sitter"], "commercialPackages": [], "releaseCondition": "文法・query・WASM・native artifact個別ライセンス、ARM64", "approved": false, "childIssue": null },
+    { "id": "026", "name": "Lezer", "status": "COND", "category": "render", "packages": ["@lezer/common", "@lezer/lr", "@lezer/highlight"], "commercialPackages": [], "releaseCondition": "現行上流と各npm packageの取得物照合、CodeMirror必要時のみ", "approved": false, "childIssue": null },
+    { "id": "054", "name": "PGlite", "status": "COND", "category": "data", "packages": ["@electric-sql/pglite"], "commercialPackages": [], "releaseCondition": "PostgreSQL/WASM/拡張の許諾を個別確認、Baseと重複しない限定用途", "approved": false, "childIssue": null },
+    { "id": "059", "name": "sql.js", "status": "COND", "category": "data", "packages": ["sql.js"], "commercialPackages": [], "releaseCondition": "SQLite/public domain・WASM/Emscripten等の別条件をOSポリシーで確認、Base重複禁止", "approved": false, "childIssue": null },
+    { "id": "062", "name": "BullMQ", "status": "COND", "category": "jobs", "packages": ["bullmq"], "commercialPackages": ["bullmq-pro", "@taskforcesh/bullmq-pro"], "releaseCondition": "Pro/商用除外、Redis互換依存と配布条件、Agent実行基盤を新設しない", "approved": false, "childIssue": null },
+    { "id": "083", "name": "Promptfoo", "status": "COND", "category": "observability", "packages": ["promptfoo"], "commercialPackages": ["promptfoo-cloud", "promptfoo-enterprise"], "releaseCondition": "OSS CLIのみ、cloud/enterprise除外、評価データ外部送信既定禁止", "approved": false, "childIssue": null },
+    { "id": "091", "name": "Electron", "status": "COND", "category": "device", "packages": ["electron"], "commercialPackages": [], "releaseCondition": "Chromium/Node/同梱物のNOTICE/SBOM、OS既存デスクトップ方針を確認、contextIsolation/sandbox有効、nodeIntegration無効、IPC認可", "approved": false, "childIssue": null },
+    { "id": "115", "name": "OPA", "status": "COND", "category": "authz", "packages": ["@open-policy-agent/opa-wasm"], "commercialPackages": [], "releaseCondition": "OS共通認可契約との整合、policy管理/署名/失敗時拒否、独立認可サービスを無断増設しない", "approved": false, "childIssue": null },
+
+    { "id": "003", "name": "AI Elements", "status": "ALT", "category": "ai", "packages": ["ai-elements"], "commercialPackages": [], "releaseCondition": "assistant-ui/ACP/AI SDKとの必要性比較", "approved": false, "childIssue": null },
+    { "id": "008", "name": "A2A", "status": "ALT", "category": "ai", "packages": ["@a2a-js/sdk"], "commercialPackages": [], "releaseCondition": "assistant-ui/ACP/AI SDKとの必要性比較", "approved": false, "childIssue": null },
+    { "id": "010", "name": "Genkit", "status": "ALT", "category": "ai", "packages": ["genkit", "@genkit-ai/core"], "commercialPackages": [], "releaseCondition": "assistant-ui/ACP/AI SDKとの必要性比較", "approved": false, "childIssue": null },
+
+    { "id": "013", "name": "Base UI", "status": "ALT", "category": "ui", "packages": ["@base-ui-components/react"], "commercialPackages": [], "releaseCondition": "Radix等既存部品で代替不能な場合のみ", "approved": false, "childIssue": null },
+    { "id": "018", "name": "Floating UI", "status": "ALT", "category": "ui", "packages": ["@floating-ui/react", "@floating-ui/dom"], "commercialPackages": [], "releaseCondition": "Radix等既存部品で代替不能な場合のみ", "approved": false, "childIssue": null },
+    { "id": "019", "name": "Vaul", "status": "ALT", "category": "ui", "packages": ["vaul"], "commercialPackages": [], "releaseCondition": "Radix等既存部品で代替不能な場合のみ", "approved": false, "childIssue": null },
+
+    { "id": "025", "name": "Prism", "status": "ALT", "category": "render", "packages": ["prismjs"], "commercialPackages": [], "releaseCondition": "Shiki/Streamdown/KaTeXとの比較、単一経路", "approved": false, "childIssue": null },
+    { "id": "041", "name": "react-markdown", "status": "ALT", "category": "render", "packages": ["react-markdown"], "commercialPackages": [], "releaseCondition": "Shiki/Streamdown/KaTeXとの比較、単一経路", "approved": false, "childIssue": null },
+    { "id": "047", "name": "MathJax", "status": "ALT", "category": "render", "packages": ["mathjax", "mathjax-full"], "commercialPackages": [], "releaseCondition": "Shiki/Streamdown/KaTeXとの比較、単一経路", "approved": false, "childIssue": null },
+
+    { "id": "033", "name": "TanStack Router", "status": "ALT", "category": "state", "packages": ["@tanstack/react-router"], "commercialPackages": [], "releaseCondition": "既存ルーター/状態・Zodとの比較", "approved": false, "childIssue": null },
+    { "id": "035", "name": "Jotai", "status": "ALT", "category": "state", "packages": ["jotai"], "commercialPackages": [], "releaseCondition": "既存ルーター/状態・Zodとの比較", "approved": false, "childIssue": null },
+    { "id": "037", "name": "Immer", "status": "ALT", "category": "state", "packages": ["immer"], "commercialPackages": [], "releaseCondition": "既存ルーター/状態・Zodとの比較", "approved": false, "childIssue": null },
+    { "id": "038", "name": "RxJS", "status": "ALT", "category": "state", "packages": ["rxjs"], "commercialPackages": [], "releaseCondition": "既存ルーター/状態・Zodとの比較", "approved": false, "childIssue": null },
+    { "id": "040", "name": "Valibot", "status": "ALT", "category": "state", "packages": ["valibot"], "commercialPackages": [], "releaseCondition": "既存ルーター/状態・Zodとの比較", "approved": false, "childIssue": null },
+
+    { "id": "053", "name": "localForage", "status": "ALT", "category": "data", "packages": ["localforage"], "commercialPackages": [], "releaseCondition": "Dexie/Yjs/既存ストアとの比較、Base再実装禁止", "approved": false, "childIssue": null },
+    { "id": "055", "name": "Drizzle", "status": "ALT", "category": "data", "packages": ["drizzle-orm"], "commercialPackages": [], "releaseCondition": "Dexie/Yjs/既存ストアとの比較、Base再実装禁止", "approved": false, "childIssue": null },
+    { "id": "056", "name": "Kysely", "status": "ALT", "category": "data", "packages": ["kysely"], "commercialPackages": [], "releaseCondition": "Dexie/Yjs/既存ストアとの比較、Base再実装禁止", "approved": false, "childIssue": null },
+    { "id": "058", "name": "Automerge", "status": "ALT", "category": "data", "packages": ["@automerge/automerge"], "commercialPackages": [], "releaseCondition": "Dexie/Yjs/既存ストアとの比較、Base再実装禁止", "approved": false, "childIssue": null },
+
+    { "id": "061", "name": "Temporal", "status": "ALT", "category": "jobs", "packages": ["@temporalio/client", "@temporalio/worker"], "commercialPackages": [], "releaseCondition": "Agent/Connect Workflowに所属する機能は非対象、FAST内部負荷制御が不足時のみ。追加常駐サービスは既定禁止", "approved": false, "childIssue": null },
+    { "id": "063", "name": "Graphile Worker", "status": "ALT", "category": "jobs", "packages": ["graphile-worker"], "commercialPackages": [], "releaseCondition": "Agent/Connect Workflowに所属する機能は非対象、FAST内部負荷制御が不足時のみ。追加常駐サービスは既定禁止", "approved": false, "childIssue": null },
+    { "id": "064", "name": "Agenda", "status": "ALT", "category": "jobs", "packages": ["agenda"], "commercialPackages": [], "releaseCondition": "Agent/Connect Workflowに所属する機能は非対象、FAST内部負荷制御が不足時のみ。追加常駐サービスは既定禁止", "approved": false, "childIssue": null },
+    { "id": "069", "name": "Bottleneck", "status": "ALT", "category": "jobs", "packages": ["bottleneck"], "commercialPackages": [], "releaseCondition": "Agent/Connect Workflowに所属する機能は非対象、FAST内部負荷制御が不足時のみ。追加常駐サービスは既定禁止", "approved": false, "childIssue": null },
+
+    { "id": "072", "name": "Recharts", "status": "ALT", "category": "viz", "packages": ["recharts"], "commercialPackages": [], "releaseCondition": "ECharts/既存パネルとの比較", "approved": false, "childIssue": null },
+    { "id": "073", "name": "Chart.js", "status": "ALT", "category": "viz", "packages": ["chart.js"], "commercialPackages": [], "releaseCondition": "ECharts/既存パネルとの比較", "approved": false, "childIssue": null },
+    { "id": "080", "name": "React Grid Layout", "status": "ALT", "category": "viz", "packages": ["react-grid-layout"], "commercialPackages": [], "releaseCondition": "ECharts/既存パネルとの比較", "approved": false, "childIssue": null },
+
+    { "id": "082", "name": "OpenLLMetry", "status": "ALT", "category": "observability", "packages": ["@traceloop/node-server-sdk"], "commercialPackages": [], "releaseCondition": "OTel/Pino/評価基盤との比較、Pythonランタイム追加の根拠", "approved": false, "childIssue": null },
+    { "id": "085", "name": "Winston", "status": "ALT", "category": "observability", "packages": ["winston"], "commercialPackages": [], "releaseCondition": "OTel/Pino/評価基盤との比較、Pythonランタイム追加の根拠", "approved": false, "childIssue": null },
+    { "id": "090", "name": "Ragas", "status": "ALT", "category": "observability", "packages": ["ragas"], "commercialPackages": [], "releaseCondition": "OTel/Pino/評価基盤との比較、Pythonランタイム追加の根拠", "approved": false, "childIssue": null },
+
+    { "id": "092", "name": "Tauri", "status": "ALT", "category": "device", "packages": ["@tauri-apps/api", "@tauri-apps/cli"], "commercialPackages": [], "releaseCondition": "既存iOS/Android/PWA/Electron方針を壊さない。全面移植は別承認", "approved": false, "childIssue": null },
+    { "id": "093", "name": "Capacitor", "status": "ALT", "category": "device", "packages": ["@capacitor/core", "@capacitor/cli"], "commercialPackages": [], "releaseCondition": "既存iOS/Android/PWA/Electron方針を壊さない。全面移植は別承認", "approved": false, "childIssue": null },
+    { "id": "094", "name": "Framework7", "status": "ALT", "category": "device", "packages": ["framework7"], "commercialPackages": [], "releaseCondition": "既存iOS/Android/PWA/Electron方針を壊さない。全面移植は別承認", "approved": false, "childIssue": null },
+    { "id": "095", "name": "Ionic", "status": "ALT", "category": "device", "packages": ["@ionic/react", "@ionic/core"], "commercialPackages": [], "releaseCondition": "既存iOS/Android/PWA/Electron方針を壊さない。全面移植は別承認", "approved": false, "childIssue": null },
+    { "id": "096", "name": "React Native", "status": "ALT", "category": "device", "packages": ["react-native"], "commercialPackages": [], "releaseCondition": "既存iOS/Android/PWA/Electron方針を壊さない。全面移植は別承認", "approved": false, "childIssue": null },
+    { "id": "097", "name": "Expo", "status": "ALT", "category": "device", "packages": ["expo"], "commercialPackages": [], "releaseCondition": "既存iOS/Android/PWA/Electron方針を壊さない。全面移植は別承認", "approved": false, "childIssue": null },
+
+    { "id": "102", "name": "Vitest", "status": "ALT", "category": "test", "packages": ["vitest"], "commercialPackages": [], "releaseCondition": "node:testと比較、並行標準化しない", "approved": false, "childIssue": null },
+    { "id": "103", "name": "Jest", "status": "ALT", "category": "test", "packages": ["jest"], "commercialPackages": [], "releaseCondition": "node:testと比較、並行標準化しない", "approved": false, "childIssue": null },
+
+    { "id": "116", "name": "Casbin", "status": "ALT", "category": "authz", "packages": ["casbin"], "commercialPackages": [], "releaseCondition": "共通認可契約に従属、別ポリシー正本を作らない", "approved": false, "childIssue": null },
+
+    { "id": "087", "name": "prom-client", "status": "HOLD", "category": "observability", "packages": ["prom-client"], "commercialPackages": [], "releaseCondition": "現行canonical上流、保守状態、配布物ライセンスを解決するまで保留", "approved": false, "childIssue": null },
+
+    { "id": "027", "name": "jsdiff", "status": "EXCLUDE", "category": "render", "packages": ["diff"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "049", "name": "Graphviz", "status": "EXCLUDE", "category": "viz", "packages": ["@viz-js/viz", "graphviz"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "050", "name": "Vega-Lite", "status": "EXCLUDE", "category": "viz", "packages": ["vega-lite"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "052", "name": "idb", "status": "EXCLUDE", "category": "data", "packages": ["idb"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "066", "name": "node-cron", "status": "EXCLUDE", "category": "jobs", "packages": ["node-cron"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "074", "name": "D3", "status": "EXCLUDE", "category": "viz", "packages": ["d3"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "077", "name": "ELK", "status": "EXCLUDE", "category": "viz", "packages": ["elkjs"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null },
+    { "id": "108", "name": "axe-core", "status": "EXCLUDE", "category": "test", "packages": ["axe-core"], "commercialPackages": [], "releaseCondition": "今回MIT/Apache限定の直接候補選定から除外（OS既存承認・ポリシー変更なし）", "approved": false, "childIssue": null }
+  ]
+}

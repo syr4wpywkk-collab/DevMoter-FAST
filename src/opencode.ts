@@ -11,7 +11,7 @@ import { reconnectAfterSync } from "./reconnect-after-sync.mjs";
 import { normalizeOpenCodeSessionList } from "./opencode-session-list.mjs";
 import { openCodeSessionLabel } from "./opencode-session-title.mjs";
 import { shortModelName } from "./opencode-model-label.mjs";
-import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
+import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, validateSelectedOpenCodeModel, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
 import { recoverAfterEventOpen } from "./event-recovery.mjs";
 import { latestTurnIdle, shouldKeepAwaitingReply } from "./opencode-turn-state.mjs";
 import { fetchWithTimeout } from "./fetch-with-timeout.mjs";
@@ -1570,6 +1570,20 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
   }
 
+  function revalidateSelectedModel(): boolean {
+    if (!selectedModel || providers.length === 0) return true;
+    const result = validateSelectedOpenCodeModel(selectedModel, {
+      providers,
+      connected: [...connectedProviders]
+    });
+    if (result.valid) return true;
+    const invalidLabel = `${selectedModel.providerID}/${selectedModel.modelID}`;
+    selectedModel = null;
+    localStorage.removeItem("opencode-pocket-model");
+    showToast(`Model unavailable (${invalidLabel}): ${result.reason}`);
+    return false;
+  }
+
   async function loadProviders(force = false) {
     const requestGeneration = providerCatalogRequests.begin();
     const payload = await api<unknown>("/pocket/providers" + (force ? "?refresh=1" : ""));
@@ -1580,7 +1594,9 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     providerDefaults = catalog.defaults;
     connectedProviders = new Set(catalog.connected);
 
-    if (!selectedModel) {
+    const hadSelectedModel = Boolean(selectedModel);
+    const modelValid = revalidateSelectedModel();
+    if (!hadSelectedModel && modelValid && !selectedModel) {
       const provider =
         providers.find(item => connectedProviders.has(item.id)) ??
         providers[0];
@@ -1877,6 +1893,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       };
       localStorage.setItem("opencode-pocket-model", JSON.stringify(selectedModel));
     }
+    revalidateSelectedModel();
 
     sessionTitle.textContent = sessionLabel(session);
     sidebarDirectory.textContent = sessionDirectory(session) || directory || t("opencode.sidebar.directoryFallback");
@@ -2342,8 +2359,14 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (!sessionID) sessionID = await createSession();
     if (!sessionID) return;
 
-    const attachmentText = pendingAttachments.length
-      ? "\n\nAttachments:\n" + pendingAttachments
+    const nativeImageAttachments = pendingAttachments.filter(
+      item => item.kind === "image" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:")
+    );
+    const fallbackAttachments = pendingAttachments.filter(
+      item => !(item.kind === "image" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:"))
+    );
+    const attachmentText = fallbackAttachments.length
+      ? "\n\nAttachments:\n" + fallbackAttachments
           .map(item =>
             "- " + item.name + " (" + item.kind + "): devmoter-upload:" + item.uploadId
           )
@@ -2392,7 +2415,18 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
           body: JSON.stringify({
             text: promptText,
             agent: selectedAgent,
-            ...(selectedModel ? { model: selectedModel } : {})
+            ...(selectedModel ? { model: selectedModel } : {}),
+            ...(nativeImageAttachments.length
+              ? {
+                  attachments: nativeImageAttachments.map(item => ({
+                    kind: item.kind,
+                    name: item.name,
+                    mime: item.type || undefined,
+                    dataUrl: item.dataUrl,
+                    uploadId: item.uploadId || undefined
+                  }))
+                }
+              : {})
           })
         }
       );
