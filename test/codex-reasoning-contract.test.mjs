@@ -71,6 +71,48 @@ test("invalid model/list payload is rejected before replacing a valid catalog", 
   assert.deepEqual(normalizeCodexModels({ data: [] }), []);
 });
 
+test("xhigh and custom upstream reasoning efforts are exposed dynamically only when supported", () => {
+  const [withXhigh, withoutXhigh] = normalizeCodexModels({
+    data: [
+      {
+        id: "gpt-xhigh",
+        model: "gpt-xhigh",
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low", description: "Faster" },
+          { reasoningEffort: "medium", description: "Balanced" },
+          { reasoningEffort: "high", description: "Deeper" },
+          { reasoningEffort: "xhigh", description: "Extra High" },
+          { reasoningEffort: "max", description: "Maximum" }
+        ]
+      },
+      {
+        id: "gpt-standard",
+        model: "gpt-standard",
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low", description: "Faster" },
+          { reasoningEffort: "medium", description: "Balanced" }
+        ]
+      }
+    ]
+  });
+
+  assert.deepEqual(
+    reasoningChoices(withXhigh).map(item => item.value),
+    ["auto", "low", "medium", "high", "xhigh", "max"]
+  );
+  assert.equal(reconcileReasoningMode("xhigh", withXhigh), "xhigh");
+  assert.equal(reconcileReasoningMode("max", withXhigh), "max");
+
+  assert.deepEqual(
+    reasoningChoices(withoutXhigh).map(item => item.value),
+    ["auto", "low", "medium"]
+  );
+  assert.equal(reconcileReasoningMode("xhigh", withoutXhigh), "auto");
+  assert.equal(reconcileReasoningMode("max", withoutXhigh), "auto");
+});
+
 test("codex.ts reconciles displayed reasoningMode and applies it to turn/start", () => {
   const source = readFileSync(new URL("../src/codex.ts", import.meta.url), "utf8");
   assert.match(source, /reconcileReasoningMode\(reasoningMode,\s*model\)/);
