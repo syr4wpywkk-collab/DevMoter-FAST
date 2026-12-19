@@ -44,6 +44,22 @@ test("DevMoter prompt bodies are validated once, independent of the generation",
   assert.throws(() => parseDevMoterPrompt({ prompt: { text: "hi" } }), /text is required/);
   assert.throws(() => parseDevMoterPrompt({ text: "hi", model: { providerID: "x" } }), /providerID and modelID/);
   assert.throws(() => parseDevMoterPrompt([]), /JSON object/);
+
+  const dataUrl = "data:image/png;base64,iVBORw0KGgo=";
+  assert.deepEqual(
+    parseDevMoterPrompt({
+      text: "describe",
+      attachments: [{ kind: "image", name: "shot.png", dataUrl, uploadId: "u1" }]
+    }),
+    {
+      text: "describe",
+      attachments: [{ kind: "image", mime: "image/png", url: dataUrl, name: "shot.png", uploadId: "u1" }]
+    }
+  );
+  assert.throws(
+    () => parseDevMoterPrompt({ text: "describe", attachments: [{ kind: "image", name: "bad.png", dataUrl: "/tmp/bad.png" }] }),
+    /data URL/
+  );
 });
 
 test("1.x prompts run on the classic runner with the selected model and agent", () => {
@@ -66,6 +82,17 @@ test("1.x prompts run on the classic runner with the selected model and agent", 
     agent: "plan",
     tools: { "*": false, read: true }
   });
+
+  // Image attachments become native OpenCode 1.x file parts.
+  const imgUrl = "data:image/png;base64,iVBORw0KGgo=";
+  const [withImage] = buildOpenCodePromptRequests("v1", "ses_1", {
+    text: "look",
+    attachments: [{ kind: "image", mime: "image/png", url: imgUrl, name: "shot.png" }]
+  });
+  assert.deepEqual(withImage.body.parts, [
+    { type: "text", text: "look" },
+    { type: "file", mime: "image/png", url: imgUrl, filename: "shot.png" }
+  ]);
 });
 
 test("2.x prompts use /api/session/{id}/prompt and only re-select what changed", () => {

@@ -40,6 +40,40 @@ test("model/list pagination stops on a repeated cursor and still rejects corrupt
   await assert.rejects(fetchAllCodexModels(async () => ({ data: "corrupt" })), /invalid model catalog/);
 });
 
+test("model/list pagination stops on multi-step cursor cycles and enforces the page cap", async () => {
+  const cyclePages = {
+    "": { data: [{ id: "m1", model: "m1" }], nextCursor: "c1" },
+    c1: { data: [{ id: "m2", model: "m2" }], nextCursor: "c2" },
+    c2: { data: [{ id: "m3", model: "m3" }], nextCursor: "c1" }
+  };
+  let cycleCalls = 0;
+  const cycleModels = await fetchAllCodexModels(async params => {
+    cycleCalls += 1;
+    return cyclePages[params.cursor || ""];
+  });
+  assert.equal(cycleCalls, 3);
+  assert.deepEqual(cycleModels.map(model => model.model), ["m1", "m2", "m3"]);
+
+  let capCalls = 0;
+  const capModels = await fetchAllCodexModels(async () => {
+    capCalls += 1;
+    return { data: [{ id: `cap-${capCalls}`, model: `cap-${capCalls}` }], nextCursor: `cursor-${capCalls}` };
+  });
+  assert.equal(capCalls, 20);
+  assert.equal(capModels.length, 20);
+});
+
+test("Codex Default model selection clears explicit pin instead of locking current default model", async () => {
+  const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
+  const start = source.indexOf("if (defaultModel) {");
+  const end = source.indexOf("list.appendChild(auto);", start);
+  const block = source.slice(start, end);
+  assert.match(block, /!selectedModel \? "selected" : ""/);
+  assert.doesNotMatch(block, /selectedModel === defaultModel\.model/);
+  assert.match(block, /applyModelSelection\(\s*"",\s*t\("codex\.models\.defaultTitle"\)/);
+  assert.doesNotMatch(block, /applyModelSelection\(\s*defaultModel\.model/);
+});
+
 test("hidden models preserve their flag and are explicitly separated in the picker", async () => {
   const normalized = normalizeCodexModels({
     data: [
