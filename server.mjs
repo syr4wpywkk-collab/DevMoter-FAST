@@ -19,7 +19,7 @@ import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFai
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
 import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
 import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
-import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile } from "./server/security-helpers.mjs";
+import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, validateDevinRpcRequest, normalizeNewProjectPath, readDistStaticFile } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
 import { createHostValidator, parseAllowedHosts } from "./server/host-validation.mjs";
@@ -3377,10 +3377,6 @@ async function codexEvents(req, res) {
   res.on("close", cleanup);
 }
 
-const DEVIN_RPC_ALLOWLIST = new Set([
-  "session/new", "session/list", "session/prompt", "session/load", "session/set_config_option"
-]);
-
 const DEVIN_NOTIFY_ALLOWLIST = new Set([
   "session/cancel"
 ]);
@@ -3391,13 +3387,9 @@ async function devinRpc(req, res) {
     const method = payload?.method;
     const params = payload?.params ?? {};
 
-    if (typeof method !== "string" || !DEVIN_RPC_ALLOWLIST.has(method)) {
-      json(res, 400, { error: "Devin RPC method is not allowed" });
-      return;
-    }
-
-    if (!params || typeof params !== "object" || Array.isArray(params)) {
-      json(res, 400, { error: "Devin RPC params must be an object" });
+    const check = validateDevinRpcRequest(method, params);
+    if (!check.ok) {
+      json(res, 400, { error: check.error });
       return;
     }
 

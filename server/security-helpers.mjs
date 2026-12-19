@@ -229,3 +229,38 @@ export function codexRpcAuthorityOverride(method, params) {
   if (!params || typeof params !== "object" || Array.isArray(params)) return null;
   return CODEX_RPC_AUTHORITY_KEYS.find(key => Object.prototype.hasOwnProperty.call(params, key)) ?? null;
 }
+
+export const DEVIN_RPC_ALLOWLIST = new Set([
+  "session/new", "session/list", "session/prompt", "session/load", "session/set_config_option"
+]);
+
+export const DEVIN_SESSION_SCOPED_RPC = new Set([
+  "session/prompt", "session/load", "session/set_config_option"
+]);
+
+const MAX_DEVIN_SESSION_ID_LEN = 256;
+
+/**
+ * Validate a Devin RPC request envelope and ensure session-scoped operations
+ * carry a non-empty, well-formed sessionId.
+ * Returns { ok: true } or { ok: false, error: string }.
+ */
+export function validateDevinRpcRequest(method, params) {
+  if (typeof method !== "string" || !DEVIN_RPC_ALLOWLIST.has(method)) {
+    return { ok: false, error: "Devin RPC method is not allowed" };
+  }
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return { ok: false, error: "Devin RPC params must be an object" };
+  }
+  if (DEVIN_SESSION_SCOPED_RPC.has(method)) {
+    const rawId = params.sessionId;
+    if (typeof rawId !== "string") {
+      return { ok: false, error: `Devin ${method} requires sessionId` };
+    }
+    const sessionId = rawId.trim();
+    if (!sessionId || sessionId.length > MAX_DEVIN_SESSION_ID_LEN || CONTROL_CHARS.test(sessionId)) {
+      return { ok: false, error: `Devin ${method} requires a valid sessionId` };
+    }
+  }
+  return { ok: true };
+}
