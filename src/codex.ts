@@ -5,6 +5,13 @@ import { chatHistoryTriggerMarkup } from "./chat-history-trigger.mjs";
 import { codexThreadStatusToExecutionState, codexTurnStatusToExecutionState, isExecutionActive, type ExecutionState } from "./execution-state.mjs";
 import { bindLanguageSelectors, formatDateTime, formatNumber, formatRelativeTime, localeTag, speechRecognitionLanguage, t, tApp, translateServerMessage } from "./i18n";
 import { apiErrorMessage } from "./api-error.mjs";
+import {
+  createAttachmentBatchItem,
+  markAttachmentCancelled,
+  runAttachmentBatch,
+  runAttachmentItem,
+  type AttachmentUploadStatus
+} from "./attachment-batch.mjs";
 
 function escapeHtml(value: unknown): string {
   return String(value ?? "")
@@ -136,6 +143,10 @@ type PendingAttachment = {
   dataUrl?: string;
   uploadId?: string;
   size: number;
+  status?: AttachmentUploadStatus;
+  attempts?: number;
+  error?: string;
+  file?: File;
 };
 
 type FailedCodexSendDraft = {
@@ -540,6 +551,7 @@ export function mountCodexRemote(
   let projects: ProjectSummary[] = [];
   let activeProject: ProjectSummary | null = null;
   let pendingAttachments: PendingAttachment[] = [];
+  const attachmentControllers = new Map<string, AbortController>();
   let selectedContextRefs: Array<{ path: string; kind: "file" | "folder" }> = [];
   // Thread selected by a switch whose history has not been rendered yet.
   let unloadedSwitchThreadId: string | null = null;
@@ -1852,13 +1864,34 @@ export function mountCodexRemote(
     promptInput.style.height = `${Math.min(promptInput.scrollHeight, 160)}px`;
   }
 
+  function formatUploadError(error: unknown): string {
+    return error instanceof Error ? translateServerMessage(error.message) : String(error);
+  }
+
+  async function retryAttachment(attachment: PendingAttachment) {
+    if (!attachment.file) return;
+    const controller = new AbortController();
+    attachmentControllers.set(attachment.id, controller);
+    try {
+      await runAttachmentItem(
+        attachment,
+        (item, signal) => uploadAttachment(item.file!, item.kind, signal),
+        { signal: controller.signal, onUpdate: () => renderAttachments(), formatError: formatUploadError }
+      );
+    } finally {
+      attachmentControllers.delete(attachment.id);
+    }
+  }
+
   function renderAttachments() {
     attachmentStrip.replaceChildren();
     attachmentStrip.classList.toggle("hidden", pendingAttachments.length === 0);
 
     for (const attachment of pendingAttachments) {
       const chip = document.createElement("div");
+      const status = attachment.status ?? (attachment.uploadId ? "succeeded" : "pending");
       chip.className = "cx-attachment-chip";
+      chip.dataset.status = status;
 
       if (attachment.kind === "image" && attachment.dataUrl) {
         const img = document.createElement("img");
@@ -1876,10 +1909,40 @@ export function mountCodexRemote(
       name.textContent = attachment.name;
       chip.appendChild(name);
 
+      if (status === "uploading") {
+        const state = document.createElement("span");
+        state.className = "cx-attachment-status";
+        state.textContent = "…";
+        chip.appendChild(state);
+      } else if (status === "failed" || status === "cancelled") {
+        const state = document.createElement("span");
+        state.className = "cx-attachment-status";
+        state.textContent = status === "failed" ? "!" : "⊘";
+        if (attachment.error) state.title = attachment.error;
+        chip.appendChild(state);
+
+        if (attachment.file) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = "↻";
+          retry.setAttribute("aria-label", `Retry ${attachment.name}`);
+          retry.addEventListener("click", () => { void retryAttachment(attachment); });
+          chip.appendChild(retry);
+        }
+      }
+
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "×";
       remove.addEventListener("click", () => {
+        const controller = attachmentControllers.get(attachment.id);
+        if (controller) {
+          controller.abort();
+          attachmentControllers.delete(attachment.id);
+          markAttachmentCancelled(attachment);
+          renderAttachments();
+          return;
+        }
         pendingAttachments = pendingAttachments.filter(item => item.id !== attachment.id);
         renderAttachments();
         if (attachment.uploadId) {
@@ -1905,7 +1968,8 @@ export function mountCodexRemote(
 
   async function uploadAttachment(
     blob: File,
-    kind: "image" | "file"
+    kind: "image" | "file",
+    signal?: AbortSignal
   ): Promise<PendingAttachment> {
     const limit = kind === "image" ? 10 * 1024 * 1024 : 15 * 1024 * 1024;
     if (blob.size > limit) {
@@ -1928,7 +1992,8 @@ export function mountCodexRemote(
           name: blob.name,
           type: blob.type || "application/octet-stream",
           data: dataUrl
-        })
+        }),
+        signal
       },
       120_000,
       () => new Error(t("codex.upload.timeout"))
@@ -1950,16 +2015,39 @@ export function mountCodexRemote(
   }
 
   async function addFiles(files: FileList | File[], forceImages = false) {
-    try {
-      for (const blob of Array.from(files)) {
-        const kind: "image" | "file" =
-          forceImages || blob.type.startsWith("image/") ? "image" : "file";
-        pendingAttachments.push(await uploadAttachment(blob, kind));
+    const items: PendingAttachment[] = Array.from(files).map(blob => {
+      const kind: "image" | "file" =
+        forceImages || blob.type.startsWith("image/") ? "image" : "file";
+      return createAttachmentBatchItem({ id: uid(), file: blob, kind }) as PendingAttachment;
+    });
+    if (!items.length) return;
+    pendingAttachments.push(...items);
+    renderAttachments();
+
+    const summary = await runAttachmentBatch(
+      items,
+      (item, signal) => uploadAttachment(item.file!, item.kind, signal),
+      {
+        getSignal: item => {
+          const controller = new AbortController();
+          attachmentControllers.set(item.id, controller);
+          return controller.signal;
+        },
+        onUpdate: item => {
+          if (item.status !== "uploading") attachmentControllers.delete(item.id);
+          renderAttachments();
+        },
+        formatError: formatUploadError
       }
-    } catch (error) {
-      addMessage("system", error instanceof Error ? translateServerMessage(error.message) : String(error));
-    } finally {
-      renderAttachments();
+    );
+    if (summary.failed > 0) {
+      const firstError = items.find(item => item.status === "failed")?.error || t("codex.upload.failed");
+      addMessage(
+        "system",
+        summary.hasPartialFailure
+          ? `${summary.succeeded}/${summary.total} uploaded · ${summary.failed} failed: ${firstError}`
+          : firstError
+      );
     }
   }
 
