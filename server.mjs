@@ -19,7 +19,7 @@ import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFai
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
 import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
 import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
-import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
+import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
 import { createHostValidator, parseAllowedHosts } from "./server/host-validation.mjs";
@@ -3214,6 +3214,15 @@ async function codexRpc(req, res) {
 
     if (/^(?:thread|turn)\//.test(String(method)) && (!params || typeof params !== "object" || Array.isArray(params))) {
       json(res, 400, { error: "Codex thread and turn params must be an object" });
+      return;
+    }
+
+    const paramCheck = validateCodexRpcParams(method, params);
+    if (!paramCheck.ok) {
+      json(res, 400, {
+        error: paramCheck.error,
+        ...(paramCheck.code ? { code: paramCheck.code } : {})
+      });
       return;
     }
 
