@@ -1377,6 +1377,7 @@ export function mountCodexRemote(
         selectedContextRefs = retryDraft.contextRefs.map(item => ({ ...item }));
         renderAttachments();
         resizeComposer();
+        drafts.capture();
         promptInput.focus();
         promptInput.setSelectionRange(promptInput.value.length, promptInput.value.length);
         failedDetails.open = false;
@@ -2188,13 +2189,7 @@ export function mountCodexRemote(
       }
     }
 
-    promptInput.value = "";
-    drafts.capture();
-    pendingAttachments = [];
-    selectedContextRefs = [];
     hideContextPalette();
-    renderAttachments();
-    resizeComposer();
     closePlusMenu();
     activeAssistantBubble = null;
     setExecutionState("running");
@@ -2215,6 +2210,12 @@ export function mountCodexRemote(
         params,
         { operationId }
       );
+      promptInput.value = "";
+      pendingAttachments = [];
+      selectedContextRefs = [];
+      renderAttachments();
+      resizeComposer();
+      drafts.capture();
       if (activeSendDraft === sendDraft) activeTurnId = result?.turn?.id ?? activeTurnId;
     } catch (error) {
       setExecutionState("failed");
