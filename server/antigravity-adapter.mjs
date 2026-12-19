@@ -278,14 +278,14 @@ function signalRun(child, sig) {
   }
 }
 
-function killTree(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return null;
+function killTree(child, killGraceMs = KILL_GRACE_MS) {
+  if (child.exitCode !== null || child.signalCode !== null) return () => {};
   signalRun(child, "SIGTERM");
   const timer = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) signalRun(child, "SIGKILL");
-  }, KILL_GRACE_MS);
+  }, killGraceMs);
   timer.unref?.();
-  return timer;
+  return () => clearTimeout(timer);
 }
 
 /** Run one prompt and emit parser events as NDJSON lines arrive. */
@@ -302,6 +302,7 @@ export function runAntigravityPrompt({
   onSpawn = () => {},
   signal,
   maxRunMs = ANTIGRAVITY_MAX_RUN_MS,
+  killGraceMs = KILL_GRACE_MS,
   env = antigravityChildEnv(),
   spawnImpl = spawn
 }) {
@@ -312,13 +313,13 @@ export function runAntigravityPrompt({
     let stderr = "";
     let stopped = null;
     let settled = false;
-    let killTimer = null;
+    let clearKillTimer = () => {};
     let rl = null;
     const settle = (fn, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+      clearKillTimer();
       rl?.close();
       signal?.removeEventListener("abort", onAbort);
       fn(value);
@@ -341,7 +342,7 @@ export function runAntigravityPrompt({
     const stop = reason => {
       if (stopped) return;
       stopped = reason;
-      killTimer = killTree(child);
+      clearKillTimer = killTree(child, killGraceMs);
     };
     const onAbort = () => stop("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -366,7 +367,7 @@ export function runAntigravityPrompt({
       else if (error?.code === "EACCES" || error?.code === "EPERM") settle(rejectPromise, new AntigravityError("Antigravity CLI (agy) is not executable", 503, "not_executable"));
       else settle(rejectPromise, new AntigravityError("Antigravity CLI could not be started", 502, "failed"));
     });
-    child.on("close", code => {
+    child.on("close", (code, signalCode) => {
       if (stopped === "cancelled") return settle(rejectPromise, new AntigravityError("Antigravity run cancelled", 499, "cancelled"));
       if (stopped === "timeout") return settle(rejectPromise, new AntigravityError("Antigravity CLI timed out", 504, "timeout"));
       const outcome = parser.finish();
@@ -376,7 +377,10 @@ export function runAntigravityPrompt({
       if (outcome.result?.status === "SUCCESS") {
         return settle(resolvePromise, { text: outcome.text, conversationId: outcome.sessionId, result: outcome.result });
       }
-      if (code !== 0) return settle(rejectPromise, classifyAntigravityFailure(stderr || outcome.result?.text || ""));
+      if (code !== 0) {
+        const detail = stderr || outcome.result?.text || (signalCode ? `terminated by signal ${signalCode}` : "");
+        return settle(rejectPromise, classifyAntigravityFailure(detail));
+      }
       settle(rejectPromise, new AntigravityError("Antigravity CLI response could not be read", 502, "failed"));
     });
   });
@@ -1144,7 +1148,9 @@ export function createAntigravityRunRegistry({ maxConcurrent = ANTIGRAVITY_DEFAU
         throw new AntigravityError("This Antigravity conversation is already running", 409, "busy");
       }
       if (runs.size >= limit) throw new AntigravityError("Too many Antigravity runs are active", 429, "concurrency_limit");
-      runs.set(runId, { conversationId, controller, pid: null });
+      let resolveDone;
+      const done = new Promise(resolve => { resolveDone = resolve; });
+      runs.set(runId, { conversationId, controller, pid: null, state: "running", startedAt: Date.now(), done, resolveDone });
     },
     trackProcess(runId, child) {
       const pid = child?.pid;
@@ -1155,21 +1161,41 @@ export function createAntigravityRunRegistry({ maxConcurrent = ANTIGRAVITY_DEFAU
       child.once?.("close", () => { trackedPids.delete(pid); });
       child.once?.("error", () => { trackedPids.delete(pid); });
     },
+    get(runId) {
+      const run = runs.get(runId);
+      if (!run) return null;
+      return { runId, conversationId: run.conversationId, state: run.state, startedAt: run.startedAt };
+    },
     cancel(runId) {
       const run = runs.get(runId);
       if (!run) return false;
+      run.state = "stopping";
       run.controller.abort();
       return true;
     },
     cancelAll() {
       const count = runs.size;
-      for (const run of runs.values()) run.controller.abort();
+      for (const run of runs.values()) {
+        run.state = "stopping";
+        run.controller.abort();
+      }
       reapOrphans();
       return count;
     },
     reapOrphans,
+    async cancelAndWait(runId) {
+      const run = runs.get(runId);
+      if (!run) return false;
+      run.state = "stopping";
+      run.controller.abort();
+      await run.done;
+      return true;
+    },
     end(runId) {
+      const run = runs.get(runId);
+      if (!run) return;
       runs.delete(runId);
+      run.resolveDone();
     },
     get activePids() { return [...trackedPids]; },
     get size() { return runs.size; },
