@@ -184,31 +184,8 @@ export function createAntigravityStreamParser() {
       return events;
     }
 
-    // Compatibility with the Claude-style stream shape used by sibling CLI
-    // integrations. This is only a fallback; agy's canonical event envelope above
-    // is the primary contract.
-    if (!parser.sessionId) session(message.session_id || message.conversation_id, events);
-    if (message.type === "stream_event") {
-      const event = message.event || {};
-      if (event.type === "content_block_delta" && event.delta?.type === "text_delta") {
-        pushText(parser, events, String(event.delta.text || ""));
-      } else if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
-        events.push({ type: "tool", name: String(event.content_block.name || "tool").slice(0, 80) });
-      }
-    } else if (message.type === "assistant") {
-      const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
-      if (!parser.text) {
-        pushText(parser, events, blocks.filter(block => block?.type === "text").map(block => String(block.text || "")).join(""));
-      }
-    } else if (message.type === "result") {
-      parser.result = {
-        status: message.is_error ? "ERROR" : "SUCCESS",
-        isError: Boolean(message.is_error),
-        text: typeof message.result === "string" ? message.result : String(message.error?.message || message.error || ""),
-        error: typeof message.error === "string" ? message.error : "",
-        usage: null
-      };
-    }
+    // Ignore non-canonical/unsupported stream shapes rather than falling back
+    // to undocumented formats.
     return events;
   }
 
