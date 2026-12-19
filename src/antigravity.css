@@ -341,7 +341,7 @@
   box-shadow: var(--agy-overlay-shadow);
 }
 .agy-plus-menu:not([hidden]) {
-  width: min(calc(100vw - var(--space-8)), 260px);
+  width: min(calc(100% - var(--space-8)), 260px);
   padding: var(--space-1);
 }
 .agy-plus-menu button {
@@ -606,6 +606,8 @@ body.antigravity-mode #app { height: var(--dm-viewport-height, 100dvh); }
   .agy-empty-state .agy-health { max-width: 82vw; }
   .agy-transcript { padding-top: var(--space-3); }
   .agy-setup { top: var(--space-2); width: calc(100% - var(--space-4)); }
+  .agy-composer textarea { font-size: max(16px, var(--font-size-body)); }
+  .agy-cancel { min-height: 44px; }
   .agy-plugin-panel { margin: 0; width: 100%; max-height: 78dvh; border-right: 0; border-bottom: 0; border-left: 0; border-radius: var(--radius-panel) var(--radius-panel) 0 0; }
 }
 
