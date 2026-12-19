@@ -638,6 +638,46 @@ export async function listAntigravityModels({
   return parseAntigravityModels(result.stdout);
 }
 
+/** Validate a requested model id against a dynamically fetched model list. */
+export function validateAntigravityModelSelection(model, availableModels) {
+  const selected = cleanModel(model);
+  if (!selected) return null;
+  const list = Array.isArray(availableModels) ? availableModels : [];
+  if (list.length === 0) {
+    throw new AntigravityError("No Antigravity models are currently available", 503, "no_models_available");
+  }
+  const allowedIds = new Set(
+    list
+      .map(item => (typeof item === "string" ? item.trim() : typeof item?.id === "string" ? item.id.trim() : ""))
+      .filter(Boolean)
+  );
+  if (!allowedIds.has(selected)) {
+    throw new AntigravityError(`Antigravity model "${selected}" is not supported`, 400, "unsupported_model");
+  }
+  return selected;
+}
+
+/** Fetch available models from the CLI and verify the requested selection. */
+export async function resolveAntigravityModelSelection(model, {
+  listModels = null,
+  bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
+  env = process.env,
+  probe = commandProbe
+} = {}) {
+  const selected = cleanModel(model);
+  if (!selected) return null;
+  let available;
+  try {
+    available = typeof listModels === "function"
+      ? await listModels()
+      : await listAntigravityModels({ bin, env, probe });
+  } catch (error) {
+    if (error instanceof AntigravityError) throw error;
+    throw new AntigravityError("Failed to fetch Antigravity models", 502, "model_list_failed");
+  }
+  return validateAntigravityModelSelection(selected, available);
+}
+
 const UNSUPPORTED_COMMAND = /unknown (?:command|subcommand)|unrecognized (?:command|subcommand|option)|invalid (?:command|subcommand)|no such command/i;
 
 function agentFromRow(row) {
@@ -1154,6 +1194,7 @@ export async function handleAntigravityChatRequest({
   registry,
   redact: baseRedact = value => value,
   run = runAntigravityPrompt,
+  listModels = null,
   audit = null,
   sessionStore = null,
   ownerId = null,
@@ -1164,6 +1205,9 @@ export async function handleAntigravityChatRequest({
   const runId = String(payload?.runId || "");
   if (!isAntigravityRunId(runId)) throw new AntigravityError("Antigravity run id is invalid", 400, "invalid_run_id");
   const conversationId = payload?.conversationId ? cleanConversationId(payload.conversationId) : null;
+  const validatedModel = listModels && payload?.model
+    ? await resolveAntigravityModelSelection(payload.model, { listModels, bin, env })
+    : payload?.model;
   const actorOwnerId = cleanOwnerId(ownerId ?? payload?.ownerId);
   const osSessionId = cleanOwnerId(payload?.osSessionId);
   if (conversationId && sessionStore?.get) {
@@ -1171,7 +1215,7 @@ export async function handleAntigravityChatRequest({
   }
   antigravityArgs(payload?.prompt, {
     conversationId,
-    model: payload?.model,
+    model: validatedModel,
     cwd,
     mode: payload?.mode,
     effort: payload?.effort,
@@ -1279,6 +1323,9 @@ export function createAntigravityAdapter({
     shutdown: () => registry.cancelAll(),
     health: options => inspectAntigravity({ bin, env, ...(options || {}) }),
     models: options => listAntigravityModels({ bin, env, ...(options || {}) }),
+    validateModel: (model, options) => resolveAntigravityModelSelection(model, {
+      listModels: () => listAntigravityModels({ bin, env, ...(options || {}) })
+    }),
     agents: options => listAntigravityAgents({ bin, env, ...(options || {}) }),
     conversations: options => listAntigravityConversations({ bin, env, store: sessionStore, ...(options || {}) }),
     plugins: options => listAntigravityPlugins({ bin, env, ...(options || {}) }),
