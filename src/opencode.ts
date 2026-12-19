@@ -622,6 +622,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   let awaitingReply: { sessionId: string; until: number } | null = null;
   const AWAITING_REPLY_MS = 10 * 60_000;
   let submitInFlight = false;
+  let createSessionPromise: Promise<string | null> | null = null;
   let resumeSyncInFlight = false;
   const liveText = new Map<string, HTMLElement>();
   // Raw assistant text is canonical; rendered Markdown never supplies stream state.
@@ -1899,7 +1900,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
   }
 
-  async function createSession() {
+  function createSession(): Promise<string | null> {
+    if (createSessionPromise) return createSessionPromise;
+    newSessionSide.disabled = true;
+    newSessionTop.disabled = true;
+    createSessionPromise = createSessionUnlocked().finally(() => {
+      createSessionPromise = null;
+      newSessionSide.disabled = !online;
+      newSessionTop.disabled = !online;
+    });
+    return createSessionPromise;
+  }
+
+  async function createSessionUnlocked() {
     setActivity(t("opencode.activity.creating"), "creating");
 
     try {
