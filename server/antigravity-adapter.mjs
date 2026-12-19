@@ -239,22 +239,41 @@ export function antigravitySecretsFromEnv(baseEnv = process.env) {
   return [baseEnv?.GEMINI_API_KEY, baseEnv?.GOOGLE_API_KEY].filter(value => typeof value === "string" && value.length >= 8);
 }
 
-function signalRun(child, sig) {
+function signalPid(pid, sig) {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return;
   try {
-    if (OWN_GROUP && child.pid) process.kill(-child.pid, sig);
-    else child.kill(sig);
+    if (OWN_GROUP) process.kill(-pid, sig);
+    else process.kill(pid, sig);
   } catch {
+    try { process.kill(pid, sig); } catch { /* already gone */ }
+  }
+}
+
+function isPidAlive(pid) {
+  if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function signalRun(child, sig) {
+  signalPid(child.pid, sig);
+  if (!child.pid) {
     try { child.kill(sig); } catch { /* already gone */ }
   }
 }
 
 function killTree(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode !== null || child.signalCode !== null) return null;
   signalRun(child, "SIGTERM");
   const timer = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) signalRun(child, "SIGKILL");
   }, KILL_GRACE_MS);
   timer.unref?.();
+  return timer;
 }
 
 /** Run one prompt and emit parser events as NDJSON lines arrive. */
@@ -268,6 +287,7 @@ export function runAntigravityPrompt({
   sandbox = false,
   bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
   onEvent = () => {},
+  onSpawn = () => {},
   signal,
   maxRunMs = ANTIGRAVITY_MAX_RUN_MS,
   env = antigravityChildEnv(),
@@ -280,10 +300,14 @@ export function runAntigravityPrompt({
     let stderr = "";
     let stopped = null;
     let settled = false;
+    let killTimer = null;
+    let rl = null;
     const settle = (fn, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+      rl?.close();
       signal?.removeEventListener("abort", onAbort);
       fn(value);
     };
@@ -301,10 +325,11 @@ export function runAntigravityPrompt({
     } catch {
       return rejectPromise(new AntigravityError("Antigravity CLI could not be started", 502, "failed"));
     }
+    try { onSpawn(child); } catch { /* observer errors must not break spawn */ }
     const stop = reason => {
       if (stopped) return;
       stopped = reason;
-      killTree(child);
+      killTimer = killTree(child);
     };
     const onAbort = () => stop("cancelled");
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -315,7 +340,8 @@ export function runAntigravityPrompt({
       stop("failed");
       return settle(rejectPromise, new AntigravityError("Antigravity CLI output is unavailable", 502, "failed"));
     }
-    createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", line => {
+    rl = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    rl.on("line", line => {
       for (const event of parser.push(line)) {
         try { onEvent(event); } catch { /* listener errors must not kill the CLI run */ }
       }
@@ -734,10 +760,30 @@ function promptHash(prompt) {
   return createHash("sha256").update(String(prompt || ""), "utf8").digest("hex").slice(0, 16);
 }
 
-/** One active turn per conversation and a global process concurrency cap. */
+/** One active turn per conversation, global concurrency cap, and orphan cleanup. */
 export function createAntigravityRunRegistry({ maxConcurrent = ANTIGRAVITY_DEFAULT_CONCURRENCY } = {}) {
   const limit = Math.max(1, Math.min(16, Math.floor(Number(maxConcurrent) || ANTIGRAVITY_DEFAULT_CONCURRENCY)));
   const runs = new Map();
+  const trackedPids = new Set();
+
+  function reapOrphans({ graceMs = KILL_GRACE_MS } = {}) {
+    let signalled = 0;
+    for (const pid of [...trackedPids]) {
+      if (!isPidAlive(pid)) {
+        trackedPids.delete(pid);
+        continue;
+      }
+      signalPid(pid, "SIGTERM");
+      signalled += 1;
+      const timer = setTimeout(() => {
+        if (isPidAlive(pid)) signalPid(pid, "SIGKILL");
+        trackedPids.delete(pid);
+      }, graceMs);
+      timer.unref?.();
+    }
+    return signalled;
+  }
+
   return {
     begin(runId, conversationId, controller) {
       if (runs.has(runId)) throw new AntigravityError("This Antigravity run is already active", 409, "busy");
@@ -745,7 +791,16 @@ export function createAntigravityRunRegistry({ maxConcurrent = ANTIGRAVITY_DEFAU
         throw new AntigravityError("This Antigravity conversation is already running", 409, "busy");
       }
       if (runs.size >= limit) throw new AntigravityError("Too many Antigravity runs are active", 429, "concurrency_limit");
-      runs.set(runId, { conversationId, controller });
+      runs.set(runId, { conversationId, controller, pid: null });
+    },
+    trackProcess(runId, child) {
+      const pid = child?.pid;
+      if (!pid || !Number.isInteger(pid) || pid <= 0) return;
+      trackedPids.add(pid);
+      const run = runs.get(runId);
+      if (run) run.pid = pid;
+      child.once?.("close", () => { trackedPids.delete(pid); });
+      child.once?.("error", () => { trackedPids.delete(pid); });
     },
     cancel(runId) {
       const run = runs.get(runId);
@@ -753,9 +808,17 @@ export function createAntigravityRunRegistry({ maxConcurrent = ANTIGRAVITY_DEFAU
       run.controller.abort();
       return true;
     },
+    cancelAll() {
+      const count = runs.size;
+      for (const run of runs.values()) run.controller.abort();
+      reapOrphans();
+      return count;
+    },
+    reapOrphans,
     end(runId) {
       runs.delete(runId);
     },
+    get activePids() { return [...trackedPids]; },
     get size() { return runs.size; },
     get limit() { return limit; }
   };
@@ -806,15 +869,7 @@ export async function handleAntigravityChatRequest({
   const onClose = () => {
     if (!res.writableFinished) controller.abort();
   };
-  res.on("close", onClose);
-  res.writeHead(200, {
-    "content-type": "application/x-ndjson; charset=utf-8",
-    "cache-control": "no-store",
-    "x-accel-buffering": "no"
-  });
-  write({ type: "start", runId });
-  const heartbeat = setInterval(() => write({ type: "ping" }), heartbeatMs);
-  heartbeat.unref?.();
+  let heartbeat = null;
   const auditBase = {
     runId,
     conversationId,
@@ -826,8 +881,17 @@ export async function handleAntigravityChatRequest({
     promptHash: promptHash(payload?.prompt),
     promptLength: String(payload?.prompt || "").length
   };
-  await audit?.record?.({ event: "run.start", ...auditBase }).catch?.(() => {});
   try {
+    res.on("close", onClose);
+    res.writeHead(200, {
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "cache-control": "no-store",
+      "x-accel-buffering": "no"
+    });
+    write({ type: "start", runId });
+    heartbeat = setInterval(() => write({ type: "ping" }), heartbeatMs);
+    heartbeat.unref?.();
+    await audit?.record?.({ event: "run.start", ...auditBase }).catch?.(() => {});
     const reply = await run({
       prompt: payload.prompt,
       conversationId,
@@ -839,7 +903,8 @@ export async function handleAntigravityChatRequest({
       bin,
       env,
       signal: controller.signal,
-      onEvent: write
+      onEvent: write,
+      onSpawn: child => registry.trackProcess?.(runId, child)
     });
     if (reply.conversationId && sessionStore) {
       await sessionStore.remember({
@@ -856,7 +921,7 @@ export async function handleAntigravityChatRequest({
     write({ type: "error", error: safe.error, code: safe.code });
     await audit?.record?.({ event: safe.code === "cancelled" ? "run.cancel" : "run.error", ...auditBase, ok: false, code: safe.code }).catch?.(() => {});
   } finally {
-    clearInterval(heartbeat);
+    if (heartbeat) clearInterval(heartbeat);
     registry.end(runId);
     res.off?.("close", onClose);
     if (!res.writableEnded && !res.destroyed) res.end();
@@ -887,6 +952,7 @@ export function createAntigravityAdapter({
     registry,
     sessionStore,
     audit,
+    shutdown: () => registry.cancelAll(),
     health: options => inspectAntigravity({ bin, env, ...(options || {}) }),
     models: options => listAntigravityModels({ bin, env, ...(options || {}) }),
     conversations: options => listAntigravityConversations({ bin, env, store: sessionStore, ...(options || {}) }),
