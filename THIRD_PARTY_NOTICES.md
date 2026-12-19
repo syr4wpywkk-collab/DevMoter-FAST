@@ -58,9 +58,9 @@ all MIT, resolved externally) are recorded in `vendor/pptx/NOTICE.md`.
 
 The current source tree does not bundle upstream provider logos, third-party photographs, illustrations, or font files. Provider names are presented textually for interoperability. See `RELEASE_LEGAL_AUDIT.md` for the review rule that applies before adding third-party visual assets.
 
-## DevMoter Base database engines
+## Separately installed DevMoter Base
 
-`base/engines/` vendors the unmodified sources of PostgreSQL (PostgreSQL License), SQLite (public domain), DuckDB (MIT) and Valkey (BSD-3-Clause), each pinned to an upstream commit in `base/engines/manifest.json`. Each engine keeps its upstream license file (`COPYRIGHT`, `LICENSE.md`, `LICENSE`, `COPYING`); see `base/engines/UPSTREAM.md`. The PolyForm Strict License of `base/` does not apply to them.
+Base and its database engines are not distributed in this FAST checkout. FAST may communicate with an independently installed Base instance over its configured local HTTP API. Preserve the applicable upstream notices with the Base installation. Historical FAST releases that included Base retain their original notices and license obligations.
 
 ## Connection QR codes
 

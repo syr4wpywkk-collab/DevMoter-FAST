@@ -349,8 +349,7 @@ The repository is licensed per folder:
 | Path | License |
 |---|---|
 | everything outside the folders below | [PolyForm Strict 1.0.0](./LICENSE) |
-| `base/` (DevMoter Base) | [PolyForm Strict 1.0.0](./base/LICENSE) |
-| `base/engines/<name>/` | each engine's upstream license (PostgreSQL License, SQLite public domain, DuckDB MIT, Valkey BSD-3-Clause); see [`base/engines/UPSTREAM.md`](./base/engines/UPSTREAM.md) |
+| DevMoter Base (separately installed) | Not distributed in this FAST checkout; consult the license of the Base installation. |
 | `math-engine/` (DevMoter Calc Engine) | proprietary, all rights reserved; see [`math-engine/LICENSE`](./math-engine/LICENSE) |
 | `vendor/<name>/`, `deepseek-harness-mobile/` | the license file in that folder |
 

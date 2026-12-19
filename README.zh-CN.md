@@ -447,8 +447,7 @@ DevMoter FAST 大量使用 AI 辅助实现、debug、protocol research、test、
 | 路径 | 许可证 |
 |---|---|
 | 以下目录以外的全部内容 | [PolyForm Strict 1.0.0](./LICENSE) |
-| `base/`（DevMoter Base） | [PolyForm Strict 1.0.0](./base/LICENSE) |
-| `base/engines/<名称>/` | 各引擎的上游许可证（PostgreSQL License、SQLite 公有领域、DuckDB MIT、Valkey BSD-3-Clause），见 [`base/engines/UPSTREAM.md`](./base/engines/UPSTREAM.md) |
+| DevMoter Base（单独安装） | 不随 FAST 源代码分发；请查阅 Base 安装包的许可证。 |
 | `math-engine/`（DevMoter Calc Engine） | 专有许可，保留所有权利，见 [`math-engine/LICENSE`](./math-engine/LICENSE) |
 | `vendor/<名称>/`、`deepseek-harness-mobile/` | 该目录中的许可证文件 |
 

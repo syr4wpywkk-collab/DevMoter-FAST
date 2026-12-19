@@ -23,6 +23,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: npm run check:boundaries
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint

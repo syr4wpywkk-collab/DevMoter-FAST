@@ -1,3 +1,0 @@
-PrepareStatement <- 'PREPARE' ColIdOrString TypeList? 'AS' Statement
-
-TypeList <- Parens(List(Type))
