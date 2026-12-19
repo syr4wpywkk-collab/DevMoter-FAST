@@ -3995,7 +3995,7 @@ const server = http.createServer(async (req, res) => {
     const level = accessLevel(url.pathname, req.method);
     // Paired devices and HOME sessions have already been revalidated by externalAuth.
     const isCliModeMutation = req.method !== "GET" && req.method !== "HEAD" && /^\/api\/system\/cli-mode(?:\/|$)/.test(url.pathname);
-    if (((level === 2 && /^\/api\/(browser|codex|devin|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
+    if (((level === 2 && /^\/api\/(browser|codex|devin|antigravity|integrations\/antigravity|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
         && !["paired-device", "home-mfa", "home-passkey", "passkey"].includes(ownerSession?.assurance)
         && !await systemFeatures.authenticate(req, { optional: true })) {
       json(res, 403, { error: "device-required", message: "この端末を登録してから操作してください。" });
