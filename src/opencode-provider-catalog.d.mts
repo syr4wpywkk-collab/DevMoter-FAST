@@ -24,6 +24,7 @@ export function buildOpenCodeProviderCatalog(input: {
   cacheTtlMs: number;
 };
 
+export function openCodeModelImageInputStatus(capabilities: unknown): "supported" | "unsupported" | "unknown";
 export function openCodeRunnerUnsupported(generation: string, model: any): string;
 export function openCodeModelChoice(model: any): {
   requiresKey: string[];
@@ -35,6 +36,16 @@ export function openCodeModelChoice(model: any): {
   reason: string;
   free: boolean;
   pricingTier: "free" | "paid" | "unknown";
+};
+
+export function validateSelectedOpenCodeModel(
+  selection: { providerID: string; modelID: string } | null | undefined,
+  catalog: { providers?: any[]; connected?: string[] }
+): {
+  valid: boolean;
+  reason: string;
+  provider: any | null;
+  model: any | null;
 };
 
 export function filterOpenCodePickerModels(providers: any[], options?: {

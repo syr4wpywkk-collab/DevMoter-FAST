@@ -128,6 +128,17 @@ export function createSessionControl({ homeDir, inspectSession, dispatchQueued, 
     await writeChain;
   }
 
+  function evaluateBudgetStopReason(budget, snapshot) {
+    if (!budget || budget.stopReason) return budget?.stopReason || null;
+    const usedTurns = Math.max(0, Number(snapshot?.turns || 0) - Number(budget.baseTurns || 0));
+    const usedTokens = Math.max(0, Number(snapshot?.tokens || 0) - Number(budget.baseTokens || 0));
+    return budget.maxTurns !== null && (usedTurns > budget.maxTurns || (!snapshot?.active && usedTurns >= budget.maxTurns))
+      ? `Turn budget reached (${usedTurns}/${budget.maxTurns})`
+      : budget.maxTokens !== null && usedTokens >= budget.maxTokens
+        ? `Token budget reached (${usedTokens}/${budget.maxTokens})`
+        : null;
+  }
+
   async function setBudget(backend, sessionId, payload) {
     const target = await ensureLoaded();
     const snapshot = await inspectSession(backend, sessionId, { wake: true });
@@ -229,9 +240,23 @@ export function createSessionControl({ homeDir, inspectSession, dispatchQueued, 
         if (index < 0) throw new Error("Queue item not found");
         if (target.queue[index].status === "dispatching") throw new Error("Queue item is being dispatched");
         if (payload.retry === true) {
-          if (target.queue[index].status !== "needs-review") throw new Error("Only unconfirmed sends can be retried");
-          target.queue[index].status = "pending";
-          addEvent(target, { sessionKey: target.queue[index].sessionKey, type: "queue", detail: "User explicitly retried unconfirmed follow-up" });
+          const item = target.queue[index];
+          if (item.status !== "needs-review") throw new Error("Only unconfirmed sends can be retried");
+          const budget = target.budgets[item.sessionKey];
+          if (budget) {
+            if (budget.stopReason) throw new Error(budget.stopReason);
+            const snapshot = await inspectSession(item.backend, item.sessionId);
+            const reason = evaluateBudgetStopReason(budget, snapshot);
+            if (reason) {
+              budget.stopReason = reason;
+              budget.interruptPending = Boolean(snapshot?.active);
+              addEvent(target, { sessionKey: item.sessionKey, type: "budget", detail: reason });
+              await persist();
+              throw new Error(reason);
+            }
+          }
+          item.status = "pending";
+          addEvent(target, { sessionKey: item.sessionKey, type: "queue", detail: "User explicitly retried unconfirmed follow-up" });
         }
         if (typeof payload.text === "string") {
           const text = payload.text.trim().slice(0, MAX_QUEUE_TEXT);
@@ -377,13 +402,7 @@ export function createSessionControl({ homeDir, inspectSession, dispatchQueued, 
         }
         const budget = target.budgets[sessionKey];
         if (budget && !budget.stopReason) {
-          const usedTurns = Math.max(0, Number(snapshot?.turns || 0) - Number(budget.baseTurns || 0));
-          const usedTokens = Math.max(0, Number(snapshot?.tokens || 0) - Number(budget.baseTokens || 0));
-          const reason = budget.maxTurns !== null && (usedTurns > budget.maxTurns || (!snapshot?.active && usedTurns >= budget.maxTurns))
-            ? `Turn budget reached (${usedTurns}/${budget.maxTurns})`
-            : budget.maxTokens !== null && usedTokens >= budget.maxTokens
-              ? `Token budget reached (${usedTokens}/${budget.maxTokens})`
-              : null;
+          const reason = evaluateBudgetStopReason(budget, snapshot);
           if (reason) {
             budget.stopReason = reason;
             budget.interruptPending = Boolean(snapshot?.active);

@@ -4,7 +4,11 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { JsonlUsageStore, summarizeUsage } from "../src/usage/store.js";
-import { evaluateBudget, type BudgetConfig } from "../src/usage/budget.js";
+import {
+  BudgetReservationTracker,
+  evaluateBudget,
+  type BudgetConfig,
+} from "../src/usage/budget.js";
 import type { PricingTable } from "../src/usage/pricing.js";
 import type { UsageRecord } from "../src/types.js";
 
@@ -141,4 +145,41 @@ test("evaluateBudget: disabled never exceeds", () => {
     pricing,
   );
   assert.equal(decision.exceeded, false);
+});
+
+test("evaluateBudget: counts in-flight paid reservations toward consecutive limit", () => {
+  const small: BudgetConfig = {
+    ...budget,
+    dailyPaidTokenLimit: null,
+    dailyTotalTokenLimit: null,
+    maxConsecutivePaidRuns: 3,
+  };
+  const records = [
+    rec({ model: "swe-2-medium", inputTokens: 10, outputTokens: 10 }),
+    rec({ model: "adaptive", inputTokens: 10, outputTokens: 10 }),
+  ];
+  assert.equal(
+    evaluateBudget(records, small, pricing, { inFlightPaidRuns: 1 }).exceeded,
+    false,
+  );
+  const blocked = evaluateBudget(records, small, pricing, {
+    inFlightPaidRuns: 2,
+  });
+  assert.equal(blocked.exceeded, true);
+  assert.equal(blocked.scope, "consecutive");
+  assert.match(blocked.reason, /in-flight/);
+});
+
+test("BudgetReservationTracker reserves and releases safely", () => {
+  const tracker = new BudgetReservationTracker();
+  assert.equal(tracker.getInFlightPaidRuns(), 0);
+  tracker.releasePaid();
+  assert.equal(tracker.getInFlightPaidRuns(), 0);
+  tracker.reservePaid();
+  tracker.reservePaid();
+  assert.equal(tracker.getInFlightPaidRuns(), 2);
+  tracker.releasePaid();
+  assert.equal(tracker.getInFlightPaidRuns(), 1);
+  tracker.releasePaid();
+  assert.equal(tracker.getInFlightPaidRuns(), 0);
 });
