@@ -30,9 +30,34 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTH_FAILURE = /unauthori[sz]ed|\b401\b|\b403\b|credential|not authenticated|authentication required|log(?:ged)? ?in|sign(?:ed)? ?in|oauth|token (?:is )?(?:invalid|expired)|permission to access|access token/i;
 const PERMISSION_FAILURE = /permission denied|tool permission|permissions? (?:were )?denied|not permitted|approval (?:was )?denied/i;
 const CONTROL = /[\u0000-\u001f\u007f]/;
-const MODES = new Set(["accept-edits", "auto", "plan"]);
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+export const ANTIGRAVITY_MODES = Object.freeze(["accept-edits", "auto", "plan"]);
+export const ANTIGRAVITY_EFFORTS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
+const MODES = new Set(ANTIGRAVITY_MODES);
+const EFFORTS = new Set(ANTIGRAVITY_EFFORTS);
+const APPROVAL_POLICIES = new Set(["default", "require-approval", "manual", "read-only"]);
 const OWN_GROUP = process.platform !== "win32";
+
+function modePolicyConflict(mode, approvalPolicy) {
+  if (!mode || !approvalPolicy || approvalPolicy === "default") return null;
+  if (approvalPolicy === "read-only" && (mode === "auto" || mode === "accept-edits")) {
+    return `Antigravity mode '${mode}' conflicts with read-only approval policy`;
+  }
+  if ((approvalPolicy === "require-approval" || approvalPolicy === "manual") && mode === "auto") {
+    return `Antigravity mode 'auto' conflicts with '${approvalPolicy}' approval policy`;
+  }
+  return null;
+}
+
+export function listAntigravityExecutionOptions({ approvalPolicy = null } = {}) {
+  const policy = cleanChoice(approvalPolicy, APPROVAL_POLICIES, "approval_policy");
+  return {
+    modes: ANTIGRAVITY_MODES.map(value => {
+      const reason = modePolicyConflict(value, policy);
+      return reason ? { value, enabled: false, reason } : { value, enabled: true };
+    }),
+    efforts: ANTIGRAVITY_EFFORTS.map(value => ({ value, enabled: true }))
+  };
+}
 
 export class AntigravityError extends Error {
   constructor(message, status = 400, code = "invalid") {
@@ -88,7 +113,8 @@ export function antigravityArgs(prompt, {
   cwd = null,
   mode = null,
   effort = null,
-  sandbox = false
+  sandbox = false,
+  approvalPolicy = null
 } = {}) {
   const text = String(prompt || "").trim();
   if (!text) throw new AntigravityError("Antigravity prompt is empty", 400, "empty_prompt");
@@ -103,6 +129,9 @@ export function antigravityArgs(prompt, {
   const selectedModel = cleanModel(model);
   if (selectedModel) args.push("--model", selectedModel);
   const selectedMode = cleanChoice(mode, MODES, "mode");
+  const policy = cleanChoice(approvalPolicy, APPROVAL_POLICIES, "approval_policy");
+  const conflict = modePolicyConflict(selectedMode, policy);
+  if (conflict) throw new AntigravityError(conflict, 403, "mode_policy_conflict");
   if (selectedMode) args.push("--mode", selectedMode);
   const selectedEffort = cleanChoice(effort, EFFORTS, "effort");
   if (selectedEffort) args.push("--effort", selectedEffort);
@@ -793,7 +822,8 @@ export async function handleAntigravityChatRequest({
     cwd,
     mode: payload?.mode,
     effort: payload?.effort,
-    sandbox: payload?.sandbox === true
+    sandbox: payload?.sandbox === true,
+    approvalPolicy: payload?.approvalPolicy ?? null
   });
   const controller = new AbortController();
   registry.begin(runId, conversationId, controller);

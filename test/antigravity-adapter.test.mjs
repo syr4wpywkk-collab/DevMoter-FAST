@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ANTIGRAVITY_DEFAULT_CONCURRENCY,
+  ANTIGRAVITY_EFFORTS,
+  ANTIGRAVITY_MODES,
   antigravityArgs,
   classifyAntigravityFailure,
   createAntigravityAudit,
@@ -15,6 +17,7 @@ import {
   handleAntigravityChatRequest,
   inspectAntigravity,
   listAntigravityConversations,
+  listAntigravityExecutionOptions,
   listAntigravityModels,
   listAntigravityPlugins,
   parseAntigravityConversations,
@@ -304,4 +307,65 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   }), error => error.code === "concurrency_limit" && error.status === 429);
   release({ text: "", conversationId: null });
   await first;
+});
+
+test("execution options disable modes that conflict with approval policy and reject unsupported or conflicting values", async () => {
+  assert.deepEqual(ANTIGRAVITY_MODES, ["accept-edits", "auto", "plan"]);
+  assert.deepEqual(ANTIGRAVITY_EFFORTS, ["low", "medium", "high", "xhigh", "max"]);
+
+  const defaultOpts = listAntigravityExecutionOptions();
+  assert.equal(defaultOpts.modes.every(item => item.enabled), true);
+  assert.equal(defaultOpts.efforts.every(item => item.enabled), true);
+
+  const requireApproval = listAntigravityExecutionOptions({ approvalPolicy: "require-approval" });
+  assert.equal(requireApproval.modes.find(item => item.value === "auto").enabled, false);
+  assert.equal(requireApproval.modes.find(item => item.value === "accept-edits").enabled, true);
+  assert.equal(requireApproval.modes.find(item => item.value === "plan").enabled, true);
+
+  const readOnly = listAntigravityExecutionOptions({ approvalPolicy: "read-only" });
+  assert.equal(readOnly.modes.find(item => item.value === "auto").enabled, false);
+  assert.equal(readOnly.modes.find(item => item.value === "accept-edits").enabled, false);
+  assert.equal(readOnly.modes.find(item => item.value === "plan").enabled, true);
+
+  assert.throws(() => listAntigravityExecutionOptions({ approvalPolicy: "bypass" }), error => error.code === "invalid_approval_policy");
+  assert.throws(
+    () => antigravityArgs("hi", { mode: "auto", approvalPolicy: "require-approval" }),
+    error => error.code === "mode_policy_conflict" && error.status === 403
+  );
+  assert.throws(
+    () => antigravityArgs("hi", { mode: "accept-edits", approvalPolicy: "read-only" }),
+    error => error.code === "mode_policy_conflict" && error.status === 403
+  );
+
+  const dir = await mkdtemp(join(tmpdir(), "agy-mode-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: ANTIGRAVITY_DEFAULT_CONCURRENCY });
+  const seen = [];
+  await handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry,
+    cwd: dir,
+    payload: { prompt: "first", runId: RUN, mode: "plan", effort: "low" },
+    run: async args => { seen.push({ mode: args.mode, effort: args.effort }); return { text: "ok", conversationId: null }; }
+  });
+  await handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry,
+    cwd: dir,
+    payload: { prompt: "second", runId: "2b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b", mode: "accept-edits", effort: "xhigh" },
+    run: async args => { seen.push({ mode: args.mode, effort: args.effort }); return { text: "ok", conversationId: null }; }
+  });
+  assert.deepEqual(seen, [
+    { mode: "plan", effort: "low" },
+    { mode: "accept-edits", effort: "xhigh" }
+  ]);
+  await assert.rejects(
+    handleAntigravityChatRequest({
+      res: fakeResponse(),
+      registry,
+      cwd: dir,
+      payload: { prompt: "blocked", runId: "3b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b", mode: "auto", approvalPolicy: "manual" },
+      run: async () => ({ text: "nope", conversationId: null })
+    }),
+    error => error.code === "mode_policy_conflict" && error.status === 403
+  );
 });
