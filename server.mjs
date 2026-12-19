@@ -19,9 +19,15 @@ import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFai
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
 import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
 import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
-import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
+import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams, validateDevinRpcRequest, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
+import {
+  DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+  DEFAULT_SSE_EVENT_MAX_BYTES,
+  enforcePayloadSizeLimit,
+  sanitizeInlineImages
+} from "./server/inline-image-guard.mjs";
 import { createHostValidator, parseAllowedHosts } from "./server/host-validation.mjs";
 import { createFixedWindowLimiter } from "./server/rate-limit.mjs";
 import { writeFileNoFollow } from "./server/safe-file.mjs";
@@ -2618,7 +2624,12 @@ async function opencodeSessionRoute(req, res, pathname) {
           finishLease();
         })();
       }
-      json(res, 200, { ok: true });
+      const confirmedModel = freeGuard.active && freeGuard.model ? freeGuard.model : (prompt.model || null);
+      json(res, 200, {
+        ok: true,
+        ...(confirmedModel ? { model: confirmedModel } : {}),
+        ...(freeGuard.active ? { freeOnly: true } : {})
+      });
     } else if (subroute === "context") {
       json(res, 200, await openCode.context(sessionId));
     } else if (subroute === "interrupt") {
@@ -2813,9 +2824,14 @@ async function opencodeEvents(req, res) {
             if (!canDeliverOpenCodeEvent(sseScope, event)) {
               continue;
             }
+            const { value: sanitizedEvent } = sanitizeInlineImages(event);
+            const { serialized } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedEvent), {
+              maxBytes: DEFAULT_SSE_EVENT_MAX_BYTES,
+              label: "opencode.sse.event"
+            });
             const ok = await writeWithBackpressure(
               res,
-              "data: " + stringifyRedactedJson(event) + "\n\n",
+              "data: " + serialized + "\n\n",
               streamSignal
             );
             if (!ok) return;
@@ -3117,7 +3133,16 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
       let redacted;
       try {
         payload = await readOpenCodeProxyJson(upstream.body);
-        redacted = stringifyRedactedJson(payload);
+        const { value: sanitizedPayload } = sanitizeInlineImages(payload);
+        const { serialized, truncated } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedPayload), {
+          maxBytes: DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+          label: "opencode.proxy.json"
+        });
+        if (truncated) {
+          json(res, 502, { error: "OpenCode returned an oversized JSON response" });
+          return;
+        }
+        redacted = serialized;
       } catch {
         if (upstreamTimedOut) {
           json(res, 504, { error: "OpenCode upstream request timed out", code: "UPSTREAM_TIMEOUT" });
@@ -3292,7 +3317,16 @@ async function codexRpc(req, res) {
         uploadRegistry.holdSessionLeases(`codex:${threadId}`, codexUploadIds);
       }
     }
-    json(res, 200, { result });
+    const { value: sanitizedResult } = sanitizeInlineImages(result);
+    const { truncated } = enforcePayloadSizeLimit(redactJsonSecrets({ result: sanitizedResult }), {
+      maxBytes: DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+      label: "codex.rpc.result"
+    });
+    if (truncated) {
+      json(res, 502, { error: "Codex RPC response exceeded size limit" });
+      return;
+    }
+    json(res, 200, { result: sanitizedResult });
   } catch (error) {
     const rawMessage = errorMessage(error);
     const message = rpcErrorMessage(error, { secrets: REDACTED_SECRETS, homeDir: HOME_DIR });
@@ -3466,8 +3500,13 @@ async function codexEvents(req, res) {
       return;
     }
     if (!canDeliverCodexEvent(sseScope, event, data)) return;
+    const { value: sanitizedData } = sanitizeInlineImages(data);
+    const { serialized } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedData), {
+      maxBytes: DEFAULT_SSE_EVENT_MAX_BYTES,
+      label: "codex.sse.event"
+    });
     res.write(`event: ${redactText(event)}\n`);
-    res.write(`data: ${stringifyRedactedJson(data)}\n\n`);
+    res.write(`data: ${serialized}\n\n`);
   };
 
   const onNotification = event => send("notification", event);
@@ -3516,10 +3555,6 @@ async function codexEvents(req, res) {
   res.on("close", cleanup);
 }
 
-const DEVIN_RPC_ALLOWLIST = new Set([
-  "session/new", "session/list", "session/prompt", "session/load", "session/set_config_option"
-]);
-
 const DEVIN_NOTIFY_ALLOWLIST = new Set([
   "session/cancel"
 ]);
@@ -3530,13 +3565,9 @@ async function devinRpc(req, res) {
     const method = payload?.method;
     const params = payload?.params ?? {};
 
-    if (typeof method !== "string" || !DEVIN_RPC_ALLOWLIST.has(method)) {
-      json(res, 400, { error: "Devin RPC method is not allowed" });
-      return;
-    }
-
-    if (!params || typeof params !== "object" || Array.isArray(params)) {
-      json(res, 400, { error: "Devin RPC params must be an object" });
+    const check = validateDevinRpcRequest(method, params);
+    if (!check.ok) {
+      json(res, 400, { error: check.error });
       return;
     }
 
@@ -3546,7 +3577,16 @@ async function devinRpc(req, res) {
       method === "session/prompt" ? { timeoutMs: 180000 } :
       method === "session/list" ? { timeoutMs: 90000 } : {}
     );
-    json(res, 200, { result });
+    const { value: sanitizedResult } = sanitizeInlineImages(result);
+    const { truncated } = enforcePayloadSizeLimit(redactJsonSecrets({ result: sanitizedResult }), {
+      maxBytes: DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+      label: "codex.rpc.result"
+    });
+    if (truncated) {
+      json(res, 502, { error: "Codex RPC response exceeded size limit" });
+      return;
+    }
+    json(res, 200, { result: sanitizedResult });
   } catch (error) {
     const rawMessage = errorMessage(error);
     const message = rpcErrorMessage(error, { secrets: REDACTED_SECRETS, homeDir: HOME_DIR });
@@ -3633,8 +3673,13 @@ async function devinEvents(req, res) {
 
   const send = (event, data) => {
     if (res.writableEnded || res.destroyed) return;
+    const { value: sanitizedData } = sanitizeInlineImages(data);
+    const { serialized } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedData), {
+      maxBytes: DEFAULT_SSE_EVENT_MAX_BYTES,
+      label: "codex.sse.event"
+    });
     res.write(`event: ${redactText(event)}\n`);
-    res.write(`data: ${stringifyRedactedJson(data)}\n\n`);
+    res.write(`data: ${serialized}\n\n`);
   };
 
   const onNotification = event => send("notification", event);
