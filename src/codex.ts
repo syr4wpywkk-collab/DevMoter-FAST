@@ -3587,9 +3587,7 @@ export function mountCodexRemote(
       if (defaultModel) {
         const auto = document.createElement("button");
         auto.type = "button";
-        auto.className = `cx-model-row ${
-          !selectedModel || selectedModel === defaultModel.model ? "selected" : ""
-        }`;
+        auto.className = `cx-model-row ${!selectedModel ? "selected" : ""}`;
         const strong = document.createElement("strong");
         const small = document.createElement("small");
         strong.textContent = t("codex.models.defaultTitle");
@@ -3599,8 +3597,8 @@ export function mountCodexRemote(
         auto.append(strong, small);
         auto.addEventListener("click", () => {
           void applyModelSelection(
-            defaultModel.model,
-            defaultModel.displayName || defaultModel.model
+            "",
+            t("codex.models.defaultTitle")
           ).catch(error => {
             modalBody.textContent = error instanceof Error ? translateServerMessage(error.message) : String(error);
           });
