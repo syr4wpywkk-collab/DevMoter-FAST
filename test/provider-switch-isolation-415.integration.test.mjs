@@ -1227,7 +1227,9 @@ test("OpenCode → Codex / API Chat (unifiedUI=1): switch isolates state and exp
     content: SYNTHETIC.cxNewAttachBody
   });
   await waitFor(
-    () => app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxNewAttachName),
+    () =>
+      app.$("#cxAttachmentStrip").textContent.includes(SYNTHETIC.cxNewAttachName) &&
+      app.$("#cxAttachmentStrip [data-status='succeeded']"),
     "Codex attachment chip"
   );
 
