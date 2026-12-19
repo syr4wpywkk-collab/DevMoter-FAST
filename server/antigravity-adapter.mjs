@@ -19,6 +19,7 @@ export const ANTIGRAVITY_MAX_RUN_MS = 30 * 60_000;
 export const ANTIGRAVITY_PROMPT_LIMIT = 20_000;
 export const ANTIGRAVITY_DEFAULT_CONCURRENCY = 2;
 export const ANTIGRAVITY_INSTALL_URL = "https://antigravity.google.com";
+export const ANTIGRAVITY_MIN_VERSION = "0.1.0";
 const TEXT_LIMIT = 200_000;
 const STDERR_LIMIT = 16 * 1024;
 const OUTPUT_LIMIT = 32 * 1024;
@@ -28,11 +29,37 @@ const PROBE_TIMEOUT_MS = 5_000;
 const LOCAL_SESSION_LIMIT = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTH_FAILURE = /unauthori[sz]ed|\b401\b|\b403\b|credential|not authenticated|authentication required|log(?:ged)? ?in|sign(?:ed)? ?in|oauth|token (?:is )?(?:invalid|expired)|permission to access|access token/i;
+const AUTH_EXPIRED = /(?:token|session|credential|oauth|auth(?:entication)?|login|sign[- ]?in)\s+(?:has\s+|is\s+)?expired|expired\s+(?:token|session|credential|oauth|auth(?:entication)?|login)|refresh token (?:is )?(?:invalid|expired)|re-?authenticate/i;
 const PERMISSION_FAILURE = /permission denied|tool permission|permissions? (?:were )?denied|not permitted|approval (?:was )?denied/i;
 const CONTROL = /[\u0000-\u001f\u007f]/;
-const MODES = new Set(["accept-edits", "auto", "plan"]);
-const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+export const ANTIGRAVITY_MODES = Object.freeze(["accept-edits", "auto", "plan"]);
+export const ANTIGRAVITY_EFFORTS = Object.freeze(["low", "medium", "high", "xhigh", "max"]);
+const MODES = new Set(ANTIGRAVITY_MODES);
+const EFFORTS = new Set(ANTIGRAVITY_EFFORTS);
+const APPROVAL_POLICIES = new Set(["default", "require-approval", "manual", "read-only"]);
 const OWN_GROUP = process.platform !== "win32";
+
+function modePolicyConflict(mode, approvalPolicy) {
+  if (!mode || !approvalPolicy || approvalPolicy === "default") return null;
+  if (approvalPolicy === "read-only" && (mode === "auto" || mode === "accept-edits")) {
+    return `Antigravity mode '${mode}' conflicts with read-only approval policy`;
+  }
+  if ((approvalPolicy === "require-approval" || approvalPolicy === "manual") && mode === "auto") {
+    return `Antigravity mode 'auto' conflicts with '${approvalPolicy}' approval policy`;
+  }
+  return null;
+}
+
+export function listAntigravityExecutionOptions({ approvalPolicy = null } = {}) {
+  const policy = cleanChoice(approvalPolicy, APPROVAL_POLICIES, "approval_policy");
+  return {
+    modes: ANTIGRAVITY_MODES.map(value => {
+      const reason = modePolicyConflict(value, policy);
+      return reason ? { value, enabled: false, reason } : { value, enabled: true };
+    }),
+    efforts: ANTIGRAVITY_EFFORTS.map(value => ({ value, enabled: true }))
+  };
+}
 
 export class AntigravityError extends Error {
   constructor(message, status = 400, code = "invalid") {
@@ -88,7 +115,8 @@ export function antigravityArgs(prompt, {
   cwd = null,
   mode = null,
   effort = null,
-  sandbox = false
+  sandbox = false,
+  approvalPolicy = null
 } = {}) {
   const text = String(prompt || "").trim();
   if (!text) throw new AntigravityError("Antigravity prompt is empty", 400, "empty_prompt");
@@ -103,6 +131,9 @@ export function antigravityArgs(prompt, {
   const selectedModel = cleanModel(model);
   if (selectedModel) args.push("--model", selectedModel);
   const selectedMode = cleanChoice(mode, MODES, "mode");
+  const policy = cleanChoice(approvalPolicy, APPROVAL_POLICIES, "approval_policy");
+  const conflict = modePolicyConflict(selectedMode, policy);
+  if (conflict) throw new AntigravityError(conflict, 403, "mode_policy_conflict");
   if (selectedMode) args.push("--mode", selectedMode);
   const selectedEffort = cleanChoice(effort, EFFORTS, "effort");
   if (selectedEffort) args.push("--effort", selectedEffort);
@@ -184,31 +215,8 @@ export function createAntigravityStreamParser() {
       return events;
     }
 
-    // Compatibility with the Claude-style stream shape used by sibling CLI
-    // integrations. This is only a fallback; agy's canonical event envelope above
-    // is the primary contract.
-    if (!parser.sessionId) session(message.session_id || message.conversation_id, events);
-    if (message.type === "stream_event") {
-      const event = message.event || {};
-      if (event.type === "content_block_delta" && event.delta?.type === "text_delta") {
-        pushText(parser, events, String(event.delta.text || ""));
-      } else if (event.type === "content_block_start" && event.content_block?.type === "tool_use") {
-        events.push({ type: "tool", name: String(event.content_block.name || "tool").slice(0, 80) });
-      }
-    } else if (message.type === "assistant") {
-      const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
-      if (!parser.text) {
-        pushText(parser, events, blocks.filter(block => block?.type === "text").map(block => String(block.text || "")).join(""));
-      }
-    } else if (message.type === "result") {
-      parser.result = {
-        status: message.is_error ? "ERROR" : "SUCCESS",
-        isError: Boolean(message.is_error),
-        text: typeof message.result === "string" ? message.result : String(message.error?.message || message.error || ""),
-        error: typeof message.error === "string" ? message.error : "",
-        usage: null
-      };
-    }
+    // Ignore non-canonical/unsupported stream shapes rather than falling back
+    // to undocumented formats.
     return events;
   }
 
@@ -224,6 +232,9 @@ export function classifyAntigravityFailure(detail) {
   const message = String(detail || "").replace(/\s+/g, " ").trim();
   if (PERMISSION_FAILURE.test(message)) {
     return new AntigravityError(`Antigravity permission was denied: ${message.slice(0, 360)}`, 403, "permission_denied");
+  }
+  if (AUTH_EXPIRED.test(message)) {
+    return new AntigravityError("Antigravity CLI session has expired. Open agy and sign in again.", 401, "auth_expired");
   }
   if (AUTH_FAILURE.test(message)) {
     return new AntigravityError("Antigravity CLI is not authenticated. Open agy once and complete sign-in.", 401, "auth");
@@ -380,21 +391,92 @@ function commandProbe(bin, args, { cwd, env = antigravityChildEnv(), timeoutMs =
   });
 }
 
+const SEMVER_RE = /(?:^|[^\d])v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?/;
+
+/** Extract a major.minor.patch triple from `agy --version` output, or null. */
+export function parseAntigravityVersion(raw) {
+  if (typeof raw !== "string") return null;
+  const text = raw.trim();
+  if (!text) return null;
+  const match = text.match(SEMVER_RE);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    raw: `${match[1]}.${match[2]}.${match[3]}`
+  };
+}
+
+function compareSemver(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  return a.patch - b.patch;
+}
+
+/** Classify a detected CLI version against the minimum supported version. */
+export function evaluateAntigravityVersion(version, minVersion = ANTIGRAVITY_MIN_VERSION) {
+  const parsed = parseAntigravityVersion(version);
+  const minimum = parseAntigravityVersion(minVersion) || { major: 0, minor: 1, patch: 0, raw: ANTIGRAVITY_MIN_VERSION };
+  const noCaps = { streamJson: false, models: false, usage: false, conversations: false, plugins: false };
+  if (!parsed) {
+    return {
+      status: "unknown_version",
+      supported: false,
+      version: typeof version === "string" && version.trim() ? version.trim() : null,
+      minVersion: minimum.raw,
+      capabilities: noCaps
+    };
+  }
+  const supported = compareSemver(parsed, minimum) >= 0;
+  return {
+    status: supported ? "supported" : "unsupported_version",
+    supported,
+    version: parsed.raw,
+    minVersion: minimum.raw,
+    capabilities: supported
+      ? { streamJson: true, models: true, usage: true, conversations: true, plugins: true }
+      : noCaps
+  };
+}
+
 /** Presence, version and conservative authentication state for the status header. */
 export async function inspectAntigravity({
   bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
   env = process.env,
-  probe = commandProbe
+  probe = commandProbe,
+  minVersion = ANTIGRAVITY_MIN_VERSION
 } = {}) {
   const cli = await inspectCli(bin, { env });
   if (cli.code) {
     return {
       installed: false,
+      status: "not_installed",
+      supported: false,
       version: null,
+      minVersion,
+      capabilities: { streamJson: false, models: false, usage: false, conversations: false, plugins: false },
       auth: { state: "unknown" },
       code: cli.code,
       message: `Antigravity CLI (agy) is not available. Install it from ${ANTIGRAVITY_INSTALL_URL} and sign in with agy.`,
       guidance: `Install Antigravity CLI from ${ANTIGRAVITY_INSTALL_URL}, then run agy once to sign in.`
+    };
+  }
+
+  const versionCheck = evaluateAntigravityVersion(cli.version, minVersion);
+  if (versionCheck.status === "unsupported_version") {
+    return {
+      installed: true,
+      status: versionCheck.status,
+      supported: false,
+      version: cli.version,
+      minVersion: versionCheck.minVersion,
+      capabilities: versionCheck.capabilities,
+      auth: { state: "unknown" },
+      code: "unsupported_version",
+      resolvedPath: cli.resolvedPath,
+      message: `Antigravity CLI version ${versionCheck.version} is older than the minimum supported version ${versionCheck.minVersion}.`,
+      guidance: `Update Antigravity CLI from ${ANTIGRAVITY_INSTALL_URL} to version ${versionCheck.minVersion} or newer, then refresh.`
     };
   }
 
@@ -403,27 +485,43 @@ export async function inspectAntigravity({
     probe(cli.resolvedPath, ["models"], { env: childEnv }),
     probe(cli.resolvedPath, ["usage"], { env: childEnv })
   ]);
-  const authFailure = probes.find(result => AUTH_FAILURE.test(`${result.stdout}\n${stderrText(result)}\n${result.error?.message || ""}`));
+  const probeOutputs = probes.map(result => `${result.stdout}\n${stderrText(result)}\n${result.error?.message || ""}`);
+  const authExpired = probeOutputs.some(text => AUTH_EXPIRED.test(text));
+  const authFailure = probeOutputs.some(text => AUTH_FAILURE.test(text));
   // Both lightweight probes must succeed before DevMoter claims the account is
   // authenticated; a partial or ambiguous result stays unknown.
-  const state = probes.every(result => result.ok) ? "authenticated" : authFailure ? "unauthenticated" : "unknown";
+  const state = probes.every(result => result.ok)
+    ? "authenticated"
+    : authExpired
+      ? "expired"
+      : authFailure
+        ? "unauthenticated"
+        : "unknown";
   const detail = state === "unknown"
     ? compactProbeOutput(probes.map(result => `${result.stdout}\n${result.stderr}`).join("\n"), 500)
     : "";
   return {
     installed: true,
+    status: versionCheck.status,
+    supported: versionCheck.supported,
     version: cli.version,
+    minVersion: versionCheck.minVersion,
+    capabilities: versionCheck.capabilities,
     auth: { state, ...(detail && state === "unknown" ? { detail: redactLogText(detail, antigravitySecretsFromEnv(env)) } : {}) },
     code: null,
     resolvedPath: cli.resolvedPath,
-    message: state === "unauthenticated"
-      ? "Antigravity CLI is installed but not authenticated. Run agy and complete sign-in."
-      : state === "unknown"
-        ? "Antigravity CLI authentication could not be determined."
-        : null,
+    message: state === "expired"
+      ? "Antigravity CLI session has expired. Run agy and sign in again."
+      : state === "unauthenticated"
+        ? "Antigravity CLI is installed but not authenticated. Run agy and complete sign-in."
+        : state === "unknown"
+          ? "Antigravity CLI authentication could not be determined."
+          : null,
     guidance: state === "authenticated"
       ? null
-      : "Run agy in a terminal and complete the Google sign-in flow, then refresh this screen."
+      : state === "expired"
+        ? "Run agy in a terminal to refresh your Google sign-in via the official CLI, then refresh this screen."
+        : "Run agy in a terminal and complete the Google sign-in flow, then refresh this screen."
   };
 }
 
@@ -511,6 +609,96 @@ export async function listAntigravityModels({
   const result = await probe(health.resolvedPath, ["models"], { env: antigravityChildEnv(env) });
   if (!result.ok) throw classifyAntigravityFailure(`${result.stdout}\n${result.stderr}\n${result.error?.message || ""}`);
   return parseAntigravityModels(result.stdout);
+}
+
+const UNSUPPORTED_COMMAND = /unknown (?:command|subcommand)|unrecognized (?:command|subcommand|option)|invalid (?:command|subcommand)|no such command/i;
+
+function agentFromRow(row) {
+  if (typeof row === "string") return row.trim() || null;
+  if (!row || typeof row !== "object") return null;
+  const value = row.id ?? row.agent ?? row.agentId ?? row.slug ?? row.name;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function pushAgent(agents, id, label = "") {
+  const clean = typeof id === "string" ? id.trim() : "";
+  if (!clean || clean.startsWith("-") || CONTROL.test(clean) || clean.length > 200) return;
+  if (/^(agent|name|id|available|default)$/i.test(clean)) return;
+  if (agents.some(item => item.id === clean)) return;
+  agents.push({ id: clean, label: String(label || clean).trim().slice(0, 240) });
+}
+
+/** Parse `agy agents` whether the installed version prints JSON, NDJSON or a text table. */
+export function parseAntigravityAgents(output) {
+  const text = compactProbeOutput(output, 256 * 1024).trim();
+  if (!text) return [];
+  const agents = [];
+  try {
+    const rows = objectRows(JSON.parse(text), ["agents", "data", "items"]);
+    if (rows) {
+      for (const row of rows) {
+        const id = agentFromRow(row);
+        if (id) pushAgent(agents, id, typeof row === "object" ? row.label || row.name || row.title || id : id);
+      }
+      return agents;
+    }
+  } catch {
+    // Try NDJSON and table forms below.
+  }
+
+  let parsedNdjson = false;
+  for (const line of text.split(/\r?\n/)) {
+    try {
+      const row = JSON.parse(line);
+      const id = agentFromRow(row);
+      if (id) {
+        pushAgent(agents, id, row.label || row.name || id);
+        parsedNdjson = true;
+      }
+    } catch {
+      // Not every line is JSON in older text output.
+    }
+  }
+  if (parsedNdjson) return agents;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || /^[-+|\s]+$/.test(line) || /^(available agents|agents?)\b/i.test(line)) continue;
+    const bullet = line.match(/^[-*•]\s+(.+)$/);
+    const source = bullet ? bullet[1] : line;
+    const cells = source.split(/\s{2,}|\|/).map(cell => cell.trim()).filter(Boolean);
+    if (!cells.length) continue;
+    const candidate = cells[0];
+    const label = cells.slice(1).join(" ") || candidate;
+    if (!/^[-+|\s]+$/.test(candidate)) pushAgent(agents, candidate, label);
+  }
+  return agents.slice(0, 100);
+}
+
+/**
+ * Capability-gated agent discovery for `agy`.
+ * Returns `{ supported: false, agents: [], reason: "unsupported" }` when the
+ * installed CLI does not expose an `agents` subcommand.
+ */
+export async function listAntigravityAgents({
+  bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
+  env = process.env,
+  probe = commandProbe
+} = {}) {
+  const health = await inspectCli(bin, { env });
+  if (health.code) throw new AntigravityError("Antigravity CLI (agy) is not installed", 404, "not_installed");
+  const result = await probe(health.resolvedPath, ["agents"], { env: antigravityChildEnv(env) });
+  if (!result.ok) {
+    const detail = `${result.stdout}\n${result.stderr}\n${result.error?.message || ""}`;
+    if (AUTH_FAILURE.test(detail) || PERMISSION_FAILURE.test(detail)) {
+      throw classifyAntigravityFailure(detail);
+    }
+    if (UNSUPPORTED_COMMAND.test(detail)) {
+      return { supported: false, agents: [], reason: "unsupported" };
+    }
+    throw classifyAntigravityFailure(detail);
+  }
+  return { supported: true, agents: parseAntigravityAgents(result.stdout), reason: null };
 }
 
 function conversationFromRow(row) {
@@ -681,14 +869,7 @@ function insideRoot(root, target) {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-/** Canonicalize cwd and prove that it is inside one registered workspace root. */
-export async function validateWorkspaceCwd(input, workspaceRoots) {
-  const raw = String(input || "").trim();
-  if (!raw) throw new AntigravityError("Antigravity working directory is required", 400, "invalid_cwd");
-  if (!isAbsolute(raw)) throw new AntigravityError("Antigravity working directory must be absolute", 400, "invalid_cwd");
-  const target = await realpath(resolve(raw));
-  const info = await stat(target);
-  if (!info.isDirectory()) throw new AntigravityError("Antigravity working directory is not a directory", 400, "invalid_cwd");
+async function canonicalRoots(workspaceRoots) {
   const roots = [];
   for (const root of Array.isArray(workspaceRoots) ? workspaceRoots : []) {
     try {
@@ -698,8 +879,68 @@ export async function validateWorkspaceCwd(input, workspaceRoots) {
       // Missing registered roots cannot authorize execution.
     }
   }
+  return roots;
+}
+
+/** Verify that projectId belongs to an explicit allowlist when configured. */
+export function assertAntigravityProjectAllowed(projectId, allowedProjectIds) {
+  if (allowedProjectIds == null) return null;
+  const id = String(projectId || "").trim();
+  const allowed = new Set(Array.isArray(allowedProjectIds) ? allowedProjectIds.map(item => String(item || "").trim()).filter(Boolean) : []);
+  if (!id || !allowed.has(id)) {
+    throw new AntigravityError("Antigravity project is outside the allowed workspace scope", 403, "project_not_allowed");
+  }
+  return id;
+}
+
+/** Canonicalize cwd and prove that it is inside one registered workspace root. */
+export async function validateWorkspaceCwd(input, workspaceRoots) {
+  const raw = String(input || "").trim();
+  if (!raw || raw.includes("\0")) throw new AntigravityError("Antigravity working directory is required", 400, "invalid_cwd");
+  if (!isAbsolute(raw)) throw new AntigravityError("Antigravity working directory must be absolute", 400, "invalid_cwd");
+  const target = await realpath(resolve(raw));
+  const info = await stat(target);
+  if (!info.isDirectory()) throw new AntigravityError("Antigravity working directory is not a directory", 400, "invalid_cwd");
+  const roots = await canonicalRoots(workspaceRoots);
   if (!roots.some(root => insideRoot(root, target))) {
     throw new AntigravityError("Antigravity working directory must stay inside a registered workspace", 403, "outside_workspace");
+  }
+  return target;
+}
+
+/** Canonicalize a file or directory path and prove it stays inside a registered workspace root. */
+export async function validateWorkspacePath(input, workspaceRoots, { allowMissing = false } = {}) {
+  const raw = String(input || "").trim();
+  if (!raw || raw.includes("\0")) throw new AntigravityError("Antigravity path is invalid", 400, "invalid_path");
+  if (!isAbsolute(raw)) throw new AntigravityError("Antigravity path must be absolute", 400, "invalid_path");
+  const candidate = resolve(raw);
+  let target;
+  try {
+    target = await realpath(candidate);
+  } catch (error) {
+    if (!allowMissing || error?.code !== "ENOENT") {
+      throw new AntigravityError("Antigravity path does not exist or cannot be resolved", 400, "invalid_path");
+    }
+    let ancestor = dirname(candidate);
+    const tail = [candidate.slice(ancestor.length).replace(/^[/\\]+/, "")];
+    while (true) {
+      try {
+        const realAncestor = await realpath(ancestor);
+        target = resolve(realAncestor, ...tail);
+        break;
+      } catch (err) {
+        if (err?.code !== "ENOENT" || ancestor === dirname(ancestor)) {
+          throw new AntigravityError("Antigravity path does not exist or cannot be resolved", 400, "invalid_path");
+        }
+        const parent = dirname(ancestor);
+        tail.unshift(ancestor.slice(parent.length).replace(/^[/\\]+/, ""));
+        ancestor = parent;
+      }
+    }
+  }
+  const roots = await canonicalRoots(workspaceRoots);
+  if (!roots.some(root => insideRoot(root, target))) {
+    throw new AntigravityError("Antigravity path must stay inside a registered workspace", 403, "outside_workspace");
   }
   return target;
 }
@@ -793,7 +1034,8 @@ export async function handleAntigravityChatRequest({
     cwd,
     mode: payload?.mode,
     effort: payload?.effort,
-    sandbox: payload?.sandbox === true
+    sandbox: payload?.sandbox === true,
+    approvalPolicy: payload?.approvalPolicy ?? null
   });
   const controller = new AbortController();
   registry.begin(runId, conversationId, controller);
@@ -868,6 +1110,8 @@ export function createAntigravityAdapter({
   bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
   env = process.env,
   workspaceRoots = async () => [],
+  allowedProjectIds = null,
+  requireApproval = false,
   sessionFile = null,
   auditFile = null,
   maxConcurrentRuns = Number(env?.ANTIGRAVITY_MAX_CONCURRENCY || ANTIGRAVITY_DEFAULT_CONCURRENCY),
@@ -889,12 +1133,22 @@ export function createAntigravityAdapter({
     audit,
     health: options => inspectAntigravity({ bin, env, ...(options || {}) }),
     models: options => listAntigravityModels({ bin, env, ...(options || {}) }),
+    agents: options => listAntigravityAgents({ bin, env, ...(options || {}) }),
     conversations: options => listAntigravityConversations({ bin, env, store: sessionStore, ...(options || {}) }),
     plugins: options => listAntigravityPlugins({ bin, env, ...(options || {}) }),
     async resolveCwd(input) {
       return validateWorkspaceCwd(input, await readRoots());
     },
-    handleChat({ res, payload, cwd }) {
+    async resolvePath(input, options) {
+      return validateWorkspacePath(input, await readRoots(), options);
+    },
+    handleChat({ res, payload, cwd, approved = false }) {
+      if (allowedProjectIds != null) {
+        assertAntigravityProjectAllowed(payload?.projectId, allowedProjectIds);
+      }
+      if (requireApproval && approved !== true) {
+        throw new AntigravityError("Explicit approval is required for Antigravity workspace access", 403, "approval_required");
+      }
       return handleAntigravityChatRequest({
         res,
         payload,

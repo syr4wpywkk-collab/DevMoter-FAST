@@ -719,7 +719,18 @@ async function mountRealFrontend(t, {
     // Codex synthetic endpoints
     if (pathname === "/api/codex/upload") {
       nextUploadSeq += 1;
-      const uploadName = JSON.parse(bodyText || "{}").name;
+      const uploadHeaders = new Headers(init.headers || {});
+      const rawHeaderName = uploadHeaders.get("x-devmoter-file-name") || uploadHeaders.get("x-upload-name");
+      let uploadName = "";
+      if (rawHeaderName) {
+        try {
+          uploadName = decodeURIComponent(rawHeaderName);
+        } catch {
+          uploadName = rawHeaderName;
+        }
+      } else {
+        uploadName = JSON.parse(bodyText || "{}").name;
+      }
       const uploadId = uploadName === SYNTHETIC.cxNewAttachName
         ? SYNTHETIC.cxNewUploadId
         : uploadName === SYNTHETIC.cxAttachName
