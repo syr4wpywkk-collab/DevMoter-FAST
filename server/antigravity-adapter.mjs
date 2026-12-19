@@ -18,6 +18,7 @@ import { redactLogText, redactSecretsInText } from "./secret-redaction.mjs";
 export const ANTIGRAVITY_MAX_RUN_MS = 30 * 60_000;
 export const ANTIGRAVITY_PROMPT_LIMIT = 20_000;
 export const ANTIGRAVITY_DEFAULT_CONCURRENCY = 2;
+export const ANTIGRAVITY_SESSION_RETENTION_MS = 30 * 24 * 60 * 60_000;
 export const ANTIGRAVITY_INSTALL_URL = "https://antigravity.google.com";
 export const ANTIGRAVITY_MIN_VERSION = "0.1.0";
 const TEXT_LIMIT = 200_000;
@@ -777,18 +778,45 @@ export function parseAntigravityConversations(output) {
   return unique.slice(0, LOCAL_SESSION_LIMIT);
 }
 
+function cleanOwnerId(value) {
+  if (value === undefined || value === null || value === "") return null;
+  const id = String(value).trim();
+  if (!id || id.length > 160 || CONTROL.test(id)) return null;
+  return id;
+}
+
 function cleanStoredConversation(value) {
   if (!value || !isAntigravityConversationId(String(value.id || ""))) return null;
+  const osSessionId = cleanOwnerId(value.osSessionId);
+  const ownerId = cleanOwnerId(value.ownerId);
   return {
     id: String(value.id),
     title: String(value.title || "Antigravity conversation").slice(0, 160),
     updatedAt: Number.isFinite(value.updatedAt) ? value.updatedAt : 0,
-    cwd: typeof value.cwd === "string" ? value.cwd.slice(0, 400) : null
+    cwd: typeof value.cwd === "string" ? value.cwd.slice(0, 400) : null,
+    ...(ownerId ? { ownerId } : {}),
+    ...(osSessionId ? { osSessionId } : {})
   };
 }
 
-/** Small local metadata store used when `agy conversations list` is not parseable. */
-export function createAntigravitySessionStore(filePath) {
+function assertConversationOwner(entry, ownerId) {
+  const actor = cleanOwnerId(ownerId);
+  if (entry?.ownerId && actor !== entry.ownerId) {
+    throw new AntigravityError("Antigravity conversation access denied", 403, "forbidden");
+  }
+}
+
+/** Local metadata store mapping official agy conversation IDs to OS history with retention, deletion, and owner checks. */
+export function createAntigravitySessionStore(filePath, {
+  retentionMs = ANTIGRAVITY_SESSION_RETENTION_MS,
+  now = Date.now
+} = {}) {
+  const ttl = Number.isFinite(retentionMs) && retentionMs > 0 ? retentionMs : ANTIGRAVITY_SESSION_RETENTION_MS;
+
+  function isExpired(entry, at) {
+    return entry.updatedAt > 0 && at - entry.updatedAt > ttl;
+  }
+
   async function readAll() {
     if (!filePath) return [];
     try {
@@ -809,16 +837,60 @@ export function createAntigravitySessionStore(filePath) {
     await rename(temporary, filePath);
   }
 
+  async function readFresh() {
+    const at = now();
+    const rows = await readAll();
+    const active = rows.filter(row => !isExpired(row, at));
+    if (active.length !== rows.length) await writeAll(active);
+    return active;
+  }
+
   return {
-    async list() {
-      return (await readAll()).sort((a, b) => b.updatedAt - a.updatedAt);
+    async list({ ownerId = null } = {}) {
+      const actor = cleanOwnerId(ownerId);
+      const rows = await readFresh();
+      const visible = actor ? rows.filter(row => !row.ownerId || row.ownerId === actor) : rows;
+      return visible.sort((a, b) => b.updatedAt - a.updatedAt);
+    },
+    async get(id, { ownerId = null } = {}) {
+      const cleanId = cleanConversationId(id);
+      if (!cleanId) return null;
+      const rows = await readFresh();
+      const entry = rows.find(row => row.id === cleanId);
+      if (!entry) return null;
+      assertConversationOwner(entry, ownerId);
+      return entry;
     },
     async remember(entry) {
       const clean = cleanStoredConversation(entry);
       if (!clean) return;
-      const rows = await readAll();
+      const rows = await readFresh();
+      const existing = rows.find(row => row.id === clean.id);
+      if (existing) {
+        assertConversationOwner(existing, clean.ownerId);
+        if (!clean.ownerId && existing.ownerId) clean.ownerId = existing.ownerId;
+        if (!clean.osSessionId && existing.osSessionId) clean.osSessionId = existing.osSessionId;
+      }
       const next = [clean, ...rows.filter(row => row.id !== clean.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOCAL_SESSION_LIMIT);
       await writeAll(next);
+    },
+    async delete(id, { ownerId = null } = {}) {
+      const cleanId = cleanConversationId(id);
+      if (!cleanId) return false;
+      const rows = await readFresh();
+      const existing = rows.find(row => row.id === cleanId);
+      if (!existing) return false;
+      assertConversationOwner(existing, ownerId);
+      await writeAll(rows.filter(row => row.id !== cleanId));
+      return true;
+    },
+    async prune() {
+      const at = now();
+      const rows = await readAll();
+      const active = rows.filter(row => !isExpired(row, at));
+      const removed = rows.length - active.length;
+      if (removed > 0) await writeAll(active);
+      return removed;
     }
   };
 }
@@ -1084,6 +1156,7 @@ export async function handleAntigravityChatRequest({
   run = runAntigravityPrompt,
   audit = null,
   sessionStore = null,
+  ownerId = null,
   heartbeatMs = HEARTBEAT_MS,
   bin,
   env
@@ -1091,6 +1164,11 @@ export async function handleAntigravityChatRequest({
   const runId = String(payload?.runId || "");
   if (!isAntigravityRunId(runId)) throw new AntigravityError("Antigravity run id is invalid", 400, "invalid_run_id");
   const conversationId = payload?.conversationId ? cleanConversationId(payload.conversationId) : null;
+  const actorOwnerId = cleanOwnerId(ownerId ?? payload?.ownerId);
+  const osSessionId = cleanOwnerId(payload?.osSessionId);
+  if (conversationId && sessionStore?.get) {
+    await sessionStore.get(conversationId, { ownerId: actorOwnerId });
+  }
   antigravityArgs(payload?.prompt, {
     conversationId,
     model: payload?.model,
@@ -1153,7 +1231,9 @@ export async function handleAntigravityChatRequest({
         id: reply.conversationId,
         title: "Antigravity conversation",
         updatedAt: Date.now(),
-        cwd
+        cwd,
+        ...(actorOwnerId ? { ownerId: actorOwnerId } : {}),
+        ...(osSessionId ? { osSessionId } : {})
       }).catch(() => {});
     }
     write({ type: "done", text: reply.text, conversationId: reply.conversationId });
