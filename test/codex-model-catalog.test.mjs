@@ -39,3 +39,14 @@ test("model/list pagination stops on a repeated cursor and still rejects corrupt
   assert.equal(models.length, 2);
   await assert.rejects(fetchAllCodexModels(async () => ({ data: "corrupt" })), /invalid model catalog/);
 });
+
+test("Codex Default model selection clears explicit pin instead of locking current default model", async () => {
+  const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
+  const start = source.indexOf("if (defaultModel) {");
+  const end = source.indexOf("list.appendChild(auto);", start);
+  const block = source.slice(start, end);
+  assert.match(block, /!selectedModel \? "selected" : ""/);
+  assert.doesNotMatch(block, /selectedModel === defaultModel\.model/);
+  assert.match(block, /applyModelSelection\(\s*"",\s*t\("codex\.models\.defaultTitle"\)/);
+  assert.doesNotMatch(block, /applyModelSelection\(\s*defaultModel\.model/);
+});
