@@ -8,8 +8,10 @@ export async function installNavigationHttpGuard(context, options) {
   await context.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
+    const rawBody = request.postData();
+    const bodyBuffer = rawBody == null && typeof request.postDataBuffer === "function" ? request.postDataBuffer() : null;
     const record = {
-      path: url.pathname, method: request.method(), body: request.postData() || "",
+      path: url.pathname, method: request.method(), body: rawBody ?? (bodyBuffer ? bodyBuffer.toString("utf8") : ""),
       url: request.url(), headers: await request.allHeaders(),
       preparingAttachment: Boolean(options.isPreparingAttachment?.()), resourceType: request.resourceType(),
     };
