@@ -2618,7 +2618,12 @@ async function opencodeSessionRoute(req, res, pathname) {
           finishLease();
         })();
       }
-      json(res, 200, { ok: true });
+      const confirmedModel = freeGuard.active && freeGuard.model ? freeGuard.model : (prompt.model || null);
+      json(res, 200, {
+        ok: true,
+        ...(confirmedModel ? { model: confirmedModel } : {}),
+        ...(freeGuard.active ? { freeOnly: true } : {})
+      });
     } else if (subroute === "context") {
       json(res, 200, await openCode.context(sessionId));
     } else if (subroute === "interrupt") {
