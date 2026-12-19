@@ -50,3 +50,17 @@ test("Codex Default model selection clears explicit pin instead of locking curre
   assert.match(block, /applyModelSelection\(\s*"",\s*t\("codex\.models\.defaultTitle"\)/);
   assert.doesNotMatch(block, /applyModelSelection\(\s*defaultModel\.model/);
 });
+
+test("hidden models preserve their flag and are explicitly separated in the picker", async () => {
+  const normalized = normalizeCodexModels({
+    data: [
+      { id: "visible", model: "visible" },
+      { id: "hidden-one", model: "hidden-one", hidden: true }
+    ]
+  });
+  assert.equal(normalized[0].hidden, false);
+  assert.equal(normalized[1].hidden, true);
+  const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
+  assert.match(source, /group\.className = "cx-model-group";\s*group\.textContent = t\("codex\.models\.otherGroup"\);/);
+  assert.match(source, /if \(model\.hidden\) option\.dataset\.modelHidden = "true";/);
+});
