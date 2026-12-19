@@ -19,6 +19,7 @@ import * as fetchTimeout from "../src/fetch-with-timeout.mjs";
 import * as providerCatalog from "../src/opencode-provider-catalog.mjs";
 import * as sessionTitle from "../src/opencode-session-title.mjs";
 import * as modelLabel from "../src/opencode-model-label.mjs";
+import * as attachmentBatch from "../src/attachment-batch.mjs";
 import { renderChatMarkdown } from "../src/chat-markdown.mjs";
 import * as chatDraft from "../src/chat-draft.mjs";
 import * as transcriptActions from "../src/chat-transcript-actions.mjs";
@@ -114,6 +115,7 @@ async function harness(t) {
     "./opencode-provider-catalog.mjs": providerCatalog,
     "./opencode-session-title.mjs": sessionTitle,
     "./opencode-model-label.mjs": modelLabel,
+    "./attachment-batch.mjs": attachmentBatch,
     "./chat-markdown.mjs": { renderChatMarkdown },
     "./chat-draft.mjs": chatDraft,
     "./chat-transcript-actions.mjs": transcriptActions,
