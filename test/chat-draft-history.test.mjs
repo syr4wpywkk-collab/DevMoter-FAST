@@ -181,5 +181,5 @@ test("chat surfaces wire drafts, latest-answer copy and history retry without se
   assert.match(codexFailure, /if \(unloadedSwitchThreadId === threadId\) transcript\.replaceChildren\(\);/);
   assert.match(opencodeFailure, /if \(unloadedSwitchSessionId === sessionId\) \{\s*transcript\.replaceChildren\(\);/);
   assert.match(codex, /if \(activeThreadId !== thread\.id\) unloadedSwitchThreadId = thread\.id;/);
-  assert.match(opencode, /if \(activeSession\?\.id !== session\.id\) unloadedSwitchSessionId = session\.id;/);
+  assert.match(opencode, /if \(activeSession\?\.id !== (?:session\.id|sessionId)\) unloadedSwitchSessionId = (?:session\.id|sessionId);/);
 });

@@ -89,6 +89,30 @@ export function parseDevMoterPrompt(body) {
   }
   if (typeof body.agent === "string" && body.agent.trim()) prompt.agent = body.agent.trim();
   if (DELIVERIES.has(body.delivery)) prompt.delivery = body.delivery;
+  if (Array.isArray(body.attachments) && body.attachments.length > 0) {
+    const attachments = [];
+    for (const item of body.attachments) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const kind = item.kind === "image" ? "image" : item.kind === "file" ? "file" : null;
+      if (!kind) continue;
+      const url = typeof item.url === "string" ? item.url : typeof item.dataUrl === "string" ? item.dataUrl : "";
+      if (kind === "image" && (!url.startsWith("data:"))) {
+        throw new Error("Image attachment requires a data URL");
+      }
+      const mimeMatch = url.match(/^data:([^;,]+)/);
+      const mime = String(item.mime || item.type || (mimeMatch ? mimeMatch[1] : "application/octet-stream")).trim();
+      const name = typeof item.name === "string" && item.name.trim() ? item.name.trim() : undefined;
+      const uploadId = typeof item.uploadId === "string" && item.uploadId.trim() ? item.uploadId.trim() : undefined;
+      attachments.push({
+        kind,
+        mime,
+        ...(url ? { url } : {}),
+        ...(name ? { name } : {}),
+        ...(uploadId ? { uploadId } : {})
+      });
+    }
+    if (attachments.length > 0) prompt.attachments = attachments;
+  }
   return prompt;
 }
 
@@ -113,7 +137,20 @@ export function buildOpenCodePromptRequests(generation, sessionID, prompt, { ses
   const agent = prompt.agent ?? (typeof session?.agent === "string" && session.agent ? session.agent : null);
 
   if (generation === OPENCODE_API_V1) {
-    const body = { parts: [{ type: "text", text: prompt.text }] };
+    const parts = [{ type: "text", text: prompt.text }];
+    if (Array.isArray(prompt.attachments)) {
+      for (const att of prompt.attachments) {
+        if (att.kind === "image" && att.url) {
+          parts.push({
+            type: "file",
+            mime: att.mime,
+            url: att.url,
+            ...(att.name ? { filename: att.name } : {})
+          });
+        }
+      }
+    }
+    const body = { parts };
     if (model) body.model = { providerID: model.providerID, modelID: model.modelID };
     if (agent) body.agent = agent;
     if (readOnlyTools) body.tools = { ...readOnlyTools };
