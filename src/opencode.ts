@@ -2338,13 +2338,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     const savedText = promptInput.value;
     const savedAttachments = pendingAttachments.map(item => ({ ...item }));
     const savedContextRefs = [...selectedContextRefs];
-    promptInput.value = "";
-    drafts.capture();
-    pendingAttachments = [];
-    selectedContextRefs = [];
     hideProjectContextPalette();
-    renderAttachments();
-    resizeComposer();
     slashPalette.classList.add("hidden");
     awaitingReply = { sessionId: sessionID, until: Date.now() + AWAITING_REPLY_MS };
     contextTurnIdle = false;
@@ -2365,6 +2359,12 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
           })
         }
       );
+      promptInput.value = "";
+      pendingAttachments = [];
+      selectedContextRefs = [];
+      renderAttachments();
+      resizeComposer();
+      drafts.capture();
     } catch (error) {
       awaitingReply = null;
       setExecutionState("failed");
@@ -2372,10 +2372,10 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         promptInput.value = savedText;
         pendingAttachments = savedAttachments;
         selectedContextRefs = savedContextRefs;
-        renderAttachments();
-        resizeComposer();
-        drafts.capture();
       }
+      renderAttachments();
+      resizeComposer();
+      drafts.capture();
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.send.failed"));
     }
   }
