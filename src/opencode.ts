@@ -11,7 +11,7 @@ import { reconnectAfterSync } from "./reconnect-after-sync.mjs";
 import { normalizeOpenCodeSessionList } from "./opencode-session-list.mjs";
 import { openCodeSessionLabel } from "./opencode-session-title.mjs";
 import { shortModelName } from "./opencode-model-label.mjs";
-import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
+import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
 import { recoverAfterEventOpen } from "./event-recovery.mjs";
 import { latestTurnIdle, shouldKeepAwaitingReply } from "./opencode-turn-state.mjs";
 import { fetchWithTimeout } from "./fetch-with-timeout.mjs";
@@ -2292,6 +2292,23 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         ) return;
       } catch {
         showToast(t("opencode.send.guardUnavailable"));
+        return;
+      }
+    }
+
+    if (pendingAttachments.some(item => item.kind === "image")) {
+      const provider = selectedModel ? providers.find(item => item.id === selectedModel?.providerID) : null;
+      const model = provider
+        ? normalizeModels(provider).find(item => item.id === selectedModel?.modelID)
+        : null;
+      const imageStatus = openCodeModelImageInputStatus(model?.capabilities);
+      if (imageStatus !== "supported") {
+        const label = currentModelName();
+        showToast(
+          imageStatus === "unsupported"
+            ? `${label} does not support image input. Switch to an image-capable model before sending.`
+            : `Image input support for ${label} is unknown. Switch to an image-capable model before sending.`
+        );
         return;
       }
     }
