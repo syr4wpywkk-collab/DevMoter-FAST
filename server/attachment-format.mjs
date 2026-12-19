@@ -9,6 +9,10 @@ export const ALLOWED_IMAGE_FORMATS = new Map([
   ["image/gif", ".gif"]
 ]);
 
+export const IMAGE_MAX_DIMENSION = 4096;
+export const IMAGE_MAX_PIXELS = 16_777_216;
+export const IMAGE_MAX_DECODED_BYTES = 64 * 1024 * 1024;
+
 const ALLOWED_DOCUMENT_FORMATS = new Map([
   ["application/pdf", ".pdf"]
 ]);
@@ -101,6 +105,125 @@ function unsupportedFormatError(message, code = "UNSUPPORTED_ATTACHMENT_FORMAT")
 
 function invalidAttachmentError(message, code = "INVALID_ATTACHMENT") {
   return Object.assign(new Error(message), { status: 400, statusCode: 400, code });
+}
+
+function imageLimitError(message, code = "IMAGE_RESOLUTION_LIMIT") {
+  return Object.assign(new Error(message), { status: 413, statusCode: 413, code });
+}
+
+export function inspectImageDimensions(buffer, mime) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return null;
+
+  if (mime === "image/png") {
+    if (buffer.length < 24 || !hasAscii(buffer, "IHDR", 12)) return null;
+    const width = buffer.readUInt32BE(16);
+    const height = buffer.readUInt32BE(20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  if (mime === "image/gif") {
+    if (buffer.length < 10) return null;
+    const width = buffer.readUInt16LE(6);
+    const height = buffer.readUInt16LE(8);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  if (mime === "image/jpeg") {
+    let offset = 2;
+    while (offset + 1 < buffer.length) {
+      if (buffer[offset] !== 0xff) {
+        offset += 1;
+        continue;
+      }
+      while (offset < buffer.length && buffer[offset] === 0xff) {
+        offset += 1;
+      }
+      if (offset >= buffer.length) break;
+      const marker = buffer[offset];
+      offset += 1;
+      if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        continue;
+      }
+      if (marker === 0xda) break; // Start of Scan
+      if (offset + 2 > buffer.length) break;
+      const segmentLength = buffer.readUInt16BE(offset);
+      if (segmentLength < 2 || offset + segmentLength > buffer.length) break;
+      const isSof =
+        (marker >= 0xc0 && marker <= 0xc3) ||
+        (marker >= 0xc5 && marker <= 0xc7) ||
+        (marker >= 0xc9 && marker <= 0xcb) ||
+        (marker >= 0xcd && marker <= 0xcf);
+      if (isSof && segmentLength >= 7) {
+        const height = buffer.readUInt16BE(offset + 3);
+        const width = buffer.readUInt16BE(offset + 5);
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      offset += segmentLength;
+    }
+    return null;
+  }
+
+  if (mime === "image/webp") {
+    if (buffer.length < 20 || !hasAscii(buffer, "RIFF", 0) || !hasAscii(buffer, "WEBP", 8)) return null;
+    const chunk = buffer.subarray(12, 16).toString("ascii");
+    if (chunk === "VP8X" && buffer.length >= 30) {
+      const width = 1 + buffer.readUIntLE(24, 3);
+      const height = 1 + buffer.readUIntLE(27, 3);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === "VP8 " && buffer.length >= 30) {
+      if (buffer[23] === 0x9d && buffer[24] === 0x01 && buffer[25] === 0x2a) {
+        const width = buffer.readUInt16LE(26) & 0x3fff;
+        const height = buffer.readUInt16LE(28) & 0x3fff;
+        return width > 0 && height > 0 ? { width, height } : null;
+      }
+      return null;
+    }
+    if (chunk === "VP8L" && buffer.length >= 25 && buffer[20] === 0x2f) {
+      const bits = buffer.readUInt32LE(21);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+export function assertImageDecodeLimits(buffer, mime, limits = {}) {
+  const maxDimension = limits.maxDimension ?? IMAGE_MAX_DIMENSION;
+  const maxPixels = limits.maxPixels ?? IMAGE_MAX_PIXELS;
+  const maxDecodedBytes = limits.maxDecodedBytes ?? IMAGE_MAX_DECODED_BYTES;
+  const requireDimensions = limits.requireDimensions === true;
+
+  const dims = inspectImageDimensions(buffer, mime);
+  if (!dims) {
+    if (requireDimensions) {
+      throw invalidAttachmentError("Unable to determine valid image dimensions", "INVALID_IMAGE_DIMENSIONS");
+    }
+    return null;
+  }
+
+  const { width, height } = dims;
+  if (width > maxDimension || height > maxDimension) {
+    throw imageLimitError(
+      `Image dimensions (${width}x${height}) exceed maximum allowed side (${maxDimension}px)`
+    );
+  }
+  const pixels = width * height;
+  if (pixels > maxPixels) {
+    throw imageLimitError(
+      `Image pixel count (${pixels}) exceeds maximum allowed (${maxPixels})`
+    );
+  }
+  const decodedBytes = pixels * 4;
+  if (decodedBytes > maxDecodedBytes) {
+    throw imageLimitError(
+      `Image decoded size (${decodedBytes} bytes) exceeds maximum allowed (${maxDecodedBytes} bytes)`
+    );
+  }
+  return { width, height, pixels, decodedBytes };
 }
 
 export function normalizeMime(value) {
@@ -295,12 +418,14 @@ export function verifyImageAttachment({ buffer, declaredMime, dataUrlMime = "", 
   }
 
   assertSafeExtensionForMime(fileName, sniffed.mime, "image");
+  const dimensions = assertImageDecodeLimits(buffer, sniffed.mime);
 
   return {
     mime: sniffed.mime,
     extension,
     category: "image",
-    size: buffer.length
+    size: buffer.length,
+    ...(dimensions ? { dimensions } : {})
   };
 }
 
@@ -342,11 +467,15 @@ export function verifyUploadAttachment({ buffer, declaredMime = "", dataUrlMime 
       );
     }
     assertSafeExtensionForMime(fileName, sniffed.mime, sniffed.category);
+    const dimensions = sniffed.category === "image"
+      ? assertImageDecodeLimits(buffer, sniffed.mime)
+      : null;
     return {
       mime: sniffed.mime,
       extension: sniffed.extension,
       category: sniffed.category,
-      size: buffer.length
+      size: buffer.length,
+      ...(dimensions ? { dimensions } : {})
     };
   }
 
