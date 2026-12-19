@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildOpenCodeProviderCatalog, filterOpenCodePickerModels, normalizeOpenCodeProviderCatalog, openCodePickerWindow } from "../src/opencode-provider-catalog.mjs";
+import { buildOpenCodeProviderCatalog, filterOpenCodePickerModels, normalizeOpenCodeProviderCatalog, openCodePickerWindow, validateSelectedOpenCodeModel } from "../src/opencode-provider-catalog.mjs";
 
 test("OpenCode provider catalog normalizes canonical provider metadata", () => {
   const payload = {
@@ -171,4 +171,42 @@ test("1.x and 2.x offer the same runnable models; native-API models stay selecta
 
   // 1.x cannot build a runnable catalog without the runner's own catalog.
   assert.throws(() => buildOpenCodeProviderCatalog({ generation: "v1", providers, models }), /invalid provider catalog/);
+});
+
+test("validateSelectedOpenCodeModel validates saved selections against catalog and connected providers", () => {
+  const catalog = {
+    connected: ["opencode"],
+    providers: [
+      {
+        id: "opencode",
+        models: {
+          active: { id: "active", name: "Active", status: "active", enabled: true },
+          disabled: { id: "disabled", name: "Disabled", status: "active", enabled: false },
+          deprecated: { id: "deprecated", name: "Deprecated", status: "deprecated", enabled: false }
+        }
+      },
+      {
+        id: "offline",
+        models: [
+          { id: "offline-model", name: "Offline Model", status: "active", enabled: true }
+        ]
+      }
+    ]
+  };
+
+  assert.equal(validateSelectedOpenCodeModel({ providerID: "opencode", modelID: "active" }, catalog).valid, true);
+  assert.equal(validateSelectedOpenCodeModel(null, catalog).valid, false);
+  assert.equal(validateSelectedOpenCodeModel({ providerID: "missing", modelID: "active" }, catalog).reason, "provider unavailable");
+  assert.equal(validateSelectedOpenCodeModel({ providerID: "opencode", modelID: "missing" }, catalog).reason, "model not found");
+  assert.equal(validateSelectedOpenCodeModel({ providerID: "opencode", modelID: "disabled" }, catalog).valid, false);
+  assert.equal(validateSelectedOpenCodeModel({ providerID: "opencode", modelID: "deprecated" }, catalog).reason, "deprecated");
+  assert.equal(validateSelectedOpenCodeModel({ providerID: "offline", modelID: "offline-model" }, catalog).reason, "provider unavailable");
+});
+
+test("OpenCode revalidates saved model on catalog refresh and session switch", async () => {
+  const source = await readFile(new URL("../src/opencode.ts", import.meta.url), "utf8");
+  assert.match(source, /function revalidateSelectedModel\(\): boolean/);
+  assert.match(source, /const result = validateSelectedOpenCodeModel\(selectedModel,/);
+  assert.match(source, /localStorage\.removeItem\("opencode-pocket-model"\)/);
+  assert.ok((source.match(/revalidateSelectedModel\(\);/g) || []).length >= 2);
 });
