@@ -3607,8 +3607,11 @@ export function mountCodexRemote(
         list.appendChild(auto);
       }
 
-      // Codex's own picker lists only non-hidden models; hidden ones (already
-      // filtered to this account by the app-server) stay selectable below them.
+      // Codex's own picker lists only non-hidden models. Upstream `model/list`
+      // (`includeHidden: true`) returns only models permitted for this account,
+      // so hidden rows are kept below the visible list under a quiet group
+      // header and marked `data-model-hidden="true"`. No out-of-contract model
+      // access is added.
       const ordered = [...models.filter(model => !model.hidden), ...models.filter(model => model.hidden)];
       let hiddenGroupShown = false;
       for (const model of ordered) {
@@ -3624,6 +3627,7 @@ export function mountCodexRemote(
         const option = document.createElement("button");
         option.type = "button";
         option.disabled = !online;
+        if (model.hidden) option.dataset.modelHidden = "true";
         option.className =
           "cx-model-row " +
           (selectedModel === value ? "selected " : "") +
