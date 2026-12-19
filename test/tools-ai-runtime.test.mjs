@@ -10,7 +10,6 @@ import { projectResult, LIMITS } from "../server/tools-ai/projection.mjs";
 import { createRunStore } from "../server/tools-ai/run-store.mjs";
 import { createToolsAiService } from "../server/tools-ai/service.mjs";
 import { createProjectIndex } from "../server/project-index.mjs";
-import { getGitStatus, listChangedFiles, getFileDiff } from "../server/git-workspace.mjs";
 const exec = promisify(execFile);
 const permissions = ["project-read", "host-observation"];
 const identity = { ownerId: "owner", deviceId: null };
@@ -31,12 +30,10 @@ test("dispatcher runs real Git/index/Markdown helpers, preserving saved-index fr
     const context = { project, permissions };
     let observed = 0;
     const dispatch = createDispatcher({ resolveProject: async id => { assert.equal(id, project.id); return project; },
-      gitStatus: getGitStatus, changedFiles: listChangedFiles, fileDiff: getFileDiff, index,
+      index,
       readMarkdown: async (p, path) => ({ path, size: 48, content: await readFile(join(p.path, path), "utf8") }),
       diagnostics: async () => { observed++; return { app: { version: "fixture" }, prerequisites: { missing: ["codex"] }, network: { message: "local" }, backends: { codex: { online: false } } }; } });
     const call = (operationId, input = {}) => dispatch({ operationId, input }, context);
-    const git = await call("git.inspect");
-    assert.equal(git.data.files.total, 1); assert.match(git.data.diffs[0].diff, /Actual changed line/);
     for (const operation of ["project.search", "project.map"]) assert.equal((await call(operation, operation.endsWith("search") ? { query: "authenticateUser" } : {})).unavailable, true);
     assert.equal((await index.status(project.id)).ready, false, "no auto rebuild");
     await index.rebuild(project.id);

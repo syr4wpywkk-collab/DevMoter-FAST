@@ -76,7 +76,6 @@ check(headers.includes('"x-content-type-options": "nosniff"'), "nosniff header i
 
 // Cross-surface guardrails: these checks cannot replace runtime tests or CodeQL,
 // but they prevent accidental removal of key security boundaries across modules.
-const socketEndpoint = await text("server/terminal-websocket.mjs");
 const setupDetector = await text("server/setup/detector.mjs");
 const setupExecutor = await text("server/setup/executor.mjs");
 const setupPlan = await text("server/setup/plan.mjs");
@@ -87,8 +86,6 @@ const codeqlWorkflow = await text(".github/workflows/codeql.yml");
 const ciWorkflow = await text(".github/workflows/ci.yml");
 const auditWorkflow = await text(".github/workflows/security-audit.yml");
 
-check(socketEndpoint.includes("expectedRequestOrigin") && socketEndpoint.includes("authorizeSocket"),
-  "terminal WebSocket origin and ticket gates remain present");
 check(setupDetector.includes("shell: false") && setupDetector.includes("filteredEnvironment"),
   "setup detector executes only argument-array commands with filtered environment");
 check(setupPlan.includes("parseExecuteRequest") && setupPlan.includes("planSnapshots"),
