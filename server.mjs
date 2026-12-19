@@ -120,6 +120,40 @@ import {
   parseTimeoutMs,
   readStreamWithIdleTimeout
 } from "./server/sse-upstream.mjs";
+import {
+  canDeliverCodexEvent,
+  canDeliverOpenCodeEvent,
+  createSseScope,
+  createSseSubscriptionManager,
+  isScopeRevoked
+} from "./server/sse-access-control.mjs";
+
+const sseSubscriptions = createSseSubscriptionManager();
+
+function resolveSseRequestScope(req) {
+  let params = null;
+  try {
+    params = new URL(req.url || "/", "http://127.0.0.1").searchParams;
+  } catch {
+    params = null;
+  }
+  const principalId = req.authSession?.principalId
+    ?? req.authUser?.id
+    ?? req.auth?.subject
+    ?? req.headers?.["x-devmoter-principal"]
+    ?? null;
+  const projectId = req.headers?.["x-pocket-project-id"]
+    ?? params?.get("projectId")
+    ?? null;
+  const sessionId = params?.get("sessionId") ?? null;
+  const threadId = params?.get("threadId") ?? null;
+  return createSseScope({
+    principalId,
+    allowedProjects: projectId ? [projectId] : null,
+    allowedSessions: sessionId ? [sessionId] : null,
+    allowedThreads: threadId ? [threadId] : null
+  });
+}
 
 const OPENCODE_URL = process.env.OPENCODE_URL || "http://127.0.0.1:49374";
 const OPENCODE_USERNAME = process.env.OPENCODE_SERVER_USERNAME || "opencode";
@@ -2645,11 +2679,24 @@ async function opencodeEvents(req, res) {
     return;
   }
 
+  const sseScope = resolveSseRequestScope(req);
   const upstreamAbort = new AbortController();
   const abortUpstream = () => upstreamAbort.abort();
+  const subscriptionId = sseSubscriptions.register({
+    scope: sseScope,
+    sessionId: req.authSession?.id ?? null,
+    close: () => {
+      abortUpstream();
+      endIfResponseStarted(res);
+    }
+  });
   const unbindClientLifecycle = bindClientLifecycle(req, res, {
-    onDisconnect: abortUpstream,
+    onDisconnect: () => {
+      sseSubscriptions.unregister(subscriptionId);
+      abortUpstream();
+    },
     onTimeout: () => {
+      sseSubscriptions.unregister(subscriptionId);
       abortUpstream();
       endIfResponseStarted(res);
     }
@@ -2739,6 +2786,15 @@ async function opencodeEvents(req, res) {
               )
             ) {
               uploadRegistry.releaseSessionLeases(`opencode:${eventSessionId}`);
+            }
+            if (isScopeRevoked(sseScope)) {
+              sseSubscriptions.unregister(subscriptionId);
+              abortUpstream();
+              endIfResponseStarted(res);
+              return;
+            }
+            if (!canDeliverOpenCodeEvent(sseScope, event)) {
+              continue;
             }
             res.write("data: " + stringifyRedactedJson(event) + "\n\n");
           }
@@ -3324,6 +3380,7 @@ async function codexApproval(req, res) {
 }
 
 async function codexEvents(req, res) {
+  const sseScope = resolveSseRequestScope(req);
   const health = await codex.health();
   if (!health.online) {
     json(res, 503, health);
@@ -3339,8 +3396,15 @@ async function codexEvents(req, res) {
     "x-accel-buffering": "no"
   });
 
+  let subscriptionId = null;
   const send = (event, data) => {
     if (res.writableEnded || res.destroyed) return;
+    if (isScopeRevoked(sseScope)) {
+      cleanup();
+      endIfResponseStarted(res);
+      return;
+    }
+    if (!canDeliverCodexEvent(sseScope, event, data)) return;
     res.write(`event: ${redactText(event)}\n`);
     res.write(`data: ${stringifyRedactedJson(data)}\n\n`);
   };
@@ -3360,6 +3424,11 @@ async function codexEvents(req, res) {
   send("ready", { online: true, sleeping: Boolean(health.sleeping) });
 
   const heartbeat = setInterval(() => {
+    if (isScopeRevoked(sseScope)) {
+      cleanup();
+      endIfResponseStarted(res);
+      return;
+    }
     if (!res.writableEnded && !res.destroyed) {
       res.write(": heartbeat\n\n");
     }
@@ -3367,12 +3436,21 @@ async function codexEvents(req, res) {
 
   const cleanup = () => {
     clearInterval(heartbeat);
+    if (subscriptionId) sseSubscriptions.unregister(subscriptionId);
     codex.off("notification", onNotification);
     codex.off("server-request", onServerRequest);
     codex.off("offline", onOffline);
     codex.off("online", onOnline);
     codex.off("sleeping", onSleeping);
   };
+  subscriptionId = sseSubscriptions.register({
+    scope: sseScope,
+    sessionId: req.authSession?.id ?? null,
+    close: () => {
+      cleanup();
+      endIfResponseStarted(res);
+    }
+  });
   req.on("close", cleanup);
   res.on("close", cleanup);
 }
