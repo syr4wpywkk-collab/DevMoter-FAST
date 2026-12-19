@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { chmod, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ANTIGRAVITY_DEFAULT_CONCURRENCY,
   antigravityArgs,
+  assertAntigravityProjectAllowed,
   classifyAntigravityFailure,
+  createAntigravityAdapter,
   createAntigravityAudit,
   createAntigravityRunRegistry,
   createAntigravitySessionStore,
@@ -21,7 +23,8 @@ import {
   parseAntigravityModels,
   parseAntigravityPlugins,
   runAntigravityPrompt,
-  validateWorkspaceCwd
+  validateWorkspaceCwd,
+  validateWorkspacePath
 } from "../server/antigravity-adapter.mjs";
 
 const CID = "c3b66b04-872b-4fbe-a3a4-058a026ef20a";
@@ -175,6 +178,46 @@ test("working directories must resolve inside a registered workspace root", asyn
   assert.equal(await validateWorkspaceCwd(nested, [root]), await realpath(nested));
   await assert.rejects(validateWorkspaceCwd(outside, [root]), error => error.code === "outside_workspace" && error.status === 403);
   await assert.rejects(validateWorkspaceCwd("relative/path", [root]), error => error.code === "invalid_cwd");
+  await assert.rejects(validateWorkspaceCwd(`${nested}\0`, [root]), error => error.code === "invalid_cwd");
+});
+
+test("workspace access control rejects out-of-scope paths, symlinks, projects, and unapproved runs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agy-acl-root-"));
+  const outside = await mkdtemp(join(tmpdir(), "agy-acl-out-"));
+  const insideFile = join(root, "ok.txt");
+  const outsideFile = join(outside, "secret.txt");
+  await writeFile(insideFile, "ok");
+  await writeFile(outsideFile, "secret");
+  const link = join(root, "escape.txt");
+  await symlink(outsideFile, link);
+
+  assert.equal(await validateWorkspacePath(insideFile, [root]), await realpath(insideFile));
+  assert.equal(
+    await validateWorkspacePath(join(root, "new-dir", "future.txt"), [root], { allowMissing: true }),
+    join(await realpath(root), "new-dir", "future.txt")
+  );
+  await assert.rejects(validateWorkspacePath(outsideFile, [root]), error => error.code === "outside_workspace" && error.status === 403);
+  await assert.rejects(validateWorkspacePath(link, [root]), error => error.code === "outside_workspace" && error.status === 403);
+  await assert.rejects(validateWorkspacePath("relative.txt", [root]), error => error.code === "invalid_path");
+  await assert.rejects(validateWorkspacePath(`${insideFile}\0`, [root]), error => error.code === "invalid_path");
+
+  assert.equal(assertAntigravityProjectAllowed("proj-a", ["proj-a", "proj-b"]), "proj-a");
+  assert.throws(() => assertAntigravityProjectAllowed("proj-x", ["proj-a"]), error => error.code === "project_not_allowed" && error.status === 403);
+
+  const adapter = createAntigravityAdapter({
+    workspaceRoots: [root],
+    allowedProjectIds: ["proj-a"],
+    requireApproval: true
+  });
+  assert.equal(await adapter.resolvePath(insideFile), await realpath(insideFile));
+  assert.throws(
+    () => adapter.handleChat({ res: fakeResponse(), payload: { projectId: "proj-x", runId: RUN, prompt: "hi" }, cwd: root, approved: true }),
+    error => error.code === "project_not_allowed" && error.status === 403
+  );
+  assert.throws(
+    () => adapter.handleChat({ res: fakeResponse(), payload: { projectId: "proj-a", runId: RUN, prompt: "hi" }, cwd: root, approved: false }),
+    error => error.code === "approval_required" && error.status === 403
+  );
 });
 
 test("model and conversation parsers accept JSON and conservative text output, with local fallback", async () => {
