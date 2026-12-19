@@ -4992,6 +4992,21 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/antigravity/agents") {
+      try {
+        const result = await antigravity.agents();
+        json(res, 200, {
+          supported: Boolean(result.supported),
+          agents: Array.isArray(result.agents) ? result.agents : [],
+          reason: result.reason || null
+        });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/antigravity/conversations") {
       try {
         json(res, 200, { conversations: await antigravity.conversations() });
