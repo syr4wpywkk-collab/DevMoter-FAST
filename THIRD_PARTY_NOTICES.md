@@ -65,3 +65,10 @@ The current source tree does not bundle upstream provider logos, third-party pho
 ## Connection QR codes
 
 **QR Code Generator for JavaScript** — MIT, Copyright (c) 2009 Kazuhiko Arase. Pinned source and license: [vendor/qrcode-generator/NOTICE.md](./vendor/qrcode-generator/NOTICE.md). Used server-side only; no external QR service receives tokens.
+
+## Reference-only OSS (not bundled)
+
+Candidate OSS whose code is not held in this repository is recorded in
+`docs/oss-sources.md` (upstream URL, pinned tree SHA, license). This
+includes Hermes Agent (Nous Research, MIT), whose vendored copy was
+removed on 2026-12-19.
