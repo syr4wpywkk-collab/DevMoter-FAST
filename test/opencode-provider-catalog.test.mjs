@@ -172,3 +172,41 @@ test("1.x and 2.x offer the same runnable models; native-API models stay selecta
   // 1.x cannot build a runnable catalog without the runner's own catalog.
   assert.throws(() => buildOpenCodeProviderCatalog({ generation: "v1", providers, models }), /invalid provider catalog/);
 });
+
+test("#1019: catalog preserves extra cost fields and never zeroes missing pricing", () => {
+  const providers = { data: [{ id: "opencode", name: "OpenCode" }] };
+  const models = {
+    data: [
+      {
+        providerID: "opencode",
+        id: "extra-cost-model",
+        name: "Extra Cost Model",
+        cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 }, reasoning: 0.25, web_search: 0.01 }],
+        status: "active"
+      },
+      {
+        providerID: "opencode",
+        id: "missing-cost-model",
+        name: "Missing Cost Model",
+        status: "active"
+      }
+    ]
+  };
+  const catalog = buildOpenCodeProviderCatalog({ generation: "v2", providers, models });
+  const extra = catalog.all[0].models["extra-cost-model"];
+  assert.deepEqual(extra.cost, {
+    input: 0,
+    output: 0,
+    cache_read: 0,
+    cache_write: 0,
+    reasoning: 0.25,
+    web_search: 0.01
+  });
+  assert.equal(extra.pricingTier, "paid");
+  assert.equal(extra.free, false);
+
+  const missing = catalog.all[0].models["missing-cost-model"];
+  assert.equal(missing.cost, null);
+  assert.equal(missing.pricingTier, "unknown");
+  assert.equal(missing.free, false);
+});
