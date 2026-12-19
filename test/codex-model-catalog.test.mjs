@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fetchAllCodexModels, normalizeCodexModels } from "../src/codex-reasoning.mjs";
+import { fetchAllCodexModels, normalizeCodexModels, validateSavedCodexModel } from "../src/codex-reasoning.mjs";
 
 test("Codex malformed model catalogs fail before assignment and retain the prior list", async () => {
   const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
@@ -38,4 +38,32 @@ test("model/list pagination stops on a repeated cursor and still rejects corrupt
   assert.equal(count, 2);
   assert.equal(models.length, 2);
   await assert.rejects(fetchAllCodexModels(async () => ({ data: "corrupt" })), /invalid model catalog/);
+});
+
+test("validateSavedCodexModel detects unavailable saved models and migrates matching ids", () => {
+  const catalog = [
+    { id: "legacy-id", model: "gpt-5-codex" },
+    { id: "gpt-5", model: "gpt-5" }
+  ];
+  assert.deepEqual(validateSavedCodexModel("", catalog), { available: true, model: "", migrated: false });
+  assert.deepEqual(validateSavedCodexModel("gpt-5", []), { available: true, model: "gpt-5", migrated: false });
+  assert.deepEqual(validateSavedCodexModel("gpt-5", catalog), { available: true, model: "gpt-5", migrated: false });
+  assert.deepEqual(validateSavedCodexModel("legacy-id", catalog), { available: true, model: "gpt-5-codex", migrated: true });
+  assert.deepEqual(validateSavedCodexModel("removed-model", catalog), { available: false, model: "removed-model", migrated: false });
+});
+
+test("Codex revalidates saved model on catalog refresh and blocks send when unavailable", async () => {
+  const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
+  const loadStart = source.indexOf("async function loadModelCatalog()");
+  const loadEnd = source.indexOf("async function applyModelSelection", loadStart);
+  const loader = source.slice(loadStart, loadEnd);
+  assert.match(loader, /validateSavedCodexModel\(selectedModel, modelCatalog\)/);
+  assert.match(loader, /unavailableSavedModel = selectedModel/);
+  assert.match(loader, /showToast\(/);
+
+  const sendStart = source.indexOf("async function sendMessageUnlocked()");
+  const sendEnd = source.indexOf("let contextText = \"\";", sendStart);
+  const sendGuard = source.slice(sendStart, sendEnd);
+  assert.match(sendGuard, /if \(unavailableSavedModel && unavailableSavedModel === selectedModel\)/);
+  assert.match(sendGuard, /return;/);
 });
