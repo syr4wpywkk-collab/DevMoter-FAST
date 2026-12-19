@@ -3379,7 +3379,7 @@ async function codexUpload(req, res) {
       writtenPath = path;
       finalPath = path;
     } else {
-      const encodedName = String(req.headers["x-devmoter-file-name"] || "attachment");
+      const encodedName = String(req.headers["x-devmoter-file-name"] || req.headers["x-upload-name"] || "attachment");
       try { name = decodeURIComponent(encodedName); } catch { name = encodedName; }
       await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
       const { path } = createUploadPath(UPLOAD_DIR, name);
@@ -3393,7 +3393,7 @@ async function codexUpload(req, res) {
       const sample = await readFileBytesBounded(path, attachmentQuotaConfig.maxFileBytes);
       verified = verifyUploadAttachment({
         buffer: sample,
-        declaredMime: contentType || "application/octet-stream",
+        declaredMime: String(req.headers["x-upload-type"] || contentType || "application/octet-stream"),
         fileName: name
       });
       reservation = await uploadRegistry.reserve({ principal, bytes: size });

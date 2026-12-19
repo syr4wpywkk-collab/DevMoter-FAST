@@ -180,15 +180,14 @@ export function isExpectedUpload(record, options = {}) {
   const url = urlOf(record);
   if (!record.preparingAttachment || methodOf(record) !== "POST" || url.pathname !== "/api/codex/upload" || url.search) return false;
   if (options.origin && url.origin !== options.origin) return false;
-  const contentType = headersOf(record).find(([key]) => key === "content-type")?.[1] || "";
-  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return false;
-  let json;
-  try { json = JSON.parse(record.body); } catch { return false; }
-  if (!json || Object.keys(json).sort().join(",") !== "data,name,type") return false;
-  return json.name === options.attachmentName && json.type === "text/plain"
-    && json.data === `data:text/plain;base64,${Buffer.from(options.attachmentContent || "").toString("base64")}`
-    // Require the actual frontend serialization too: no duplicate/hidden keys.
-    && record.body === JSON.stringify({ name: json.name, type: json.type, data: json.data });
+  const headers = headersOf(record);
+  const contentType = headers.find(([key]) => key === "content-type")?.[1] || "";
+  if (!/^text\/plain(?:\s*;|$)/i.test(contentType)) return false;
+  const uploadName = headers.find(([key]) => key === "x-upload-name")?.[1] || "";
+  const uploadType = headers.find(([key]) => key === "x-upload-type")?.[1] || "";
+  return uploadName === encodeURIComponent(options.attachmentName || "")
+    && /^text\/plain(?:\s*;|$)/i.test(uploadType)
+    && record.body === (options.attachmentContent || "");
 }
 export function inspectRequest(record, options = {}) {
   try {
@@ -207,9 +206,13 @@ export function inspectRequest(record, options = {}) {
     const expectedUpload = isExpectedUpload(record, options);
     const allValues = [...urlValues, ...body, ...headerValues, ...ordinaryHeaders.map(([, value]) => value)];
     if (contains(allValues, options.draft, options.fragments)) violations.push("draft content leaked");
-    // The sole exception is the exact known synthetic attachment body. URL and
-    // unrelated headers remain subject to attachment checks during preparation.
-    const attachmentValues = expectedUpload ? [...urlValues, ...headerValues] : allValues;
+    // The sole exception is the exact known synthetic attachment body and its
+    // x-upload-name header. URL and unrelated headers remain subject to checks.
+    const uploadHeaders = expectedUpload
+      ? ordinaryHeaders.filter(([key, value]) => !(key === "x-upload-name" && value === encodeURIComponent(options.attachmentName || "")))
+      : ordinaryHeaders;
+    const uploadHeaderValues = [...uploadHeaders.flatMap(([key, value]) => [key, value]), uploadHeaders.map(([, value]) => normalize(value)).join("")];
+    const attachmentValues = expectedUpload ? [...urlValues, ...uploadHeaderValues] : allValues;
     if ([options.attachmentName, options.attachmentContent, options.uploadId].some(value => contains(attachmentValues, value, options.fragments))) violations.push("attachment data leaked");
     if (url.pathname === "/api/codex/upload" && !expectedUpload) violations.push("unexpected attachment upload request");
     let safeRpc = false;
