@@ -11,6 +11,7 @@ import * as pricing from "../src/model-pricing.mjs";
 import * as reconnect from "../src/reconnect-policy.mjs";
 import * as latestRequest from "../src/latest-request.mjs";
 import * as turnState from "../src/opencode-turn-state.mjs";
+import * as sendOperation from "../src/opencode-send-operation.mjs";
 import * as reconnectAfterSync from "../src/reconnect-after-sync.mjs";
 import * as sessionList from "../src/opencode-session-list.mjs";
 import * as eventRecovery from "../src/event-recovery.mjs";
@@ -105,6 +106,7 @@ async function harness(t) {
     "./reconnect-policy.mjs": reconnect,
     "./latest-request.mjs": latestRequest,
     "./opencode-turn-state.mjs": turnState,
+    "./opencode-send-operation.mjs": sendOperation,
     "./reconnect-after-sync.mjs": reconnectAfterSync,
     "./opencode-session-list.mjs": sessionList,
     "./event-recovery.mjs": eventRecovery,

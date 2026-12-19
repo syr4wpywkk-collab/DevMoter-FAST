@@ -20,6 +20,7 @@ import {
   shouldKeepAwaitingReply,
   type SubmissionState
 } from "./opencode-turn-state.mjs";
+import { createPendingSendOperation } from "./opencode-send-operation.mjs";
 import { fetchWithTimeout } from "./fetch-with-timeout.mjs";
 import { enforceTranscriptLimit } from "./bounded-transcript";
 import { renderChatMarkdown } from "./chat-markdown.mjs";
@@ -633,6 +634,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   let awaitingReply: { sessionId: string; until: number } | null = null;
   const AWAITING_REPLY_MS = 10 * 60_000;
   let submitInFlight = false;
+  const pendingPromptOperation = createPendingSendOperation(operationId);
   let submissionState: SubmissionState = "idle";
   let createSessionPromise: Promise<string | null> | null = null;
   let resumeSyncInFlight = false;
@@ -2468,6 +2470,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         : null;
     const modelToSend = selectedModel || confirmedSessionModel;
 
+    const modelKey =
+      typeof modelToSend === "string"
+        ? modelToSend
+        : modelToSend
+          ? `${modelToSend.providerID}/${modelToSend.modelID ?? ""}`
+          : "";
+    const sendOpId = pendingPromptOperation.resolve({
+      sessionId: sessionID,
+      text: promptText,
+      agent: selectedAgent,
+      model: modelKey
+    });
+
     try {
       const response = await api(
         `/session/${encodeURIComponent(sessionID)}/prompt`,
@@ -2492,8 +2507,10 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
                 }
               : {})
           })
-        }
+        },
+        { operationId: sendOpId }
       );
+      pendingPromptOperation.clear();
       const serverModel = response?.model;
       const serverProviderID = typeof serverModel?.providerID === "string" ? serverModel.providerID.trim() : "";
       const serverModelID = typeof (serverModel?.modelID ?? serverModel?.id) === "string"
