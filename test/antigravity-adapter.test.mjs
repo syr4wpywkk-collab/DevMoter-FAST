@@ -97,6 +97,18 @@ test("stream parser understands canonical init, step_update, tool and result eve
   assert.equal(parser.finish().sessionId, CID);
 });
 
+test("stream parser does not fall back to non-canonical Claude-style stream shapes", () => {
+  const parser = createAntigravityStreamParser();
+  const events = [
+    JSON.stringify({ session_id: CID, type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "nope" } } }),
+    JSON.stringify({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "tool_use", name: "bash" } } }),
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "fallback" }] } }),
+    JSON.stringify({ type: "result", is_error: false, result: "fallback" })
+  ].flatMap(line => parser.push(line));
+  assert.deepEqual(events, []);
+  assert.deepEqual(parser.finish(), { text: "", sessionId: null, result: null });
+});
+
 test("runAntigravityPrompt spawns an argv array, streams output, and keeps unrelated secrets out of the child", async () => {
   const { dir, bin } = await fakeAgy(`
 require("fs").writeFileSync(require("path").join(dir, "seen.json"), JSON.stringify({ argv: process.argv.slice(2), secret: process.env.GITHUB_TOKEN || null, gemini: process.env.GEMINI_API_KEY || null, cwd: process.cwd() }));
