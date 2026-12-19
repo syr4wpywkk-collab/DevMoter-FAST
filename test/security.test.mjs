@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isInsideHome, normalizeNewProjectPath, sanitizeUploadName, createUploadPath, decodeUploadDataUrl, assertSafeMarkdownRelativePath, isAllowedCodexRpc, codexRpcAuthorityOverride } from "../server/security-helpers.mjs";
+import { isInsideHome, normalizeNewProjectPath, sanitizeUploadName, createUploadPath, decodeUploadDataUrl, assertSafeMarkdownRelativePath, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams } from "../server/security-helpers.mjs";
 
 test("project paths stay inside HOME and exclude HOME itself", () => {
   const home = "/home/tester";
@@ -64,6 +64,13 @@ test("Codex thread creation resolves project ids server-side", async () => {
   assert.equal(codexRpcAuthorityOverride("thread/fork", { threadId: "t", config: {} }), "config");
   assert.equal(codexRpcAuthorityOverride("turn/start", { threadId: "t", input: [], model: "m" }), null);
   assert.equal(codexRpcAuthorityOverride("model/list", { cwd: "/tmp" }), null);
+  assert.equal(codexRpcAuthorityOverride("thread/settings/update", { settings: { sandboxPolicy: {} } }), "sandboxPolicy");
+  assert.equal(codexRpcAuthorityOverride("turn/start", { overrides: { approvalPolicy: "never" } }), "approvalPolicy");
+  assert.equal(validateCodexRpcParams("model/list", ["bad"]).ok, false);
+  assert.equal(validateCodexRpcParams("model/list", { constructor: {} }).ok, false);
+  assert.equal(validateCodexRpcParams("model/list", {}).ok, true);
+  assert.equal(validateCodexRpcParams("thread/start", { cwd: "/tmp" }).code, "DEVMOTER_CODEX_AUTHORITY_OVERRIDE");
+  assert.equal(validateCodexRpcParams("thread/settings/update", { settings: { config: {} } }).code, "DEVMOTER_CODEX_AUTHORITY_OVERRIDE");
   assert.match(server, /nextParams\.cwd = project\.path/);
 });
 
