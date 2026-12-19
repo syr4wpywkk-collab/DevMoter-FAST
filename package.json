@@ -29,17 +29,17 @@
     "playwright": "1.66.0",
     "typescript": "^7.0.2",
     "typescript-legacy": "npm:typescript@5.9.3",
-    "vite": "^8.4.3"
+    "vite": "^8.4.4"
   },
   "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
-    "@simplewebauthn/server": "14.2.0",
+    "@simplewebauthn/server": "14.2.1",
     "dompurify": "^3.5.1",
-    "marked": "^18.4.1",
+    "marked": "^18.4.2",
     "oauth4webapi": "3.8.9",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "ws": "^8.23.2"
+    "ws": "^8.23.3"
   },
   "bin": {
     "devmoter": "./cli/devmoter.mjs"
