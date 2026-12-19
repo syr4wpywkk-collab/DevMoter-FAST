@@ -223,9 +223,62 @@ export const CODEX_RPC_AUTHORITY_KEYS = Object.freeze([
   "cwd", "sandbox", "sandboxPolicy", "approvalPolicy", "approvalsReviewer", "config", "permissionProfile"
 ]);
 
+const CODEX_RPC_NESTED_POLICY_CONTAINERS = new Set(["settings", "overrides", "options", "params", "turn", "thread"]);
+const DANGEROUS_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function findNestedAuthorityOverride(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 4) return null;
+  if (Array.isArray(value)) return null;
+  for (const key of Object.keys(value)) {
+    if (DANGEROUS_OBJECT_KEYS.has(key)) return key;
+    if (CODEX_RPC_AUTHORITY_KEYS.includes(key)) return key;
+    if (CODEX_RPC_NESTED_POLICY_CONTAINERS.has(key)) {
+      const nested = findNestedAuthorityOverride(value[key], depth + 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
 /** The first client-supplied execution-authority override in a thread or turn RPC, or null. */
 export function codexRpcAuthorityOverride(method, params) {
   if (typeof method !== "string" || !/^(?:thread|turn)\//.test(method)) return null;
   if (!params || typeof params !== "object" || Array.isArray(params)) return null;
-  return CODEX_RPC_AUTHORITY_KEYS.find(key => Object.prototype.hasOwnProperty.call(params, key)) ?? null;
+  const topLevel = CODEX_RPC_AUTHORITY_KEYS.find(key => Object.prototype.hasOwnProperty.call(params, key));
+  if (topLevel) return topLevel;
+  for (const key of Object.keys(params)) {
+    if (DANGEROUS_OBJECT_KEYS.has(key)) return key;
+    if (CODEX_RPC_NESTED_POLICY_CONTAINERS.has(key)) {
+      const nested = findNestedAuthorityOverride(params[key], 1);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+/** Validate an allowed Codex RPC method and its params object shape. */
+export function validateCodexRpcParams(method, params) {
+  if (!isAllowedCodexRpc(method)) {
+    return { ok: false, error: "Codex RPC method is not allowed", code: "DEVMOTER_CODEX_METHOD_DENIED" };
+  }
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return { ok: false, error: "Codex RPC params must be an object", code: "DEVMOTER_CODEX_INVALID_PARAMS" };
+  }
+  for (const key of Object.keys(params)) {
+    if (DANGEROUS_OBJECT_KEYS.has(key)) {
+      return { ok: false, error: `Codex RPC param key "${key}" is not allowed`, code: "DEVMOTER_CODEX_INVALID_PARAMS" };
+    }
+  }
+  const authorityOverride = codexRpcAuthorityOverride(method, params);
+  if (authorityOverride === "cwd") {
+    return { ok: false, error: "Codex cwd must be selected by registered project id", code: "DEVMOTER_CODEX_AUTHORITY_OVERRIDE" };
+  }
+  if (authorityOverride) {
+    return {
+      ok: false,
+      error: `Codex ${authorityOverride} is controlled by the DevMoter host and cannot be set by clients`,
+      code: "DEVMOTER_CODEX_AUTHORITY_OVERRIDE"
+    };
+  }
+  return { ok: true };
 }
