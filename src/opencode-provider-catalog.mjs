@@ -188,6 +188,29 @@ function runnerModelKeys(catalog) {
   return keys;
 }
 
+/**
+ * Determine whether a model explicitly supports image input from its capabilities.
+ * Returns "supported" | "unsupported" | "unknown".
+ */
+export function openCodeModelImageInputStatus(capabilities) {
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) {
+    return "unknown";
+  }
+  const input = capabilities.input;
+  if (Array.isArray(input)) {
+    const normalized = input.map(item => String(item).trim().toLowerCase()).filter(Boolean);
+    if (normalized.length === 0) return "unknown";
+    return normalized.includes("image") ? "supported" : "unsupported";
+  }
+  if (input && typeof input === "object" && typeof input.image === "boolean") {
+    return input.image ? "supported" : "unsupported";
+  }
+  if (typeof capabilities.image === "boolean") {
+    return capabilities.image ? "supported" : "unsupported";
+  }
+  return "unknown";
+}
+
 export function openCodeModelChoice(model) {
   const requiresKey = Array.isArray(model?.requiresKey) ? model.requiresKey.map(key => String(key)).filter(Boolean) : [];
   const available = model?.available === true;
