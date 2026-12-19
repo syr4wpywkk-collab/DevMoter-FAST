@@ -254,7 +254,10 @@ export function filterOpenCodePickerModels(providers, options = {}) {
     }
   }
   if (wantFree) {
-    active.sort((a, b) => Number(a.needsKey) - Number(b.needsKey)
+    active.sort((a, b) => Number(b.selectable) - Number(a.selectable)
+      || Number(b.available) - Number(a.available)
+      || Number(b.enabled) - Number(a.enabled)
+      || Number(a.needsKey) - Number(b.needsKey)
       || String(a.providerName).localeCompare(String(b.providerName))
       || String(a.model.name || a.model.id).localeCompare(String(b.model.name || b.model.id)));
   }
@@ -284,11 +287,16 @@ export function flattenOpenCodePickerRows(result, options = {}) {
   };
   const active = Array.isArray(result?.active) ? result.active : [];
   if (free) {
-    const ready = active.filter(row => !row.needsKey);
+    const ready = active.filter(row => row.selectable);
+    const unavailable = active.filter(row => !row.selectable && !row.needsKey);
     const keyed = active.filter(row => row.needsKey);
     if (ready.length) {
       flat.push({ kind: "group", name: "使える", count: ready.length });
       pushGroup(ready);
+    }
+    if (unavailable.length) {
+      flat.push({ kind: "group", name: "利用不可", count: unavailable.length });
+      pushGroup(unavailable);
     }
     if (keyed.length) {
       flat.push({ kind: "group", name: "キーが必要", count: keyed.length });
