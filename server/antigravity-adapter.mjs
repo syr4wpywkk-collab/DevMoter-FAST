@@ -29,6 +29,7 @@ const PROBE_TIMEOUT_MS = 5_000;
 const LOCAL_SESSION_LIMIT = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTH_FAILURE = /unauthori[sz]ed|\b401\b|\b403\b|credential|not authenticated|authentication required|log(?:ged)? ?in|sign(?:ed)? ?in|oauth|token (?:is )?(?:invalid|expired)|permission to access|access token/i;
+const AUTH_EXPIRED = /(?:token|session|credential|oauth|auth(?:entication)?|login|sign[- ]?in)\s+(?:has\s+|is\s+)?expired|expired\s+(?:token|session|credential|oauth|auth(?:entication)?|login)|refresh token (?:is )?(?:invalid|expired)|re-?authenticate/i;
 const PERMISSION_FAILURE = /permission denied|tool permission|permissions? (?:were )?denied|not permitted|approval (?:was )?denied/i;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const MODES = new Set(["accept-edits", "auto", "plan"]);
@@ -202,6 +203,9 @@ export function classifyAntigravityFailure(detail) {
   const message = String(detail || "").replace(/\s+/g, " ").trim();
   if (PERMISSION_FAILURE.test(message)) {
     return new AntigravityError(`Antigravity permission was denied: ${message.slice(0, 360)}`, 403, "permission_denied");
+  }
+  if (AUTH_EXPIRED.test(message)) {
+    return new AntigravityError("Antigravity CLI session has expired. Open agy and sign in again.", 401, "auth_expired");
   }
   if (AUTH_FAILURE.test(message)) {
     return new AntigravityError("Antigravity CLI is not authenticated. Open agy once and complete sign-in.", 401, "auth");
@@ -452,10 +456,18 @@ export async function inspectAntigravity({
     probe(cli.resolvedPath, ["models"], { env: childEnv }),
     probe(cli.resolvedPath, ["usage"], { env: childEnv })
   ]);
-  const authFailure = probes.find(result => AUTH_FAILURE.test(`${result.stdout}\n${stderrText(result)}\n${result.error?.message || ""}`));
+  const probeOutputs = probes.map(result => `${result.stdout}\n${stderrText(result)}\n${result.error?.message || ""}`);
+  const authExpired = probeOutputs.some(text => AUTH_EXPIRED.test(text));
+  const authFailure = probeOutputs.some(text => AUTH_FAILURE.test(text));
   // Both lightweight probes must succeed before DevMoter claims the account is
   // authenticated; a partial or ambiguous result stays unknown.
-  const state = probes.every(result => result.ok) ? "authenticated" : authFailure ? "unauthenticated" : "unknown";
+  const state = probes.every(result => result.ok)
+    ? "authenticated"
+    : authExpired
+      ? "expired"
+      : authFailure
+        ? "unauthenticated"
+        : "unknown";
   const detail = state === "unknown"
     ? compactProbeOutput(probes.map(result => `${result.stdout}\n${result.stderr}`).join("\n"), 500)
     : "";
@@ -469,14 +481,18 @@ export async function inspectAntigravity({
     auth: { state, ...(detail && state === "unknown" ? { detail: redactLogText(detail, antigravitySecretsFromEnv(env)) } : {}) },
     code: null,
     resolvedPath: cli.resolvedPath,
-    message: state === "unauthenticated"
-      ? "Antigravity CLI is installed but not authenticated. Run agy and complete sign-in."
-      : state === "unknown"
-        ? "Antigravity CLI authentication could not be determined."
-        : null,
+    message: state === "expired"
+      ? "Antigravity CLI session has expired. Run agy and sign in again."
+      : state === "unauthenticated"
+        ? "Antigravity CLI is installed but not authenticated. Run agy and complete sign-in."
+        : state === "unknown"
+          ? "Antigravity CLI authentication could not be determined."
+          : null,
     guidance: state === "authenticated"
       ? null
-      : "Run agy in a terminal and complete the Google sign-in flow, then refresh this screen."
+      : state === "expired"
+        ? "Run agy in a terminal to refresh your Google sign-in via the official CLI, then refresh this screen."
+        : "Run agy in a terminal and complete the Google sign-in flow, then refresh this screen."
   };
 }
 
