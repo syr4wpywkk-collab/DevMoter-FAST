@@ -188,6 +188,29 @@ function runnerModelKeys(catalog) {
   return keys;
 }
 
+/**
+ * Determine whether a model explicitly supports image input from its capabilities.
+ * Returns "supported" | "unsupported" | "unknown".
+ */
+export function openCodeModelImageInputStatus(capabilities) {
+  if (!capabilities || typeof capabilities !== "object" || Array.isArray(capabilities)) {
+    return "unknown";
+  }
+  const input = capabilities.input;
+  if (Array.isArray(input)) {
+    const normalized = input.map(item => String(item).trim().toLowerCase()).filter(Boolean);
+    if (normalized.length === 0) return "unknown";
+    return normalized.includes("image") ? "supported" : "unsupported";
+  }
+  if (input && typeof input === "object" && typeof input.image === "boolean") {
+    return input.image ? "supported" : "unsupported";
+  }
+  if (typeof capabilities.image === "boolean") {
+    return capabilities.image ? "supported" : "unsupported";
+  }
+  return "unknown";
+}
+
 export function openCodeModelChoice(model) {
   const requiresKey = Array.isArray(model?.requiresKey) ? model.requiresKey.map(key => String(key)).filter(Boolean) : [];
   const available = model?.available === true;
@@ -254,7 +277,10 @@ export function filterOpenCodePickerModels(providers, options = {}) {
     }
   }
   if (wantFree) {
-    active.sort((a, b) => Number(a.needsKey) - Number(b.needsKey)
+    active.sort((a, b) => Number(b.selectable) - Number(a.selectable)
+      || Number(b.available) - Number(a.available)
+      || Number(b.enabled) - Number(a.enabled)
+      || Number(a.needsKey) - Number(b.needsKey)
       || String(a.providerName).localeCompare(String(b.providerName))
       || String(a.model.name || a.model.id).localeCompare(String(b.model.name || b.model.id)));
   }
@@ -284,11 +310,16 @@ export function flattenOpenCodePickerRows(result, options = {}) {
   };
   const active = Array.isArray(result?.active) ? result.active : [];
   if (free) {
-    const ready = active.filter(row => !row.needsKey);
+    const ready = active.filter(row => row.selectable);
+    const unavailable = active.filter(row => !row.selectable && !row.needsKey);
     const keyed = active.filter(row => row.needsKey);
     if (ready.length) {
       flat.push({ kind: "group", name: "使える", count: ready.length });
       pushGroup(ready);
+    }
+    if (unavailable.length) {
+      flat.push({ kind: "group", name: "利用不可", count: unavailable.length });
+      pushGroup(unavailable);
     }
     if (keyed.length) {
       flat.push({ kind: "group", name: "キーが必要", count: keyed.length });
