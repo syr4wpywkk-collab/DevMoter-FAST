@@ -39,3 +39,26 @@ test("model/list pagination stops on a repeated cursor and still rejects corrupt
   assert.equal(models.length, 2);
   await assert.rejects(fetchAllCodexModels(async () => ({ data: "corrupt" })), /invalid model catalog/);
 });
+
+test("model/list pagination stops on multi-step cursor cycles and enforces the page cap", async () => {
+  const cyclePages = {
+    "": { data: [{ id: "m1", model: "m1" }], nextCursor: "c1" },
+    c1: { data: [{ id: "m2", model: "m2" }], nextCursor: "c2" },
+    c2: { data: [{ id: "m3", model: "m3" }], nextCursor: "c1" }
+  };
+  let cycleCalls = 0;
+  const cycleModels = await fetchAllCodexModels(async params => {
+    cycleCalls += 1;
+    return cyclePages[params.cursor || ""];
+  });
+  assert.equal(cycleCalls, 3);
+  assert.deepEqual(cycleModels.map(model => model.model), ["m1", "m2", "m3"]);
+
+  let capCalls = 0;
+  const capModels = await fetchAllCodexModels(async () => {
+    capCalls += 1;
+    return { data: [{ id: `cap-${capCalls}`, model: `cap-${capCalls}` }], nextCursor: `cursor-${capCalls}` };
+  });
+  assert.equal(capCalls, 20);
+  assert.equal(capModels.length, 20);
+});
