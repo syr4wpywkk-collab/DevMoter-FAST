@@ -1989,6 +1989,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
 
     const previous = selectedModel;
+    const previousStoredModel = localStorage.getItem("opencode-pocket-model");
     selectedModel = model;
     localStorage.setItem("opencode-pocket-model", JSON.stringify(model));
     updateContextUI();
@@ -2015,6 +2016,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       showToast(t("opencode.model.switched", { model: currentModelName() }));
     } catch (error) {
       selectedModel = previous;
+      if (previousStoredModel === null) {
+        localStorage.removeItem("opencode-pocket-model");
+      } else {
+        localStorage.setItem("opencode-pocket-model", previousStoredModel);
+      }
       updateContextUI();
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.model.switchFailed"));
       throw error;
