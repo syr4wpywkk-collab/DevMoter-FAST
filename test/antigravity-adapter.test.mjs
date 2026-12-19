@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ANTIGRAVITY_DEFAULT_CONCURRENCY,
+  ANTIGRAVITY_PROMPT_LIMIT,
   antigravityArgs,
+  antigravitySecretsFromEnv,
   classifyAntigravityFailure,
   createAntigravityAudit,
   createAntigravityRunRegistry,
@@ -14,12 +16,15 @@ import {
   createAntigravityStreamParser,
   handleAntigravityChatRequest,
   inspectAntigravity,
+  isAntigravityConversationId,
+  isAntigravityRunId,
   listAntigravityConversations,
   listAntigravityModels,
   listAntigravityPlugins,
   parseAntigravityConversations,
   parseAntigravityModels,
   parseAntigravityPlugins,
+  publicAntigravityError,
   runAntigravityPrompt,
   validateWorkspaceCwd
 } from "../server/antigravity-adapter.mjs";
@@ -304,4 +309,136 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   }), error => error.code === "concurrency_limit" && error.status === 429);
   release({ text: "", conversationId: null });
   await first;
+});
+
+test("protocol contract enforces prompt limit, deduplicates tool events, and parses result errors", () => {
+  assert.throws(
+    () => antigravityArgs("x".repeat(ANTIGRAVITY_PROMPT_LIMIT + 1)),
+    error => error.code === "prompt_too_long" && error.status === 400
+  );
+  const parser = createAntigravityStreamParser();
+  const events = [
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "read_file" } }),
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 2, state: "DONE", step_type: "tool", tool_name: "read_file" } }),
+    JSON.stringify({ event: "result", result: { conversation_id: CID, status: "ERROR", error: "boom" } })
+  ].flatMap(line => parser.push(line));
+  assert.deepEqual(events.filter(event => event.type === "tool"), [{ type: "tool", name: "read_file" }]);
+  assert.equal(parser.finish().result.isError, true);
+  assert.equal(parser.finish().result.error, "boom");
+  assert.equal(isAntigravityRunId(RUN), true);
+  assert.equal(isAntigravityRunId("not-a-uuid"), false);
+  assert.equal(isAntigravityConversationId(CID), true);
+  assert.equal(isAntigravityConversationId("--flag"), false);
+});
+
+test("run registry isolates concurrent SSE/NDJSON streams and enforces per-conversation busy lock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-iso-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 2 });
+  const runA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const runB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const resA = fakeResponse();
+  const resB = fakeResponse();
+  let releaseA;
+  let releaseB;
+  const startedA = new Promise(resolve => {
+    var _r = resolve;
+    globalThis.__agyStartA = _r;
+  });
+  const startedB = new Promise(resolve => {
+    var _r = resolve;
+    globalThis.__agyStartB = _r;
+  });
+
+  const pA = handleAntigravityChatRequest({
+    res: resA, registry, cwd: dir, payload: { prompt: "a", runId: runA, conversationId: CID },
+    run: ({ onEvent }) => new Promise(resolve => {
+      onEvent({ type: "delta", text: "from-A" });
+      releaseA = resolve;
+      globalThis.__agyStartA();
+    })
+  });
+  await startedA;
+  await assert.rejects(
+    handleAntigravityChatRequest({
+      res: fakeResponse(), registry, cwd: dir, payload: { prompt: "dup", runId: runB, conversationId: CID },
+      run: async () => ({ text: "", conversationId: CID })
+    }),
+    error => error.code === "busy" && error.status === 409
+  );
+  const pB = handleAntigravityChatRequest({
+    res: resB, registry, cwd: dir, payload: { prompt: "b", runId: runB },
+    run: ({ onEvent }) => new Promise(resolve => {
+      onEvent({ type: "delta", text: "from-B" });
+      releaseB = resolve;
+      globalThis.__agyStartB();
+    })
+  });
+  await startedB;
+  assert.equal(registry.size, 2);
+  releaseA({ text: "from-A", conversationId: CID });
+  releaseB({ text: "from-B", conversationId: null });
+  await Promise.all([pA, pB]);
+  delete globalThis.__agyStartA;
+  delete globalThis.__agyStartB;
+  assert.equal(registry.size, 0);
+  assert.match(resA.body, /from-A/);
+  assert.doesNotMatch(resA.body, /from-B/);
+  assert.match(resB.body, /from-B/);
+  assert.doesNotMatch(resB.body, /from-A/);
+});
+
+test("already-aborted signal rejects without spawning and client disconnect aborts active run", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let spawned = false;
+  await assert.rejects(
+    runAntigravityPrompt({
+      prompt: "hi",
+      cwd: tmpdir(),
+      signal: controller.signal,
+      spawnImpl: () => { spawned = true; throw new Error("should not spawn"); }
+    }),
+    error => error.code === "cancelled" && error.status === 499
+  );
+  assert.equal(spawned, false);
+
+  const dir = await mkdtemp(join(tmpdir(), "agy-disc-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  const res = fakeResponse();
+  let aborted = false;
+  let notifyStarted;
+  const started = new Promise(resolve => { notifyStarted = resolve; });
+  const runPromise = handleAntigravityChatRequest({
+    res,
+    registry,
+    cwd: dir,
+    payload: { prompt: "hi", runId: RUN },
+    run: ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        aborted = true;
+        reject(new Error("aborted"));
+      });
+      notifyStarted();
+    })
+  });
+  await started;
+  res.emit("close");
+  await runPromise;
+  assert.equal(aborted, true);
+  assert.equal(registry.size, 0);
+});
+
+test("secret helpers filter short values and public errors mask internal failures", () => {
+  const secrets = antigravitySecretsFromEnv({
+    GEMINI_API_KEY: "gemini-secret-1234",
+    GOOGLE_API_KEY: "google-secret-5678",
+    GITHUB_TOKEN: "ghp-should-not-be-included"
+  });
+  assert.deepEqual(secrets, ["gemini-secret-1234", "google-secret-5678"]);
+  assert.deepEqual(antigravitySecretsFromEnv({ GEMINI_API_KEY: "short" }), []);
+  assert.deepEqual(publicAntigravityError(new Error("internal stack trace")), {
+    status: 500,
+    error: "Antigravity CLI operation failed",
+    code: "failed"
+  });
 });
