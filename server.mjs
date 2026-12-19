@@ -22,6 +22,12 @@ import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, ope
 import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
+import {
+  DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+  DEFAULT_SSE_EVENT_MAX_BYTES,
+  enforcePayloadSizeLimit,
+  sanitizeInlineImages
+} from "./server/inline-image-guard.mjs";
 import { createHostValidator, parseAllowedHosts } from "./server/host-validation.mjs";
 import { createFixedWindowLimiter } from "./server/rate-limit.mjs";
 import { writeFileNoFollow } from "./server/safe-file.mjs";
@@ -2740,7 +2746,12 @@ async function opencodeEvents(req, res) {
             ) {
               uploadRegistry.releaseSessionLeases(`opencode:${eventSessionId}`);
             }
-            res.write("data: " + stringifyRedactedJson(event) + "\n\n");
+            const { value: sanitizedEvent } = sanitizeInlineImages(event);
+            const { serialized } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedEvent), {
+              maxBytes: DEFAULT_SSE_EVENT_MAX_BYTES,
+              label: "opencode.sse.event"
+            });
+            res.write("data: " + serialized + "\n\n");
           }
         }
       };
@@ -3040,7 +3051,16 @@ async function proxy(req, res, { upstreamUrl, policyPath }) {
       let redacted;
       try {
         payload = await readOpenCodeProxyJson(upstream.body);
-        redacted = stringifyRedactedJson(payload);
+        const { value: sanitizedPayload } = sanitizeInlineImages(payload);
+        const { serialized, truncated } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedPayload), {
+          maxBytes: DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+          label: "opencode.proxy.json"
+        });
+        if (truncated) {
+          json(res, 502, { error: "OpenCode returned an oversized JSON response" });
+          return;
+        }
+        redacted = serialized;
       } catch {
         if (upstreamTimedOut) {
           json(res, 504, { error: "OpenCode upstream request timed out", code: "UPSTREAM_TIMEOUT" });
@@ -3206,7 +3226,16 @@ async function codexRpc(req, res) {
         uploadRegistry.holdSessionLeases(`codex:${threadId}`, codexUploadIds);
       }
     }
-    json(res, 200, { result });
+    const { value: sanitizedResult } = sanitizeInlineImages(result);
+    const { truncated } = enforcePayloadSizeLimit(redactJsonSecrets({ result: sanitizedResult }), {
+      maxBytes: DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+      label: "codex.rpc.result"
+    });
+    if (truncated) {
+      json(res, 502, { error: "Codex RPC response exceeded size limit" });
+      return;
+    }
+    json(res, 200, { result: sanitizedResult });
   } catch (error) {
     const message = errorMessage(error);
     const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
@@ -3341,8 +3370,13 @@ async function codexEvents(req, res) {
 
   const send = (event, data) => {
     if (res.writableEnded || res.destroyed) return;
+    const { value: sanitizedData } = sanitizeInlineImages(data);
+    const { serialized } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedData), {
+      maxBytes: DEFAULT_SSE_EVENT_MAX_BYTES,
+      label: "codex.sse.event"
+    });
     res.write(`event: ${redactText(event)}\n`);
-    res.write(`data: ${stringifyRedactedJson(data)}\n\n`);
+    res.write(`data: ${serialized}\n\n`);
   };
 
   const onNotification = event => send("notification", event);
@@ -3407,7 +3441,16 @@ async function devinRpc(req, res) {
       method === "session/prompt" ? { timeoutMs: 180000 } :
       method === "session/list" ? { timeoutMs: 90000 } : {}
     );
-    json(res, 200, { result });
+    const { value: sanitizedResult } = sanitizeInlineImages(result);
+    const { truncated } = enforcePayloadSizeLimit(redactJsonSecrets({ result: sanitizedResult }), {
+      maxBytes: DEFAULT_HISTORY_PAYLOAD_MAX_BYTES,
+      label: "codex.rpc.result"
+    });
+    if (truncated) {
+      json(res, 502, { error: "Codex RPC response exceeded size limit" });
+      return;
+    }
+    json(res, 200, { result: sanitizedResult });
   } catch (error) {
     const message = errorMessage(error);
     const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
@@ -3493,8 +3536,13 @@ async function devinEvents(req, res) {
 
   const send = (event, data) => {
     if (res.writableEnded || res.destroyed) return;
+    const { value: sanitizedData } = sanitizeInlineImages(data);
+    const { serialized } = enforcePayloadSizeLimit(redactJsonSecrets(sanitizedData), {
+      maxBytes: DEFAULT_SSE_EVENT_MAX_BYTES,
+      label: "codex.sse.event"
+    });
     res.write(`event: ${redactText(event)}\n`);
-    res.write(`data: ${stringifyRedactedJson(data)}\n\n`);
+    res.write(`data: ${serialized}\n\n`);
   };
 
   const onNotification = event => send("notification", event);
