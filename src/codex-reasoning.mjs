@@ -2,23 +2,31 @@ export function normalizeCodexModels(payload) {
   const raw = payload?.data ?? payload?.models;
   if (!Array.isArray(raw)) throw new Error("Codex returned an invalid model catalog");
   const models = raw
-    .map(model => ({
-      id: String(model?.id || ""),
-      model: String(model?.model || model?.id || ""),
-      displayName: String(model?.displayName || model?.name || model?.model || model?.id || ""),
-      description: String(model?.description || ""),
-      isDefault: Boolean(model?.isDefault),
-      hidden: Boolean(model?.hidden),
-      defaultReasoningEffort: String(model?.defaultReasoningEffort || ""),
-      supportedReasoningEfforts: Array.isArray(model?.supportedReasoningEfforts)
-        ? model.supportedReasoningEfforts
-            .map(item => ({
-              reasoningEffort: String(item?.reasoningEffort || ""),
-              description: String(item?.description || "")
-            }))
-            .filter(item => item.reasoningEffort)
-        : []
-    }))
+    .map(model => {
+      const normalized = {
+        id: String(model?.id || ""),
+        model: String(model?.model || model?.id || ""),
+        displayName: String(model?.displayName || model?.name || model?.model || model?.id || ""),
+        description: String(model?.description || ""),
+        isDefault: Boolean(model?.isDefault),
+        hidden: Boolean(model?.hidden),
+        defaultReasoningEffort: String(model?.defaultReasoningEffort || ""),
+        supportedReasoningEfforts: Array.isArray(model?.supportedReasoningEfforts)
+          ? model.supportedReasoningEfforts
+              .map(item => ({
+                reasoningEffort: String(item?.reasoningEffort || ""),
+                description: String(item?.description || "")
+              }))
+              .filter(item => item.reasoningEffort)
+          : []
+      };
+      if (Array.isArray(model?.inputModalities)) {
+        normalized.inputModalities = model.inputModalities
+          .map(item => String(item || "").trim().toLowerCase())
+          .filter(Boolean);
+      }
+      return normalized;
+    })
     .filter(model => model.model);
   if (raw.length > 0 && models.length === 0) {
     throw new Error("Codex returned an invalid model catalog");
@@ -72,6 +80,11 @@ export function reasoningChoices(model) {
       description: String(item?.description || "")
     })).filter(item => item.value)
   ];
+}
+
+export function modelSupportsImageInput(model) {
+  if (!Array.isArray(model?.inputModalities)) return "unknown";
+  return model.inputModalities.includes("image") ? "supported" : "unsupported";
 }
 
 export function applyReasoningToTurnStart(params, mode) {
