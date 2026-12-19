@@ -169,7 +169,7 @@ type PendingAttachment = {
   name: string;
   type: string;
   kind: "image" | "file";
-  dataUrl?: string;
+  previewUrl?: string;
   uploadId: string;
   size: number;
 };
@@ -2365,6 +2365,9 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
           })
         }
       );
+      for (const attachment of savedAttachments) {
+        revokeAttachmentPreview(attachment);
+      }
     } catch (error) {
       awaitingReply = null;
       setExecutionState("failed");
@@ -2375,18 +2378,20 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         renderAttachments();
         resizeComposer();
         drafts.capture();
+      } else {
+        for (const attachment of savedAttachments) {
+          revokeAttachmentPreview(attachment);
+        }
       }
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.send.failed"));
     }
   }
 
-  function fileToDataUrl(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(reader.error || new Error(t("opencode.upload.readFailed")));
-      reader.readAsDataURL(file);
-    });
+  function revokeAttachmentPreview(attachment: PendingAttachment) {
+    if (attachment.previewUrl) {
+      URL.revokeObjectURL(attachment.previewUrl);
+      attachment.previewUrl = undefined;
+    }
   }
 
   async function uploadAttachment(file: File, kind: "image" | "file") {
@@ -2395,14 +2400,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (file.size > limit) {
       throw new Error(t("opencode.upload.sizeExceeded", { name: file.name, limit: formatNumber(limitMb) }));
     }
-    const data = await fileToDataUrl(file);
+    const mime = file.type || "application/octet-stream";
     const response = await fetchWithTimeout(
       (input, init) => fetch(input, init),
       "/api/codex/upload",
       {
         method: "POST",
-        headers: { "content-type": "application/json", "x-pocket-operation-id": operationId() },
-        body: JSON.stringify({ name: file.name, type: file.type || "application/octet-stream", data })
+        headers: {
+          "content-type": mime,
+          "x-upload-name": encodeURIComponent(file.name),
+          "x-upload-type": mime,
+          "x-pocket-operation-id": operationId()
+        },
+        body: file
       },
       120_000,
       () => new Error(t("opencode.upload.timeout"))
@@ -2420,7 +2430,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       name: file.name,
       type: file.type,
       kind,
-      dataUrl: kind === "image" ? data : undefined,
+      previewUrl: kind === "image" ? URL.createObjectURL(file) : undefined,
       uploadId: String(payload.uploadId || ""),
       size: file.size
     } satisfies PendingAttachment;
@@ -2432,9 +2442,9 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     for (const attachment of pendingAttachments) {
       const chip = document.createElement("div");
       chip.className = "ocx-attachment-chip";
-      if (attachment.kind === "image" && attachment.dataUrl) {
+      if (attachment.kind === "image" && attachment.previewUrl) {
         const image = document.createElement("img");
-        image.src = attachment.dataUrl;
+        image.src = attachment.previewUrl;
         image.alt = "";
         chip.appendChild(image);
       } else {
@@ -2448,6 +2458,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       remove.type = "button";
       remove.textContent = "×";
       remove.addEventListener("click", () => {
+        revokeAttachmentPreview(attachment);
         pendingAttachments = pendingAttachments.filter(item => item.id !== attachment.id);
         renderAttachments();
         if (attachment.uploadId) {

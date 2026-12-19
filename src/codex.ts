@@ -133,7 +133,7 @@ type PendingAttachment = {
   name: string;
   type: string;
   kind: "image" | "file";
-  dataUrl?: string;
+  previewUrl?: string;
   uploadId?: string;
   size: number;
 };
@@ -1860,9 +1860,9 @@ export function mountCodexRemote(
       const chip = document.createElement("div");
       chip.className = "cx-attachment-chip";
 
-      if (attachment.kind === "image" && attachment.dataUrl) {
+      if (attachment.kind === "image" && attachment.previewUrl) {
         const img = document.createElement("img");
-        img.src = attachment.dataUrl;
+        img.src = attachment.previewUrl;
         img.alt = "";
         chip.appendChild(img);
       } else {
@@ -1880,6 +1880,7 @@ export function mountCodexRemote(
       remove.type = "button";
       remove.textContent = "×";
       remove.addEventListener("click", () => {
+        revokeAttachmentPreview(attachment);
         pendingAttachments = pendingAttachments.filter(item => item.id !== attachment.id);
         renderAttachments();
         if (attachment.uploadId) {
@@ -1894,13 +1895,11 @@ export function mountCodexRemote(
     }
   }
 
-  function fileToDataUrl(blob: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ""));
-      reader.onerror = () => reject(reader.error || new Error(t("codex.upload.readFailed")));
-      reader.readAsDataURL(blob);
-    });
+  function revokeAttachmentPreview(attachment: PendingAttachment) {
+    if (attachment.previewUrl) {
+      URL.revokeObjectURL(attachment.previewUrl);
+      attachment.previewUrl = undefined;
+    }
   }
 
   async function uploadAttachment(
@@ -1914,21 +1913,19 @@ export function mountCodexRemote(
       );
     }
 
-    const dataUrl = await fileToDataUrl(blob);
+    const mime = blob.type || "application/octet-stream";
     const res = await fetchWithTimeout(
       (input, init) => fetch(input, init),
       "/api/codex/upload",
       {
         method: "POST",
         headers: {
-          "content-type": "application/json",
+          "content-type": mime,
+          "x-upload-name": encodeURIComponent(blob.name),
+          "x-upload-type": mime,
           "x-pocket-operation-id": uid()
         },
-        body: JSON.stringify({
-          name: blob.name,
-          type: blob.type || "application/octet-stream",
-          data: dataUrl
-        })
+        body: blob
       },
       120_000,
       () => new Error(t("codex.upload.timeout"))
@@ -1943,7 +1940,7 @@ export function mountCodexRemote(
       name: blob.name,
       type: blob.type,
       kind,
-      dataUrl: kind === "image" ? dataUrl : undefined,
+      previewUrl: kind === "image" ? URL.createObjectURL(blob) : undefined,
       uploadId: String(payload.uploadId || ""),
       size: blob.size
     };
@@ -2174,6 +2171,9 @@ export function mountCodexRemote(
 
     promptInput.value = "";
     drafts.capture();
+    for (const attachment of pendingAttachments) {
+      revokeAttachmentPreview(attachment);
+    }
     pendingAttachments = [];
     selectedContextRefs = [];
     hideContextPalette();
