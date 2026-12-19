@@ -2350,8 +2350,17 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     contextTurnIdle = false;
     setExecutionState("running");
 
+    const confirmedSessionModel =
+      activeSession?.model?.providerID && (activeSession.model.modelID || activeSession.model.id)
+        ? {
+            providerID: activeSession.model.providerID,
+            modelID: activeSession.model.modelID || activeSession.model.id
+          }
+        : null;
+    const modelToSend = selectedModel || confirmedSessionModel;
+
     try {
-      await api(
+      const response = await api(
         `/session/${encodeURIComponent(sessionID)}/prompt`,
         {
           method: "POST",
@@ -2361,10 +2370,23 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
           body: JSON.stringify({
             text: promptText,
             agent: selectedAgent,
-            ...(selectedModel ? { model: selectedModel } : {})
+            ...(modelToSend ? { model: modelToSend } : {})
           })
         }
       );
+      const serverModel = response?.model;
+      const serverProviderID = typeof serverModel?.providerID === "string" ? serverModel.providerID.trim() : "";
+      const serverModelID = typeof (serverModel?.modelID ?? serverModel?.id) === "string"
+        ? String(serverModel.modelID ?? serverModel.id).trim()
+        : "";
+      if (serverProviderID && serverModelID) {
+        const reconciled = { providerID: serverProviderID, modelID: serverModelID };
+        selectedModel = reconciled;
+        if (activeSession && activeSession.id === sessionID) {
+          activeSession.model = reconciled;
+        }
+        updateContextUI();
+      }
     } catch (error) {
       awaitingReply = null;
       setExecutionState("failed");
