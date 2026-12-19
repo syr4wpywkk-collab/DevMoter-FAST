@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isInsideHome, normalizeNewProjectPath, sanitizeUploadName, createUploadPath, decodeUploadDataUrl, assertSafeMarkdownRelativePath, isAllowedCodexRpc, codexRpcAuthorityOverride } from "../server/security-helpers.mjs";
+import { isInsideHome, normalizeNewProjectPath, sanitizeUploadName, createUploadPath, decodeUploadDataUrl, assertSafeMarkdownRelativePath, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams } from "../server/security-helpers.mjs";
 
 test("project paths stay inside HOME and exclude HOME itself", () => {
   const home = "/home/tester";
@@ -64,6 +64,13 @@ test("Codex thread creation resolves project ids server-side", async () => {
   assert.equal(codexRpcAuthorityOverride("thread/fork", { threadId: "t", config: {} }), "config");
   assert.equal(codexRpcAuthorityOverride("turn/start", { threadId: "t", input: [], model: "m" }), null);
   assert.equal(codexRpcAuthorityOverride("model/list", { cwd: "/tmp" }), null);
+  assert.equal(codexRpcAuthorityOverride("thread/settings/update", { settings: { sandboxPolicy: {} } }), "sandboxPolicy");
+  assert.equal(codexRpcAuthorityOverride("turn/start", { overrides: { approvalPolicy: "never" } }), "approvalPolicy");
+  assert.equal(validateCodexRpcParams("model/list", ["bad"]).ok, false);
+  assert.equal(validateCodexRpcParams("model/list", { constructor: {} }).ok, false);
+  assert.equal(validateCodexRpcParams("model/list", {}).ok, true);
+  assert.equal(validateCodexRpcParams("thread/start", { cwd: "/tmp" }).code, "DEVMOTER_CODEX_AUTHORITY_OVERRIDE");
+  assert.equal(validateCodexRpcParams("thread/settings/update", { settings: { config: {} } }).code, "DEVMOTER_CODEX_AUTHORITY_OVERRIDE");
   assert.match(server, /nextParams\.cwd = project\.path/);
 });
 
@@ -103,4 +110,24 @@ test("upload decoder rejects oversized base64 before allocating decoded data", (
 test("read-only dev-workflow agent turns run in the Codex read-only sandbox", async () => {
   const source = await readFile(new URL("../server/dev-workflows.mjs", import.meta.url), "utf8");
   assert.match(source, /if \(readOnly\) Object\.assign\(params, \{ sandbox: "read-only", approvalPolicy: "on-request" \}\)/);
+});
+
+test("Codex authority override blocks all sandbox and approval keys on thread/* and turn/*", async () => {
+  const { CODEX_RPC_AUTHORITY_KEYS } = await import("../server/security-helpers.mjs");
+  const { codexExecutionSettingsFor } = await import("../server/agent-run-service.mjs");
+
+  for (const key of CODEX_RPC_AUTHORITY_KEYS) {
+    assert.equal(codexRpcAuthorityOverride("thread/start", { [key]: "danger-full-access" }), key);
+    assert.equal(codexRpcAuthorityOverride("turn/start", { threadId: "t", [key]: "never" }), key);
+  }
+
+  // Host-derived execution settings only ever tighten sandbox and approval policy.
+  assert.deepEqual(
+    codexExecutionSettingsFor({ allow: ["files"], mutationPolicy: "read-only-until-explicit-transition" }),
+    { sandbox: "read-only", approvalPolicy: "untrusted" }
+  );
+  assert.deepEqual(
+    codexExecutionSettingsFor({ allow: ["files", "commands"] }),
+    {}
+  );
 });
