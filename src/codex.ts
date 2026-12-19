@@ -43,7 +43,7 @@ import { createDevWorkflowPanel } from "./dev-workflows-ui";
 import { isMcpToolItem, mcpToolSummary, normalizeStructuredMcpResult } from "./mcp-result";
 import { setWakeLockExecutionActive } from "./wake-lock";
 import { enrichInstalledPluginEntries, pluginEntries } from "./codex-plugin-metadata.mjs";
-import { applyReasoningToTurnStart, fetchAllCodexModels, modelSupportsImageInput, reasoningChoices, reconcileReasoningMode } from "./codex-reasoning.mjs";
+import { applyReasoningToTurnStart, fetchAllCodexModels, modelSupportsImageInput, reasoningChoices, reconcileReasoningMode, validateSavedCodexModel } from "./codex-reasoning.mjs";
 import { normalizeCodexSendError } from "./codex-send-error.mjs";
 import { reconnectDelay, shouldOpenEventSource, shouldScheduleReconnect } from "./reconnect-policy.mjs";
 import { createLatestRequestGuard } from "./latest-request.mjs";
@@ -578,6 +578,7 @@ export function mountCodexRemote(
   let executionState: ExecutionState = "offline";
   let selectedModel = localStorage.getItem("opencode-pocket-codex-model") || "";
   let modelCatalog: CodexModel[] = [];
+  let unavailableSavedModel = "";
   let modalCloseGuard: (() => boolean) | null = null;
   let toastTimer: number | null = null;
   let reasoningMode = localStorage.getItem("opencode-pocket-reasoning") || "auto";
@@ -805,6 +806,7 @@ export function mountCodexRemote(
 
   function persistSelectedModel(value: string) {
     selectedModel = value;
+    unavailableSavedModel = "";
     if (value) localStorage.setItem("opencode-pocket-codex-model", value);
     else localStorage.removeItem("opencode-pocket-codex-model");
     updateContextLabel();
@@ -817,8 +819,17 @@ export function mountCodexRemote(
     if (!modelCatalogRequests.isCurrent(requestGeneration)) return modelCatalog;
     modelCatalog = normalizedModels;
 
-    const migrated = modelCatalog.find(model => model.id === selectedModel && model.model !== selectedModel);
-    if (migrated) persistSelectedModel(migrated.model);
+    const validation = validateSavedCodexModel(selectedModel, modelCatalog);
+    if (validation.migrated) {
+      persistSelectedModel(validation.model);
+    } else if (!validation.available) {
+      if (unavailableSavedModel !== selectedModel) {
+        unavailableSavedModel = selectedModel;
+        showToast(`Selected model "${selectedModel}" is no longer available. Choose another model before sending.`);
+      }
+    } else {
+      unavailableSavedModel = "";
+    }
 
     syncReasoningLabels();
     return modelCatalog;
@@ -2203,6 +2214,14 @@ export function mountCodexRemote(
     }
     const text = promptInput.value.trim();
     if (!text && pendingAttachments.length === 0) return;
+
+    if (unavailableSavedModel && unavailableSavedModel === selectedModel) {
+      addMessage(
+        "system",
+        `Selected model "${selectedModel}" is unavailable. Choose another model before sending.`
+      );
+      return;
+    }
 
     if (text) {
       try {
