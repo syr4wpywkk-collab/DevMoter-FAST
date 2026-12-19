@@ -305,3 +305,64 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   release({ text: "", conversationId: null });
   await first;
 });
+
+test("timeout escalates to SIGKILL when SIGTERM is ignored and leaves no orphan process", async () => {
+  const { dir, bin } = await fakeAgy(`
+const { spawn } = require("child_process");
+process.on("SIGTERM", () => {});
+const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+require("fs").writeFileSync(require("path").join(dir, "pids.json"), JSON.stringify([process.pid, child.pid]));
+process.stdout.write(JSON.stringify({ event: "init", conversation_id: "${CID}", init: {} }) + "\\n");
+setTimeout(() => {}, 60000);`);
+  const began = Date.now();
+  await assert.rejects(
+    runAntigravityPrompt({ prompt: "hi", cwd: dir, bin, maxRunMs: 120, killGraceMs: 150 }),
+    error => error.code === "timeout" && error.status === 504
+  );
+  assert.ok(Date.now() - began < 5_000);
+  const pids = JSON.parse(await readFile(join(dir, "pids.json"), "utf8"));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+});
+
+test("runAntigravityPrompt reports signal-terminated abnormal exit", async () => {
+  const fakeSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stdout.resume = () => {};
+    child.stdout.pause = () => {};
+    child.stderr = new EventEmitter();
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = () => {};
+    setImmediate(() => child.emit("close", null, "SIGKILL"));
+    return child;
+  };
+  await assert.rejects(
+    runAntigravityPrompt({ prompt: "hi", cwd: tmpdir(), spawnImpl: fakeSpawn }),
+    error => error.code === "failed" && /SIGKILL/.test(error.message)
+  );
+});
+
+test("run registry tracks stopping state and cancelAndWait waits for end()", async () => {
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  const controller = new AbortController();
+  registry.begin(RUN, CID, controller);
+  assert.equal(registry.get(RUN).state, "running");
+
+  let resolved = false;
+  const waiting = registry.cancelAndWait(RUN).then(ok => {
+    resolved = true;
+    return ok;
+  });
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(registry.get(RUN).state, "stopping");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(resolved, false);
+
+  registry.end(RUN);
+  assert.equal(await waiting, true);
+  assert.equal(registry.get(RUN), null);
+  assert.equal(registry.size, 0);
+  assert.equal(await registry.cancelAndWait(RUN), false);
+});
