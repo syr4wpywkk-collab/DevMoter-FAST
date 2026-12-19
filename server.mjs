@@ -1,7 +1,5 @@
 import { accessLevel, checkWorkspaceAccess } from "./server/access-policy.mjs";
 import { isIP } from "node:net";
-import { createOfficeStore, OFFICE_LIMITS } from "./server/office/store.mjs";
-import { createOfficeAi } from "./server/office/ai.mjs";
 import http from "node:http";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -18,7 +16,6 @@ import { buildOpenCodeProviderCatalog, PROVIDER_CATALOG_TTL_MS } from "./src/ope
 import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFailure, OPENCODE_API_V2, parseDevMoterPrompt, parsePermissionDecision, parseQuestionAnswers } from "./server/opencode-adapter.mjs";
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
 import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
-import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
 import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams, validateDevinRpcRequest, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
@@ -39,7 +36,6 @@ import {
   replayIdempotentResponse,
   resolveIdempotencyPrincipal
 } from "./server/opencode-idempotency.mjs";
-import { getFileDiff, getGitStatus, listChangedFiles } from "./server/git-workspace.mjs";
 import { createSessionControl } from "./server/session-control.mjs";
 import { createTaskWorkflow } from "./server/task-workflow.mjs";
 import { createOidcRelyingParty, oidcConfigFromEnv } from "./integration/os/src/oidc-client.mjs";
@@ -47,8 +43,6 @@ import { createDevWorkflowService } from "./server/dev-workflows.mjs";
 import { createUserAutomationService, userAutomationPolicy } from "./server/user-automation.mjs";
 import { createAdvancedApi } from "./server/advanced-api.mjs";
 import { assertExternalBackendExecutionAllowed, externalBackendSandboxPolicy } from "./server/advanced-features.mjs";
-import { createTerminalManager } from "./server/terminal.mjs";
-import { installTerminalWebSocketEndpoint } from "./server/terminal-websocket.mjs";
 import { createProjectIndex } from "./server/project-index.mjs";
 import { createSafetyService } from "./server/safety.mjs";
 import { createSystemFeatures, deviceSessionCookie } from "./server/system-features.mjs";
@@ -450,29 +444,12 @@ function executableAvailable(name) {
   }
   return false;
 }
-const tmuxAvailable = executableAvailable("tmux");
-const terminal = createTerminalManager({
-  resolveProject: getProjectById,
-  authPassword: DEVMOTER_AUTH_PASSWORD,
-  ownerAuthenticated: req => externalAuth.session(req),
-  shell: process.env.SHELL,
-  sessionStoreFile: tmuxAvailable ? join(PROJECT_CONFIG_DIR, "terminal-sessions.json") : undefined,
-  authenticateDevice: req => systemFeatures.authenticate(req),
-  isDeviceActive: deviceId => systemFeatures.isDeviceActive(deviceId)
-});
 const hostRuntime = createHostAdapter({
   platform: process.platform,
   architecture: process.arch,
   env: process.env,
   capabilities: {
-      terminal: terminal.configured
-      ? {
-          state: "available",
-          features: ["pty", "ndjson-stream", "websocket", "resize", "project-cwd", ...(tmuxAvailable ? ["named-persistent-sessions"] : [])]
-        }
-      : { state: "unavailable", reason: "terminal_auth_not_configured" },
     files: { state: "available", features: ["registered-projects", "markdown-edit"] },
-    git: { state: "available", features: ["status", "diff", "reviewed-changes"] },
     agents: { state: "available", features: ["codex", "opencode", "antigravity"] },
     notifications: { state: "available", features: ["web-push", "agent-state"] },
     secrets: { state: "available", features: ["encrypted-at-rest", "project-bindings", "metadata-api"] },
@@ -493,7 +470,6 @@ const systemFeatures = createSystemFeatures({
   publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
   trustedProxies: DEVMOTER_TRUSTED_PROXIES,
   onDeviceRevoked: deviceId => {
-    terminal.revokeDeviceSessions(deviceId);
     browserSocketTickets.revokeDevice(deviceId);
     browserAgentTokens.revokeDevice(deviceId);
     void advancedApi.remoteBrowser.stopDevice(deviceId);
@@ -567,8 +543,8 @@ const prepareToolsAiChat = async (payload, identity, options = {}) => {
   };
 const toolsAiService = createToolsAiService({
   store: toolsAiStore,
-  dispatch: createDispatcher({ resolveProject: getProjectById, gitStatus: getGitStatus,
-    changedFiles: listChangedFiles, fileDiff: getFileDiff, index: projectIndex,
+  dispatch: createDispatcher({ resolveProject: getProjectById,
+    index: projectIndex,
     readMarkdown: readProjectMarkdown, diagnostics: () => systemFeatures.diagnostics() }),
   authorize: async (context, identity) => {
     if (context.hostId !== (await hostRuntime.info()).id) throw new Error("Host scope changed");
@@ -580,14 +556,6 @@ const toolsAiService = createToolsAiService({
     }
   },
   prepareChat: prepareToolsAiChat
-});
-const officeStore = createOfficeStore({ rootDir: join(PROJECT_CONFIG_DIR, "office") });
-const officeAi = createOfficeAi({ store: officeStore,
-  prepareChat: (payload, identity) => prepareToolsAiChat(payload, identity, { requireReasoning: true }),
-  authorize: async (context, identity) => {
-    if (identity.session && !await externalAuth.session(identity.req)) throw Object.assign(new Error("Owner session expired"), { status: 401 });
-    if (context.deviceId && !await systemFeatures.isDeviceActive(context.deviceId)) throw Object.assign(new Error("Device authorization revoked"), { status: 403 });
-  }
 });
 const secretVaultApi = createSecretVaultApi({
   store: secretStore,
@@ -1187,57 +1155,6 @@ async function projectWriteFile(id, req, res) {
   }
 }
 
-
-async function projectGitStatus(id, res) {
-  try {
-    const project = await getProjectById(id);
-    json(res, 200, await getGitStatus(project.path));
-  } catch (error) {
-    json(res, 400, { error: errorMessage(error) });
-  }
-}
-
-async function projectGitFiles(id, url, res) {
-  try {
-    const project = await getProjectById(id);
-    const limit = Number(url.searchParams.get("limit") || 100);
-    const offset = Number(url.searchParams.get("offset") || 0);
-    json(res, 200, await listChangedFiles(project.path, { limit, offset }));
-  } catch (error) {
-    json(res, 400, { error: errorMessage(error) });
-  }
-}
-
-async function projectGitDiff(id, url, res) {
-  try {
-    const project = await getProjectById(id);
-    const path = url.searchParams.get("path");
-    const scope = url.searchParams.get("scope") === "staged" ? "staged" : "all";
-    if (!path) throw new Error("Git diff path is required");
-    json(res, 200, await getFileDiff(project.path, path, { scope }));
-  } catch (error) {
-    json(res, 400, { error: errorMessage(error) });
-  }
-}
-
-async function githubProjectsApi() {
-  return { read: readProjectRegistry, write: writeProjectRegistry };
-}
-
-async function githubOpen(req, res) {
-  const payload = await readJson(req);
-  const owner = String(payload?.owner || "");
-  const repo = String(payload?.repo || "");
-  const branch = String(payload?.branch || "");
-  const result = await openGithubRepo(HOME_DIR, await githubProjectsApi(), owner, repo, branch);
-  if (result?.path) for (const follow of openCodeEventFollowers) follow(result.path);
-  json(res, 200, result);
-}
-
-async function githubFetch(req, res) {
-  const payload = await readJson(req);
-  json(res, 200, await fetchGithubRepo(HOME_DIR, payload?.owner, payload?.repo));
-}
 
 function controlStatus(value) {
   const raw =
@@ -4205,56 +4122,6 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    if (url.pathname.startsWith("/api/office/")) {
-      try {
-        const device = await systemFeatures.authenticate(req, { optional: true });
-        if (req.headers["x-devmoter-device-token"] && !device) throw Object.assign(new Error("Invalid or revoked device token"), { status: 403 });
-        const identity = { req, session: basicAuthenticated ? null : ownerSession, deviceId: device?.id || null, ...await externalAuth.ownerScope(DEVMOTER_AUTH_USERNAME) };
-        const path = url.pathname;
-        if (path === "/api/office/documents" && req.method === "GET") { json(res, 200, await officeStore.list()); return; }
-        if (path === "/api/office/documents" && req.method === "POST") {
-          const payload = await readJson(req, OFFICE_LIMITS.uploadBytes * 1.4 + 1024);
-          if (payload.blank === true) json(res, 201, await officeStore.blank(payload.name, payload.format));
-          else {
-            if (typeof payload.base64 !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(payload.base64)) throw new Error("ファイルのデータが不正です。");
-            json(res, 201, await officeStore.create(payload.name, Buffer.from(payload.base64, "base64")));
-          }
-          return;
-        }
-        const docMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})(\/download)?$/);
-        if (docMatch && req.method === "GET") {
-          if (docMatch[2]) {
-            const { meta, bytes } = await officeStore.download(docMatch[1], url.searchParams.get("revision"));
-            const OFFICE_DOWNLOAD_MIME = { docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", pdf: "application/pdf", excel: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
-            res.writeHead(200, { "content-type": OFFICE_DOWNLOAD_MIME[meta.format] || "application/octet-stream", "content-disposition": `attachment; filename="document"; filename*=UTF-8''${encodeURIComponent(meta.name)}`, "cache-control": "no-store", "x-content-type-options": "nosniff" }); res.end(bytes);
-          } else json(res, 200, await officeStore.open(docMatch[1]));
-          return;
-        }
-        if (docMatch && !docMatch[2] && req.method === "PATCH") { const payload = await readJson(req, 4 * 1024 * 1024); json(res, 200, payload.ops !== undefined ? await officeStore.saveOps(docMatch[1], payload.revision, payload.ops) : Array.isArray(payload.cells) ? await officeStore.saveCells(docMatch[1], payload.revision, payload.cells) : await officeStore.save(docMatch[1], payload.revision, payload.blocks)); return; }
-        if (docMatch && !docMatch[2] && req.method === "DELETE") { json(res, 200, await officeStore.remove(docMatch[1])); return; }
-        const renameMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})\/rename$/);
-        if (renameMatch && req.method === "POST") { const payload = await readJson(req, 2000); json(res, 200, await officeStore.rename(renameMatch[1], payload.name)); return; }
-        const restoreMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})\/restore$/);
-        if (restoreMatch && req.method === "POST") { const payload = await readJson(req, 1000); json(res, 200, await officeStore.restore(restoreMatch[1], payload.revision, payload.target)); return; }
-        const pdfOpMatch = path.match(/^\/api\/office\/documents\/([a-f0-9-]{36})\/pdf-op$/);
-        if (pdfOpMatch && req.method === "POST") { const payload = await readJson(req, 512 * 1024); json(res, 200, await officeStore.pdfOp(pdfOpMatch[1], payload.revision, payload.op)); return; }
-        if (path === "/api/office/ai/runs" && req.method === "POST") { json(res, 202, await officeAi.start(await readJson(req, 8000), identity)); return; }
-        if (path === "/api/office/ai/ask" && req.method === "POST") { json(res, 202, await officeAi.ask(await readJson(req, 8000), identity)); return; }
-        if (path === "/api/office/ai/generate" && req.method === "POST") { json(res, 202, await officeAi.generate(await readJson(req, 8000), identity)); return; }
-        const aiMatch = path.match(/^\/api\/office\/ai\/runs\/([a-f0-9-]{36})(\/stop)?$/);
-        if (aiMatch && req.method === "GET" && !aiMatch[2]) { json(res, 200, officeAi.get(aiMatch[1], identity)); return; }
-        if (aiMatch && req.method === "POST" && aiMatch[2]) { json(res, 200, officeAi.stop(aiMatch[1], identity)); return; }
-        json(res, 404, { error: "Unknown Office endpoint" });
-      } catch (error) {
-        const missing = error?.code === "ENOENT";
-        const fsError = missing || typeof error?.syscall === "string" || typeof error?.path === "string";
-        const status = missing ? 404 : fsError ? 500 : error.status || 400;
-        const message = missing ? "文書が見つかりません。" : fsError ? "文書を処理できませんでした。" : safeText(error.message, REDACTED_SECRETS);
-        json(res, status, { error: message });
-      }
-      return;
-    }
-
     if (url.pathname.startsWith("/api/tools-ai/")) {
       try {
         const device = await systemFeatures.authenticate(req, { optional: true });
@@ -4916,88 +4783,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "GET" && url.pathname === "/api/terminal/sessions") {
-      await terminal.listSessions(req, res);
-      return;
-    }
-
-    if (req.method === "POST" && url.pathname === "/api/terminal/sessions") {
-      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
-      await terminal.create(req, res);
-      return;
-    }
-
-    const terminalClaimMatch = url.pathname.match(/^\/api\/terminal\/sessions\/([a-f0-9]{36})\/claim$/);
-    if (req.method === "POST" && terminalClaimMatch) {
-      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
-      await terminal.claimSession(req, res, terminalClaimMatch[1]);
-      return;
-    }
-
-    const terminalMatch = url.pathname.match(/^\/api\/terminal\/sessions\/([^/]+)(?:\/(input|stream|socket-ticket))?$/);
-    if (terminalMatch) {
-      const terminalId = decodeURIComponent(terminalMatch[1]);
-      const terminalAction = terminalMatch[2] || "";
-      if (req.method === "GET" && terminalAction === "") {
-        await terminal.info(req, res, terminalId);
-        return;
-      }
-      if (req.method === "GET" && terminalAction === "stream") {
-        await terminal.stream(req, res, terminalId, url.searchParams.get("after") || 0);
-        return;
-      }
-      if (req.method === "POST" && terminalAction === "input") {
-        if (!claimOperation(req, res, `${req.method}:${url.pathname}:${operationId(req)}`)) return;
-        await terminal.input(req, res, terminalId);
-        return;
-      }
-      if (req.method === "POST" && terminalAction === "socket-ticket") {
-        if (!claimOperation(req, res, `${req.method}:${url.pathname}:${operationId(req)}`)) return;
-        await terminal.issueSocketTicket(req, res, terminalId);
-        return;
-      }
-      if (req.method === "DELETE" && terminalAction === "") {
-        if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
-        await terminal.close(req, res, terminalId);
-        return;
-      }
-    }
-
     if (req.method === "GET" && url.pathname === "/api/projects") {
       await projectsList(res);
-      return;
-    }
-
-    if (req.method === "GET" && url.pathname === "/api/github/status") {
-      json(res, 200, await githubStatus(HOME_DIR));
-      return;
-    }
-
-    if (req.method === "GET" && url.pathname === "/api/github/repos") {
-      json(res, 200, await listGithubRepos(
-        HOME_DIR,
-        url.searchParams.get("q"),
-        url.searchParams.get("page"),
-        url.searchParams.get("visibility")
-      ));
-      return;
-    }
-
-    const githubBranchMatch = url.pathname.match(/^\/api\/github\/repos\/([^/]+)\/([^/]+)\/branches$/);
-    if (req.method === "GET" && githubBranchMatch) {
-      json(res, 200, await listGithubBranches(HOME_DIR, decodeURIComponent(githubBranchMatch[1]), decodeURIComponent(githubBranchMatch[2])));
-      return;
-    }
-
-    if (req.method === "POST" && url.pathname === "/api/github/open") {
-      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
-      await githubOpen(req, res);
-      return;
-    }
-
-    if (req.method === "POST" && url.pathname === "/api/github/fetch") {
-      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
-      await githubFetch(req, res);
       return;
     }
 
@@ -5007,16 +4794,6 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-
-    const projectGitMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/git\/(status|files|diff)$/);
-    if (projectGitMatch && req.method === "GET") {
-      const projectId = decodeURIComponent(projectGitMatch[1]);
-      const action = projectGitMatch[2];
-      if (action === "status") await projectGitStatus(projectId, res);
-      else if (action === "files") await projectGitFiles(projectId, url, res);
-      else await projectGitDiff(projectId, url, res);
-      return;
-    }
 
     const projectIndexMatch = url.pathname.match(/^\/api\/projects\/([^/]+)\/index(?:\/(rebuild|status|search))?$/);
     if (projectIndexMatch) {
@@ -5375,7 +5152,6 @@ const server = http.createServer(async (req, res) => {
           devin: devinHealth,
           antigravity: antigravityBackend
         },
-        terminalAuthConfigured: terminal.configured,
         cliLowMemory: cliMemoryMode.getConfig()
       });
       return;
@@ -5602,19 +5378,13 @@ const browserSockets = installBrowserWebSocketEndpoint(server, advancedApi.remot
   isDeviceActive: deviceId => systemFeatures.isDeviceActive(deviceId),
   audit: browserAudit
 });
-const terminalSockets = installTerminalWebSocketEndpoint(server, terminal, {
-  publicOrigin: DEVMOTER_PUBLIC_ORIGIN,
-  trustedProxies: DEVMOTER_TRUSTED_PROXIES
-});
 
 server.on("close", () => {
   uploadRegistry.stopPeriodicSweep();
   clearInterval(multiApiCleanupTimer);
   controlPlane.stop();
   cliMemoryMode.shutdown();
-  terminal.shutdown();
   void agentRunService.dispose();
-  terminalSockets.close();
   browserSockets.close();
 });
 
