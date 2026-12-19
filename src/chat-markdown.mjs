@@ -40,11 +40,80 @@ function codeSource(token) {
   return text + "\n".repeat(Math.max(0, lineBreaks - (text.split("\n").length - 1)));
 }
 
+export const CHAT_MARKDOWN_LIMITS = Object.freeze({
+  maxBytes: 256 * 1024,
+  fallbackPreviewChars: 16 * 1024,
+  maxNestingDepth: 32
+});
+
+function utf8ByteLength(text) {
+  if (typeof Buffer !== "undefined") return Buffer.byteLength(text, "utf8");
+  return new TextEncoder().encode(text).byteLength;
+}
+
+function exceedsNestingDepth(text, maxDepth) {
+  let maxSeen = 0;
+  for (const line of text.split("\n")) {
+    const quoteMatch = /^(?:[ \t]*>)+/.exec(line);
+    if (quoteMatch) {
+      const depth = (quoteMatch[0].match(/>/g) || []).length;
+      if (depth > maxSeen) maxSeen = depth;
+      if (maxSeen > maxDepth) return true;
+    }
+    const listIndent = /^([ \t]+)(?:[-*+]|\d+[.)])[ \t]/.exec(line);
+    if (listIndent) {
+      const spaces = listIndent[1].replace(/\t/g, "  ").length;
+      const depth = Math.floor(spaces / 2);
+      if (depth > maxSeen) maxSeen = depth;
+      if (maxSeen > maxDepth) return true;
+    }
+  }
+  return false;
+}
+
+function renderPlainTextFallback(target, rawText, reason) {
+  const document = target.ownerDocument;
+  const wrapper = document.createElement("div");
+  wrapper.className = "dm-markdown-fallback";
+  wrapper.dataset.fallbackReason = reason;
+
+  const notice = document.createElement("p");
+  notice.className = "dm-markdown-fallback-notice";
+  notice.textContent = reason === "size-limit"
+    ? "Content exceeds safe Markdown render limit; showing plain-text preview."
+    : reason === "depth-limit"
+      ? "Content exceeds safe nesting depth; showing plain text."
+      : "Markdown rendering failed; showing plain text.";
+
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  const preview = rawText.length > CHAT_MARKDOWN_LIMITS.fallbackPreviewChars
+    ? rawText.slice(0, CHAT_MARKDOWN_LIMITS.fallbackPreviewChars) + "\n… [truncated]"
+    : rawText;
+  code.textContent = preview;
+  pre.append(code);
+
+  wrapper.append(notice, pre);
+  target.classList.add("cx-markdown");
+  target.replaceChildren(wrapper);
+}
+
 /** Render untrusted Markdown. Raw message state remains the caller's responsibility. */
 export function renderChatMarkdown(target, rawText, onCopy) {
   const document = target.ownerDocument;
   const window = document.defaultView;
   if (!window) throw new Error("Markdown rendering requires a document window");
+
+  const input = String(rawText ?? "");
+  if (utf8ByteLength(input) > CHAT_MARKDOWN_LIMITS.maxBytes) {
+    renderPlainTextFallback(target, input, "size-limit");
+    return;
+  }
+  if (exceedsNestingDepth(input, CHAT_MARKDOWN_LIMITS.maxNestingDepth)) {
+    renderPlainTextFallback(target, input, "depth-limit");
+    return;
+  }
+
   let purifier = purifiers.get(window);
   if (!purifier) {
     purifier = createDOMPurify(window);
@@ -81,14 +150,20 @@ export function renderChatMarkdown(target, rawText, onCopy) {
     }
   });
 
-  const html = markdown.parse(rawText, { async: false });
-  const fragment = purifier.sanitize(html, {
-    ALLOWED_TAGS: allowedTags,
-    ALLOWED_ATTR: ["href", "title", "start", "align", "data-dm-code"],
-    ALLOW_ARIA_ATTR: false,
-    ALLOW_DATA_ATTR: false,
-    RETURN_DOM_FRAGMENT: true
-  });
+  let fragment;
+  try {
+    const html = markdown.parse(input, { async: false });
+    fragment = purifier.sanitize(html, {
+      ALLOWED_TAGS: allowedTags,
+      ALLOWED_ATTR: ["href", "title", "start", "align", "data-dm-code"],
+      ALLOW_ARIA_ATTR: false,
+      ALLOW_DATA_ATTR: false,
+      RETURN_DOM_FRAGMENT: true
+    });
+  } catch {
+    renderPlainTextFallback(target, input, "render-error");
+    return;
+  }
 
   for (const link of fragment.querySelectorAll("a")) {
     const href = link.getAttribute("href");
