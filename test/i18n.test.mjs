@@ -110,7 +110,6 @@ test("all locale dictionaries have identical keys, non-empty values, and matchin
   assert.equal(DICTIONARIES["zh-Hant"]["common.default"], "預設");
   assert.equal(DICTIONARIES["zh-Hant"]["common.details"], "詳細資料");
   assert.equal(DICTIONARIES["zh-Hant"]["settings.root.files"], "檔案與預覽");
-  assert.equal(DICTIONARIES["zh-Hant"]["settings.root.terminal"], "終端機");
   assert.equal(DICTIONARIES["zh-Hant"]["sessionTitle.new"], "新工作階段");
 });
 

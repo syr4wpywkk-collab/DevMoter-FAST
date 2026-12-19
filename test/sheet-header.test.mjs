@@ -51,7 +51,7 @@ test("shared sheet header: title, one-line subtitle, optional primary, close", (
 test("every Group G sheet builds its header with createSheetHeader and the old header code is gone", async () => {
   const files = {
     "codex.ts": ['createSheetHeader(document, { title: t("codex.modal.settingsTitle"), titleId: "cxModalTitle"'],
-    "control-center.ts": ['createSheetHeader(document, { title: t("controlCenter.tab.terminal"), titleId: "dm-tools-title" })'],
+    "control-center.ts": ['createSheetHeader(document, { title: t("controlCenter.tab.safetyTitle"), titleId: "dm-tools-title" })'],
     "agent-console.ts": ['title: t("agentConsole.sheetTitle")'],
     "workflow.ts": ['createSheetHeader(document, { title: t("workflow.sheetTitle"), titleId: "wfTitle" })'],
     "session-control.ts": ['createSheetHeader(document,{title:t("sessionControl.title"),titleId:"scTitle"})'],
@@ -94,10 +94,8 @@ test("Group G sheets sit in the shared frame and use theme tokens only", async (
   const theme = await source("zcode-theme.css");
   assert.match(theme, /\.dm-sheet-head \{[^}]*background: var\(--surface-panel\);[^}]*color: var\(--text-primary\);/);
   assert.match(theme, /\.dm-sheet-head-title \{[^}]*color: var\(--text-primary\);/);
-  // The terminal canvas follows the theme instead of a fixed #070809.
   const tools = await source("control-center.ts");
   assert.ok(!tools.includes("#070809"));
-  assert.ok(tools.includes("theme: terminalTheme()"));
   // Selected tabs are a surface step, not an inverted black pill.
   const toolsCss = await source("styles/tools.css");
   assert.match(toolsCss, /\.dm-control-tabs button\[aria-selected="true"\] \{[^}]*background: var\(--surface-hover\);/);
@@ -150,9 +148,6 @@ test("device-token refusals in Agent mode, Mission Control and Automation show t
 
 test("Group G copy has Japanese for every new or shortened English source string", async () => {
   for (const [key, expectedEn, expectedJa] of [
-    ["terminal.savedSessionsLabel", "Saved sessions", "保存済みセッション"],
-    ["terminal.persistLabel", "Keep running after restart (tmux)", "再起動後も維持する（tmux）"],
-    ["terminal.placeholderTitle", "Terminal not started", "ターミナルは未起動です"],
     ["safety.commandCheckHeading", "Command check", "コマンド検査"],
     ["safety.rememberedApprovalsHeading", "Remembered approvals", "記憶済みの承認"],
     ["index.excludeLabel", "Exclude (comma-separated)", "除外（カンマ区切り）"],

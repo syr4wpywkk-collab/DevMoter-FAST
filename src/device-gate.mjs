@@ -1,5 +1,5 @@
 // One shared "this browser is not a Trusted device" state for every
-// device-bound surface (Task checkpoints, Extensions, Terminal sessions).
+// device-bound surface (Task checkpoints, Extensions, Safety / Index tools).
 // The server answers these with 401/403 and messages such as
 // "Trusted device token required", "Invalid or revoked device token" or
 // "Trusted device required"; none of them is something the user can act on
@@ -121,7 +121,7 @@ export function createDeviceGate(
   gate.setAttribute("role", "status");
 
   // Compact: the whole sheet section is replaced by one button into
-  // Settings → 信頼済み端末 (DevMoter Tools: Terminal / Safety / Index).
+  // Settings → 信頼済み端末 (DevMoter Tools: Safety / Index).
   if (compact) {
     const open = doc.createElement("button");
     open.type = "button";

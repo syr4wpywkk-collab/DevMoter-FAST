@@ -72,7 +72,6 @@ test("every sheet opened from a Settings row is titled with that row's label", a
     ["settings.root.hosts", "remote.tabs.hosts", "src/remote-control.ts", 'const hostsTitle = esc(t("remote.tabs.hosts"))'],
     ["settings.root.automation", "remote.tabs.automation", "src/remote-control.ts", 'const automationTitle = esc(t("remote.tabs.automation"))'],
     ["settings.root.passkey", "remote.tabs.passkeys", "src/remote-control.ts", 'const passkeysTitle = esc(t("remote.tabs.passkeys"))'],
-    ["settings.root.terminal", "controlCenter.tab.terminal", "src/control-center.ts", 'terminal: t("controlCenter.tab.terminal")'],
     ["settings.root.safety", "controlCenter.tab.safetyTitle", "src/control-center.ts", 'safety: t("controlCenter.tab.safetyTitle")'],
     ["settings.root.index", "controlCenter.tab.indexTitle", "src/control-center.ts", 'index: t("controlCenter.tab.indexTitle")'],
     ["settings.root.files", "advanced.drawerTitle", "src/advanced.ts", '<strong>${escapeHtml(t("advanced.drawerTitle"))}</strong>']

@@ -172,7 +172,7 @@ export function isStaticRequest(record) {
     return [...url.searchParams.keys()].every(key => ["surface", "unifiedUI"].includes(key));
   }
   if (type && !["script", "stylesheet", "image", "font", "other"].includes(type)) return false;
-  if (["/@vite/client", "/@vite/env", "/node_modules/vite/dist/client/env.mjs", "/manifest.webmanifest", "/src/control-center", "/node_modules/@xterm/xterm/css/xterm.css"].includes(url.pathname)) return true;
+  if (["/@vite/client", "/@vite/env", "/node_modules/vite/dist/client/env.mjs", "/manifest.webmanifest", "/src/control-center"].includes(url.pathname)) return true;
   return /^\/(?:src\/|node_modules\/\.vite\/deps\/|assets\/|fonts\/|images\/|favicon)/.test(url.pathname)
     && /\.(?:[cm]?[jt]sx?|css|woff2?|ttf|otf|png|jpe?g|gif|svg|webp|ico|avif)$/.test(url.pathname);
 }

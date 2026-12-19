@@ -30,7 +30,7 @@ const CLOSE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" 
 export function createSheetHeader(doc, { title, subtitle = "", titleId = "", closeLabel = t("common.close"), onClose, primary = null } = {}) {
   const element = doc.createElement("header");
   element.className = "dm-sheet-head";
-  // Same marker as the Office dialog's three-slot header (#509), so a header
+  // Same marker as the shared three-slot sheet header (#509), so a header
   // laid out by hand there can be swapped for this one without CSS changes.
   element.dataset.sheetHeader = "";
 

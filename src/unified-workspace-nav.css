@@ -323,7 +323,6 @@ body.dm-task-first-enabled .ocx-app .ocx-sidebar,
 body.dm-task-first-enabled .api-app .api-sidebar { height:100%; }
 body.dm-task-first-enabled .dm-shell-menu-trigger { display: none; }
 body.dm-task-first-enabled:has(
-  dialog.dm-office[open],
   .cx-sidebar.open,
   .ocx-sidebar.open,
   .api-sidebar.open

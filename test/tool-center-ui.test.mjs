@@ -51,7 +51,6 @@ test("Tools panel exposes an accessible modal and keeps real safety/index workfl
       });
       return response({ projects: [{ id: "project-a", name: "Sample", path: "/work/sample" }] });
     }
-    if (url === "/api/terminal/sessions" && method === "GET") return response({ error: "Trusted device required" }, 403);
     if (url === "/api/safety/permissions" && method === "GET") return response({ rules: [{
       id: "rule-one", scope: { backend: "codex", tool: "shell", projectId: "project-a", action: "execute" }, createdAt: 1
     }] });
@@ -94,19 +93,16 @@ test("Tools panel exposes an accessible modal and keeps real safety/index workfl
   assert.ok(document.activeElement.classList.contains("dm-sheet-head-close"));
   assert.equal(background.inert, true);
   assert.equal(background.getAttribute("aria-hidden"), "true");
-  assert.equal(document.querySelectorAll('[role="tab"]').length, 3);
-  assert.equal(document.querySelector('[role="tab"][aria-selected="true"]').id, "dm-tools-terminal-tab");
+  assert.equal(document.querySelectorAll('[role="tab"]').length, 2);
+  assert.equal(document.querySelector('[role="tab"][aria-selected="true"]').id, "dm-tools-safety-tab");
   document.querySelector("#dm-tools-index-tab").click();
   await settle();
   assert.equal(document.querySelector("#dm-tools-index-panel select").value, "project-a");
   pendingInitialProjects();
   await settle();
 
-  const terminalSessionCalls = requests.filter(item => item.url === "/api/terminal/sessions");
-  assert.ok(terminalSessionCalls.length >= 1);
-  assert.ok(terminalSessionCalls.every(item => item.method === "GET"));
+  assert.equal(requests.some(item => item.url.startsWith("/api/terminal")), false);
   assert.equal(prompts, 0);
-  assert.ok(document.querySelector("[data-terminal-device-gate]"));
 
   const safetyTab = document.querySelector("#dm-tools-safety-tab");
   safetyTab.focus();
@@ -132,7 +128,7 @@ test("Tools panel exposes an accessible modal and keeps real safety/index workfl
   document.querySelector("#dm-tools-index-tab").click();
   await settle();
   const indexPanel = document.querySelector("#dm-tools-index-panel");
-  assert.match(indexPanel.querySelector(".dm-terminal-status").textContent, /9 files · 2 KiB · 2 reused/);
+  assert.match(indexPanel.querySelector(".dm-tools-status").textContent, /9 files · 2 KiB · 2 reused/);
   const indexInputs = indexPanel.querySelectorAll("input");
   indexInputs[0].value = "private, fixtures/secrets";
   const rebuild = [...indexPanel.querySelectorAll("button")].find(item => item.textContent === "Rebuild index");
@@ -141,7 +137,7 @@ test("Tools panel exposes an accessible modal and keeps real safety/index workfl
   const rebuildCall = requests.find(item => item.url.endsWith("/index/rebuild"));
   assert.deepEqual(JSON.parse(rebuildCall.init.body), { exclude: ["private", "fixtures/secrets"] });
   assert.match(rebuildCall.init.headers["x-pocket-operation-id"], /^index-rebuild-/);
-  assert.match(indexPanel.querySelector(".dm-terminal-status").textContent, /10 files · 2 KiB · 4 unchanged files reused/);
+  assert.match(indexPanel.querySelector(".dm-tools-status").textContent, /10 files · 2 KiB · 4 unchanged files reused/);
   indexInputs[1].value = "main";
   [...indexPanel.querySelectorAll("button")].find(item => item.textContent === "Search").click();
   await settle();
@@ -160,7 +156,7 @@ test("Tools panel exposes an accessible modal and keeps real safety/index workfl
   assert.equal(document.querySelector("#dm-tools-safety-panel textarea").value, "rm -rf /tmp/demo");
   document.querySelector("#dm-tools-index-tab").click();
   await settle();
-  assert.equal(indexPanel.querySelector(".dm-terminal-status").textContent, "Index status unavailable");
+  assert.equal(indexPanel.querySelector(".dm-tools-status").textContent, "Index status unavailable");
 
   document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   assert.ok(panel.classList.contains("hidden"));

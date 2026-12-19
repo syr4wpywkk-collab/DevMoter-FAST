@@ -31,19 +31,19 @@ test("Home keeps a real two-column launcher and uses the canonical app registry"
     onPreviewApp: (id, message) => previews.push({ id, message })
   });
   assert.match(root.textContent, /Workspace/);
-  assert.equal(root.querySelectorAll("[data-home-app]").length, 15);
-  assert.equal(root.querySelector("[data-home-app-count]").textContent, "15 apps");
-  assert.equal(root.querySelector("[data-home-app-grid]").children.length, 15);
+  assert.equal(root.querySelectorAll("[data-home-app]").length, 13);
+  assert.equal(root.querySelector("[data-home-app-count]").textContent, "13 apps");
+  assert.equal(root.querySelector("[data-home-app-grid]").children.length, 13);
   assert.equal(root.querySelector('[data-home-app="chat"]').getAttribute("type"), "button");
   assert.equal(root.querySelector("[data-home-health]").dataset.state, "checking", "never assume online");
   assert.doesNotMatch(root.textContent, /98\.4k|Swarm 8\/8|24ms|FastAPI Streamer|CodeGeeX/);
-  root.querySelector('[data-home-app="terminal"]').click();
+  root.querySelector('[data-home-app="agents"]').click();
   root.querySelector('[data-home-app="knowledge"]').click();
   root.querySelector('[data-home-app="browser"]').click();
-  assert.deepEqual(launched, ["terminal", "knowledge"]);
+  assert.deepEqual(launched, ["agents", "knowledge"]);
   assert.equal(previews.length, 1);
   assert.equal(previews[0].id, "browser");
-  assert.match(root.querySelector("[data-home-recent]").textContent, /Terminal/);
+  assert.match(root.querySelector("[data-home-recent]").textContent, /Agents/);
   dom.window.close();
 });
 
@@ -60,15 +60,15 @@ test("search, Ctrl+K and Escape filter existing real app launchers", async () =>
   dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { bubbles: true, key: "k", ctrlKey: true }));
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
   assert.ok(!search.classList.contains("hidden"));
-  input.value = "terminal";
+  input.value = "prompts";
   input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   assert.equal(root.querySelectorAll("[data-home-app]:not(.hidden)").length, 1);
   assert.equal(root.querySelector("[data-home-app-count]").textContent, "1 apps");
-  root.querySelector('[data-home-app="terminal"]').click();
-  assert.deepEqual(launched, ["terminal"]);
+  root.querySelector('[data-home-app="prompts"]').click();
+  assert.deepEqual(launched, ["prompts"]);
   dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
-  assert.equal(root.querySelectorAll("[data-home-app]:not(.hidden)").length, 15);
+  assert.equal(root.querySelectorAll("[data-home-app]:not(.hidden)").length, 13);
   dom.window.close();
 });
 
