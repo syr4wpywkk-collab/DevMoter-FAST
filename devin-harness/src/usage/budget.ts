@@ -39,10 +39,36 @@ function tokensOf(rec: UsageRecord): number {
   return (rec.inputTokens ?? 0) + (rec.outputTokens ?? 0);
 }
 
+export interface EvaluateBudgetOptions {
+  /** Number of currently running paid-model workers not yet persisted. */
+  inFlightPaidRuns?: number;
+}
+
+/**
+ * Tracks in-flight paid-model worker reservations within a single pool run so
+ * concurrent workers cannot all pass `maxConsecutivePaidRuns` simultaneously.
+ */
+export class BudgetReservationTracker {
+  private inFlightPaid = 0;
+
+  getInFlightPaidRuns(): number {
+    return this.inFlightPaid;
+  }
+
+  reservePaid(): void {
+    this.inFlightPaid += 1;
+  }
+
+  releasePaid(): void {
+    if (this.inFlightPaid > 0) this.inFlightPaid -= 1;
+  }
+}
+
 export function evaluateBudget(
   recordsToday: UsageRecord[],
   budget: BudgetConfig,
   pricing: PricingTable,
+  options?: EvaluateBudgetOptions,
 ): BudgetDecision {
   if (!budget.enabled) {
     return {
@@ -52,6 +78,8 @@ export function evaluateBudget(
       reason: "budget guard disabled",
     };
   }
+
+  const inFlightPaidRuns = Math.max(0, options?.inFlightPaidRuns ?? 0);
 
   let totalTokens = 0;
   let paidTokens = 0;
@@ -91,12 +119,16 @@ export function evaluateBudget(
       if (isFreeTier(pricing, recordsToday[i].model)) break;
       consecutive++;
     }
-    if (consecutive >= budget.maxConsecutivePaidRuns) {
+    const effectiveConsecutive = consecutive + inFlightPaidRuns;
+    if (effectiveConsecutive >= budget.maxConsecutivePaidRuns) {
       return {
         exceeded: true,
         scope: "consecutive",
         action: budget.onExceed,
-        reason: `${consecutive} consecutive paid runs >= limit ${budget.maxConsecutivePaidRuns}`,
+        reason:
+          inFlightPaidRuns > 0
+            ? `${effectiveConsecutive} consecutive paid runs (${consecutive} recorded + ${inFlightPaidRuns} in-flight) >= limit ${budget.maxConsecutivePaidRuns}`
+            : `${consecutive} consecutive paid runs >= limit ${budget.maxConsecutivePaidRuns}`,
       };
     }
   }
