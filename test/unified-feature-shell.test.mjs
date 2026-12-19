@@ -11,10 +11,9 @@ test("unified feature shell exposes the major implemented surfaces", async () =>
   // Apps launch from Home through the shell allowlist; system tools live in Settings (☰ → 設定).
   const [shell, registry, settings] = await Promise.all([source("src/app-shell.ts"), source("src/app-registry.ts"), source("src/settings.ts")]);
   assert.ok(shell.includes("getAppDefinition(id)"));
-  for (const label of ["Mission Control", "Terminal", "Git", "Review", "Agents", "Sessions / Activity", "Projects", "Developer Workflows"]) assert.ok(registry.includes(label), label);
+  for (const label of ["Mission Control", "Git", "Review", "Agents", "Sessions / Activity", "Projects", "Developer Workflows"]) assert.ok(registry.includes(label), label);
   const jaRootValues = Object.entries(DICTIONARIES.ja).filter(([k]) => k.startsWith("settings.root.")).map(([, v]) => v);
   for (const [key, label] of [
-    ["settings.root.terminal", "ターミナル"],
     ["settings.root.index", "プロジェクトインデックス"],
     ["settings.root.safety", "セーフティスキャン"],
     ["settings.root.vault", "API Vault"],
@@ -34,7 +33,7 @@ test("unified feature shell targets real mounted launchers and navigation IDs", 
     source("src/workflow.ts"), source("src/agent-console.ts"), source("src/session-control.ts"),
     source("src/advanced.ts"), source("src/remote-control.ts"), source("src/settings.ts"), source("src/codex.ts")
   ]);
-  assert.ok(shell.includes(".dm-tools-launcher") && control.includes("dm-tools-launcher"));
+  assert.ok(control.includes("dm-tools-launcher"));
   assert.ok(shell.includes(".pocket-git-trigger") && git.includes("pocket-git-trigger"));
   assert.ok(shell.includes("#wfLaunch") && workflow.includes('id="wfLaunch"'));
   assert.ok(shell.includes("#devmoterAgentLauncher") && agent.includes("devmoterAgentLauncher"));
@@ -78,11 +77,10 @@ test("Settings remains a temporary overlay and closes if main surface history ch
   assert.ok(!settings.includes("history.pushState"));
 });
 
-test("main surface changes dismiss transient overlays and terminal sockets", async () => {
+test("main surface changes dismiss transient overlays", async () => {
   const files = ["src/control-center.ts", "src/workspace-tools.ts", "src/advanced.ts", "src/remote-control.ts", "src/agent-console.ts", "src/session-control.ts", "src/system-panel.ts"];
   const contents = await Promise.all(files.map(source));
   for (const content of contents) assert.ok(content.includes('"devmoter:surface-changed"'));
-  assert.ok(contents[0].includes("disconnectTerminalSocket()"));
 });
 
 test("Home and existing backend surfaces are connected through URL history state", async () => {
@@ -99,7 +97,7 @@ test("settings deep-link event accepts a target page", async () => {
   assert.ok(settings.includes('open(requested || "root")'));
 });
 
-test("main mounts unified shell only after the terminal control center exists", async () => {
+test("main mounts unified shell only after the tools control center exists", async () => {
   const main = await source("src/main.ts");
   const control = main.indexOf("const controlCenterReady");
   const shell = main.lastIndexOf("mountUnifiedFeatureShell");
@@ -124,7 +122,7 @@ test("mobile navigation is sidebar-first and no bottom dock remains", async () =
   assert.ok(shell.includes("dm-shell-menu-trigger"));
   assert.ok(shell.includes("dm-shell-sidebar"));
   assert.ok(shell.includes('case "mission-control": window.dispatchEvent(new CustomEvent("devmoter:open-mission-control"))'));
-  assert.ok(shell.includes('case "terminal": openToolsTab("terminal")'));
+  assert.ok(!shell.includes('case "terminal":'), "terminal moved to a standalone product");
   assert.ok(shell.includes('case "git": clickExisting(".pocket-git-trigger")'));
   assert.ok(shell.includes('case "review": clickExisting("#wfLaunch")'));
   assert.ok(!shell.includes("dm-shell-dock"));

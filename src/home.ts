@@ -31,9 +31,9 @@ const ICON_REMOVE = '<svg viewBox="0 0 24 24"><path d="m6.5 6.5 11 11m0-11-11 11
 // The reference HTML provides a visual hierarchy, not runtime capability data.
 // Keep every launcher tied to a shipped/preview entry in the canonical registry.
 const HOME_ORDER: readonly AppId[] = [
-  "chat", "antigravity", "projects", "terminal", "git", "agents", "knowledge", "prompts",
+  "chat", "antigravity", "projects", "git", "agents", "knowledge", "prompts",
   "review", "sessions", "mission-control", "automation",
-  "developer-workflows", "office", "browser"
+  "developer-workflows", "browser"
 ];
 
 const HOME_APPS: readonly AppDefinition[] = HOME_ORDER.map(id => {
@@ -350,7 +350,7 @@ export function mountHomeSurface(target: HTMLElement, options: HomeOptions) {
   };
 
   // Launch only allowlisted App Registry entries; Home never executes a shell command.
-  const quickIds: readonly AppId[] = ["chat", "projects", "terminal", "review", "sessions"];
+  const quickIds: readonly AppId[] = ["chat", "projects", "agents", "review", "sessions"];
   for (const id of quickIds) {
     const app = APP_REGISTRY.find(candidate => candidate.id === id)!;
     const button = document.createElement("button");

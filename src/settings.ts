@@ -50,7 +50,6 @@ const ICONS: Record<string, string> = {
   "sessions": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>',
   "settings": '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
   "system": '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M3 19h18"/></svg>',
-  "terminal": '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M12 15h5"/></svg>',
   "theme": '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18M12 8h5M12 12h6M12 16h5"/></svg>',
   "vault": '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
 };
@@ -179,7 +178,7 @@ async function copyText(text: string) {
 }
 
 type OpenTarget =
-  | "sessions" | "review" | "agents" | "automation" | "terminal"
+  | "sessions" | "review" | "agents" | "automation"
   | "passkeys" | "hosts" | "safety" | "index"
   | "context" | "checkpoints" | "extensions" | "files";
 const lineIcon = (body: string) =>
@@ -371,7 +370,6 @@ export function mountSettingsPanel() {
       )}
 
       ${section(t("settings.root.sectionDevTools"),
-        row("terminal", t("settings.root.terminal"), { action: "open:terminal" }) +
         row("index", t("settings.root.index"), { action: "open:index" }) +
         row("safety", t("settings.root.safety"), { action: "open:safety" }) +
         row("extensions", t("settings.root.extensions"), { action: "open:extensions" }) +
@@ -580,11 +578,8 @@ export function mountSettingsPanel() {
           <div class="devmoter-settings-detail-row">
             <span>${escapeHtml(t("settings.devices.status"))}</span><strong data-device-status>${escapeHtml(trusted ? t("settings.devices.trusted") : t("settings.devices.unregistered"))}</strong>
           </div>
-          <div class="devmoter-settings-detail-row">
-            <span>${escapeHtml(t("settings.devices.terminalPermission"))}</span><strong data-terminal-permission>${escapeHtml(trusted ? t("settings.devices.terminalReady") : t("settings.devices.terminalLocked"))}</strong>
-          </div>
           ${trusted
-            ? `<div class="devmoter-settings-actions"><button type="button" data-action="open:terminal">${escapeHtml(t("settings.devices.openTerminal"))}</button></div>`
+            ? ""
             : bootstrapAllowed
               ? `<div class="devmoter-settings-actions"><button type="button" data-action="device:bootstrap">${escapeHtml(t("settings.devices.trustThisBrowser"))}</button></div>`
               : ""}
@@ -1039,8 +1034,7 @@ export function mountSettingsPanel() {
       )}
       ${section(t("settings.guide.sectionHelp"),
         row("diagnostics", t("settings.guide.viewDiagnostics"), { action: "page:diagnostics" }) +
-        row("safety", t("settings.root.safety"), { action: "open:safety", value: t("settings.guide.safetyValue") }) +
-        row("terminal", t("settings.root.terminal"), { action: "open:terminal", value: t("settings.guide.terminalValue") })
+        row("safety", t("settings.root.safety"), { action: "open:safety", value: t("settings.guide.safetyValue") })
       )}
     `;
     wireRows();
@@ -1149,11 +1143,10 @@ export function mountSettingsPanel() {
     review: launchApp("review"),
     agents: launchApp("agents"),
     automation: launchApp("automation"),
-    terminal: launchApp("terminal"),
     passkeys: controlTab("passkeys"),
     hosts: controlTab("hosts"),
-    safety: toolsTab(1),
-    index: toolsTab(2),
+    safety: toolsTab(0),
+    index: toolsTab(1),
     context: command("context"),
     checkpoints: command("checkpoints"),
     extensions: command("extensions"),

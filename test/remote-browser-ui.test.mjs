@@ -139,7 +139,6 @@ test("☰ browser item opens the remote browser and restores from ?workspaceTab=
       openTasks: () => {},
       openReview: () => {},
       openTools: () => {},
-      openTerminal: () => {},
       openBrowser: () => opened.push("browser")
     });
     assert.deepEqual(opened, ["browser"], "route restore opens the browser tab");

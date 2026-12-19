@@ -73,7 +73,7 @@ export function showSessionExpiredBanner(doc = document) {
   dismiss.textContent = t("sessionExpiry.dismiss");
   dismiss.addEventListener("click", () => banner.remove());
   banner.append(text, signIn, dismiss);
-  // A modal <dialog> (e.g. Office) makes everything outside it inert, so the
+  // A modal <dialog> makes everything outside it inert, so the
   // banner goes inside the open dialog and moves back out when it closes.
   const modal = [...doc.querySelectorAll("dialog[open]")].findLast(isModalDialog);
   if (modal) {

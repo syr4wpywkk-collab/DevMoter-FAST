@@ -22,6 +22,5 @@ test("closed off-canvas panels are not rendered past the right edge", async () =
 });
 
 test("full-width fixed layers size to the containing block, not 100vw", async () => {
-  assert.match(rule(await css("office.css"), ".dm-office"), /\n\s*width:\s*100%;/);
   assert.doesNotMatch(await css("app-shell.css"), /min\(100vw,\s*460px\)/);
 });

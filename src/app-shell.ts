@@ -40,14 +40,6 @@ function clickExisting(selector: string) {
   target.click();
 }
 
-function openToolsTab(tab: "terminal") {
-  clickExisting(".dm-tools-launcher");
-  window.setTimeout(() => {
-    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(".dm-tools-tabs button"));
-    if (tab === "terminal") buttons[0]?.click();
-  }, 0);
-}
-
 function openRemoteTab(tab: "automation") {
   clickExisting(".dm-control-trigger");
   window.setTimeout(() => {
@@ -190,8 +182,6 @@ export function mountUnifiedFeatureShell(options: ShellOptions) {
       }
       case "projects": options.switchBackend("codex"); updateBackend("codex"); window.setTimeout(() => clickExisting("#cxProjectsNav"), 0); break;
       case "mission-control": window.dispatchEvent(new CustomEvent("devmoter:open-mission-control")); break;
-      case "office": void import("./office").then(module => module.openOffice({ configureAi: () => { options.switchBackend("api"); updateBackend("api"); window.setTimeout(() => clickExisting("#apiSettingsTop"), 0); } })).catch(() => notify(t("shell.officeOpenFailed"))); break;
-      case "terminal": openToolsTab("terminal"); break;
       case "git": clickExisting(".pocket-git-trigger"); break;
       case "review": clickExisting("#wfLaunch"); break;
       case "agents": clickExisting("#devmoterAgentLauncher"); break;
@@ -341,7 +331,6 @@ export function mountUnifiedFeatureShell(options: ShellOptions) {
         openTasks: () => run(() => launchApp("sessions")),
         openReview: () => run(() => launchApp("review")),
         openTools: openSidebar,
-        openTerminal: () => run(() => launchApp("terminal")),
         openBrowser: () => run(() => {
           void import("./remote-browser").then(module => { module.openRemoteBrowser(); }).catch(() => notify(t("shell.featureUnavailable")));
         }),

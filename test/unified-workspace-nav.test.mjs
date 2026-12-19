@@ -364,7 +364,7 @@ test("A-5: ☰ toggles through one state path; a tap on ☰ is never an outside 
     const mount = await loadNavigator();
     const nav = mount({
       initialSurface: "opencode", switchBackend() {}, openHome() {},
-      openTasks() {}, openReview() {}, openTools() {}, openTerminal() {}
+      openTasks() {}, openReview() {}, openTools() {},
     });
     const doc = dom.window.document;
     const button = doc.querySelector("[data-workspace-menu-button]");
@@ -398,7 +398,7 @@ test("A-5: ☰ toggles through one state path; a tap on ☰ is never an outside 
   }
 });
 
-test("A-4/A-2: Home and Terminal are ☰ destinations; every destination closes what covers the screen", async () => {
+test("A-4/A-2: Home and Tools are ☰ destinations; every destination closes what covers the screen", async () => {
   const dom = new JSDOM('<!doctype html><div id="app"></div>', { url: "https://localhost/?surface=codex" });
   const prior = { window: globalThis.window, document: globalThis.document, localStorage: globalThis.localStorage };
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage });
@@ -412,13 +412,12 @@ test("A-4/A-2: Home and Terminal are ☰ destinations; every destination closes 
       initialSurface: "codex", switchBackend() {},
       openHome: () => { calls.push("home"); window.dispatchEvent(new window.CustomEvent("devmoter:surface-changed", { detail: { surface: "home" } })); },
       openTasks: () => calls.push("tasks"), openReview: () => calls.push("review"), openTools: () => calls.push("tools"),
-      openTerminal: () => calls.push("terminal")
     });
     changing = 0; // mounting restores the route once
     const doc = window.document;
     const menu = doc.getElementById("dmTaskFirstMenu");
     const items = [...menu.querySelectorAll("button")];
-    assert.deepEqual(items.slice(0, 6).map(item => item.textContent.trim()), ["Home", "Tasks", "Chat", "Review", "Tools", "Terminal"]);
+    assert.deepEqual(items.slice(0, 6).map(item => item.textContent.trim()), ["Home", "Tasks", "Chat", "Review", "Tools", "Browser"]);
     for (const item of [...items, menu.querySelector(".dm-task-first-menu-row")]) {
       const icon = item.querySelector("svg");
       assert.ok(icon, `${item.textContent.trim()} has an inline line icon`);
@@ -430,21 +429,22 @@ test("A-4/A-2: Home and Terminal are ☰ destinations; every destination closes 
     }
     const source = await readFile(new URL("../src/unified-workspace-nav.ts", import.meta.url), "utf8");
     assert.match(source, /data-workspace-go="home"[^>]*><span aria-hidden="true">\$\{ICONS\.home\}/);
-    assert.match(source, /data-workspace-action="terminal"[^>]*><span aria-hidden="true">\$\{ICONS\.terminal\}/);
+    assert.match(source, /data-workspace-action="tools"[^>]*><span aria-hidden="true">\$\{ICONS\.tools\}/);
+    assert.ok(!source.includes('data-workspace-action="terminal"'), "terminal moved to a standalone product");
     assert.doesNotMatch(source, /from "\.\/line-icons/, "standalone module inlines its SVGs");
     const shell = await readFile(new URL("../src/app-shell.ts", import.meta.url), "utf8");
-    assert.ok(shell.includes('openTerminal: () => run(() => launchApp("terminal"))'));
+    assert.ok(!shell.includes("openTerminal"), "terminal moved to a standalone product");
 
     const choose = selector => { doc.querySelector("[data-workspace-menu-button]").click(); menu.querySelector(selector).click(); };
-    choose('[data-workspace-action="terminal"]');
-    assert.deepEqual(calls, ["terminal"]);
+    choose('[data-workspace-action="tools"]');
+    assert.deepEqual(calls, ["tools"]);
     assert.equal(menu.hidden, true);
-    assert.equal(changing, 1, "Terminal closes Settings/Tasks/Review first");
-    assert.equal(menu.querySelector('[aria-current="page"]').dataset.workspaceAction, "terminal");
-    assert.equal(new URL(window.location.href).searchParams.get("workspaceTab"), "terminal");
+    assert.equal(changing, 1, "Tools closes Settings/Tasks/Review first");
+    assert.equal(menu.querySelector('[aria-current="page"]').dataset.workspaceAction, "tools");
+    assert.equal(new URL(window.location.href).searchParams.get("workspaceTab"), "tools");
 
     const length = window.history.length;
-    choose('[data-workspace-action="terminal"]');
+    choose('[data-workspace-action="tools"]');
     assert.equal(changing, 2, "reselecting the current screen still closes whatever covers it");
     assert.equal(window.history.length, length, "…without another Back stop");
 
@@ -478,7 +478,7 @@ test("unified AI backend selector hides Qwen Code and normalizes stale qwen stat
       initialSurface: "home",
       initialBackend: "qwen",
       switchBackend: backend => switched.push(backend),
-      openHome() {}, openTasks() {}, openReview() {}, openTools() {}, openTerminal() {}
+      openHome() {}, openTasks() {}, openReview() {}, openTools() {},
     });
     const select = dom.window.document.querySelector("[data-workspace-backend]");
     const values = [...select.querySelectorAll("option")].map(option => option.value).filter(Boolean);
@@ -523,7 +523,7 @@ test("issue #555: header removed, only menu button remains on screen, drawer hol
       openTasks() {},
       openReview() {},
       openTools() {},
-      openTerminal() {}
+     
     });
     const doc = dom.window.document;
     const root = doc.getElementById("dmTaskFirstWorkspace");
@@ -606,7 +606,6 @@ test("issue #555: header removed, only menu button remains on screen, drawer hol
     assert.ok(btnRule.includes("left:") && !btnRule.includes("right:"), "menu button sits top-left, never top-right");
     assert.match(css, /body\.dm-task-first-enabled\s+#app\s*\{[^}]*margin-top:\s*0;/s);
     assert.doesNotMatch(css, /@media\s*\(max-width:\s*680px\)\s*\{\s*\.dm-task-first-project\s*\{\s*display:\s*none/s, "project ID remains visible inside the drawer at narrow width");
-    assert.ok(css.includes("dialog.dm-office[open]"), "Docs modal hides background trigger when open");
     assert.match(css, /body\.dm-task-first-enabled\s+:is\([^)]*\.adv-drawer[^)]*\)\s*\{[^}]*top:\s*calc\(var\(--dw-top-height\)\s*\+\s*var\(--dm-viewport-offset-top,\s*0px\)\)/s);
 
     // Derive box positions from declared CSS values at 360px width: zero intersection in X or Y.
@@ -662,7 +661,7 @@ test("issue #555 audit fix: drawer traps Tab / Shift+Tab inside #dmTaskFirstDraw
       openTasks() {},
       openReview() {},
       openTools() {},
-      openTerminal() {}
+     
     });
     const root = doc.getElementById("dmTaskFirstWorkspace");
     const button = root.querySelector("[data-workspace-menu-button]");

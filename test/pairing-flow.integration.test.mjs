@@ -288,7 +288,7 @@ test("live server reflects trusted device state, supports local recovery pairing
   }
 });
 
-test("Trusted Devices screen completes code issuance -> entry -> trust -> terminal permission with consistent server state and i18n", async t => {
+test("Trusted Devices screen completes code issuance -> entry -> trust -> tools access with consistent server state and i18n", async t => {
   const stateDir = await mkdtemp(join(tmpdir(), "devmoter-pairing-ui-"));
   t.after(() => rm(stateDir, { recursive: true, force: true }));
 
@@ -376,13 +376,13 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
         const id = decodeURIComponent(path.slice("/api/devices/".length));
         return jsonResponse(await features.revokeDevice(req, id, { allowOwnerRecovery: !remoteMode }));
       }
-      if (path === "/api/terminal/sessions" && method === "GET") {
+      if (path === "/api/safety/permissions" && method === "GET") {
         try {
           await features.authenticate(req);
         } catch {
-          return jsonResponse({ error: "A trusted device is required for terminal access." }, 403);
+          return jsonResponse({ error: "Trusted device required" }, 403);
         }
-        return jsonResponse({ sessions: [] });
+        return jsonResponse({ rules: [] });
       }
       return jsonResponse({});
     } catch (error) {
@@ -401,8 +401,6 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
       if (name === "./device-gate.mjs") return deviceGate;
       if (name === "./sheet-header.mjs") return sheetHeader;
       if (name === "./i18n") return jaI18n;
-      if (name === "@xterm/xterm") return { Terminal: class {} };
-      if (name === "@xterm/addon-fit") return { FitAddon: class {} };
       return {};
     },
     window,
@@ -453,13 +451,13 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
   ccExports.mountControlCenter();
   settingsExports.mountSettingsPanel();
 
-  // Initially Terminal is blocked behind the Trusted Device Gate.
+  // Initially the Safety tab is blocked behind the Trusted Device Gate.
   window.document.querySelector(".dm-tools-launcher").click();
   const initialGate = await waitFor(
-    () => window.document.querySelector("[data-terminal-device-gate]"),
-    "terminal device gate"
+    () => window.document.querySelector("#dm-tools-safety-panel [data-device-gate]"),
+    "safety device gate"
   );
-  assert.ok(initialGate, "Terminal tab shows trusted device gate before pairing");
+  assert.ok(initialGate, "Safety tab shows trusted device gate before pairing");
 
   // Click the gate CTA to jump straight to Settings -> Trusted Devices.
   initialGate.querySelector("button").click();
@@ -470,7 +468,6 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
 
   const settingsScroll = window.document.querySelector(".devmoter-settings-scroll");
   assert.equal(window.document.querySelector("[data-device-status]").textContent, i18nCore.DICTIONARIES.ja["settings.devices.unregistered"]);
-  assert.equal(window.document.querySelector("[data-terminal-permission]").textContent, i18nCore.DICTIONARIES.ja["settings.devices.terminalLocked"]);
   assert.equal(window.document.querySelector('[data-action="device:bootstrap"]'), null, "Bootstrap button must not appear when a trusted device already exists");
   assert.ok(!settingsScroll.textContent.includes("最初の信頼済み端末として登録できます"));
   assert.ok(!settingsScroll.textContent.includes("登録済み端末はありません"));
@@ -523,19 +520,14 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
     "trusted status update"
   );
   assert.equal(window.document.querySelector("[data-issued-pairing]"), null, "Used pairing code clears after claim");
-  assert.equal(window.document.querySelector("[data-terminal-permission]").textContent, i18nCore.DICTIONARIES.ja["settings.devices.terminalReady"]);
   assert.equal(window.document.querySelectorAll(".devmoter-settings-device").length, 2);
 
-  // Step 4: Terminal gate in Control Center is cleared and Settings offers direct terminal entry.
+  // Step 4: the Safety gate in Control Center is cleared after trusting.
   await waitFor(
-    () => !window.document.querySelector("[data-terminal-device-gate]"),
-    "cleared terminal device gate"
+    () => !window.document.querySelector("#dm-tools-safety-panel [data-device-gate]"),
+    "cleared safety device gate"
   );
-  const openTerminalBtn = window.document.querySelector('[data-action="open:terminal"]');
-  assert.ok(openTerminalBtn, "Open Terminal button appears after trusting");
-  openTerminalBtn.click();
-  await waitFor(() => launchedApps.length === 1, "terminal launch event");
-  assert.deepEqual(launchedApps.map(entry => ({ id: entry?.id })), [{ id: "terminal" }]);
+  assert.deepEqual(launchedApps, []);
 
   // Also verify revoking the old device leaves only the current trusted device.
   window.dispatchEvent(new window.CustomEvent("devmoter:open-settings", { detail: { page: "devices" } }));
@@ -573,7 +565,7 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
   assert.equal(window.document.querySelector('[data-action="device:revoke"]'), null);
   assert.equal(window.document.querySelectorAll(".devmoter-settings-device").length, 1);
 
-  // And when zero devices remain on localhost, bootstrap IS genuinely offered and succeeds to terminal permission.
+  // And when zero devices remain on localhost, bootstrap IS genuinely offered and succeeds to trusted access.
   remoteMode = false;
   const remainingRevoke = () => window.document.querySelector('[data-action="device:revoke"]');
   window.dispatchEvent(new window.CustomEvent("devmoter:open-settings", { detail: { page: "devices" } }));
@@ -589,7 +581,6 @@ test("Trusted Devices screen completes code issuance -> entry -> trust -> termin
     () => window.document.querySelector("[data-device-status]")?.textContent === i18nCore.DICTIONARIES.ja["settings.devices.trusted"],
     "trusted after first-device bootstrap"
   );
-  assert.equal(window.document.querySelector("[data-terminal-permission]").textContent, i18nCore.DICTIONARIES.ja["settings.devices.terminalReady"]);
 
   dom.window.close();
 });
@@ -602,7 +593,6 @@ test("all pairing and device error messages translate cleanly across all 4 local
     "Too many failed pairing attempts; try again later",
     "Pairing code is invalid or expired",
     "Device not found",
-    "A trusted device is required for terminal access.",
     "Trusted device state is unavailable.",
     "Owner authentication is required",
     "Confirm this sign-in with a Passkey"
