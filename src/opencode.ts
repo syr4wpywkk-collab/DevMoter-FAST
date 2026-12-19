@@ -11,9 +11,15 @@ import { reconnectAfterSync } from "./reconnect-after-sync.mjs";
 import { normalizeOpenCodeSessionList } from "./opencode-session-list.mjs";
 import { openCodeSessionLabel } from "./opencode-session-title.mjs";
 import { shortModelName } from "./opencode-model-label.mjs";
-import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
+import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, validateSelectedOpenCodeModel, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
 import { recoverAfterEventOpen } from "./event-recovery.mjs";
-import { latestTurnIdle, shouldKeepAwaitingReply } from "./opencode-turn-state.mjs";
+import {
+  classifySubmissionError,
+  latestTurnIdle,
+  reconcileSubmissionState,
+  shouldKeepAwaitingReply,
+  type SubmissionState
+} from "./opencode-turn-state.mjs";
 import { createPendingSendOperation } from "./opencode-send-operation.mjs";
 import { fetchWithTimeout } from "./fetch-with-timeout.mjs";
 import { enforceTranscriptLimit } from "./bounded-transcript";
@@ -548,6 +554,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   const sessionListRequests = createLatestRequestGuard();
   const refreshRequests = createLatestRequestGuard();
   const contextRequests = createLatestRequestGuard();
+  const permissionRequests = createLatestRequestGuard();
+  const questionRequests = createLatestRequestGuard();
+  const executionStateRequests = createLatestRequestGuard();
+  const sessionSelectionRequests = createLatestRequestGuard();
+  let contextAbortController: AbortController | null = null;
   let latestSessionListRequest = 0;
   const providerCatalogRequests = createLatestRequestGuard();
   let activeSession: OpenCodeSession | null = null;
@@ -624,6 +635,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   const AWAITING_REPLY_MS = 10 * 60_000;
   let submitInFlight = false;
   const pendingPromptOperation = createPendingSendOperation(operationId);
+  let submissionState: SubmissionState = "idle";
   let createSessionPromise: Promise<string | null> | null = null;
   let resumeSyncInFlight = false;
   const liveText = new Map<string, HTMLElement>();
@@ -774,9 +786,21 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
   }
 
+  function setSubmissionState(next: SubmissionState) {
+    submissionState = next;
+    send.dataset.submissionState = next;
+    if (next === "sending") {
+      send.setAttribute("aria-busy", "true");
+    } else {
+      send.removeAttribute("aria-busy");
+    }
+  }
+
   function setExecutionState(next: ExecutionState) {
     const previous = executionState;
     executionState = next;
+    const reconciled = reconcileSubmissionState({ submissionState, executionState: next });
+    if (reconciled !== submissionState) setSubmissionState(reconciled);
     const active = isExecutionActive(next);
     setWakeLockExecutionActive("opencode", active);
     if (activeSession) sessionStates.set(activeSession.id, next);
@@ -841,10 +865,12 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       );
     } catch (error) {
       if (mutating) {
-        throw new Error(
+        const unknownError = new Error(
           t("opencode.errors.mutationUnknown", { operationId: opId }),
           { cause: error }
-        );
+        ) as Error & { outcome?: "unknown" };
+        unknownError.outcome = "unknown";
+        throw unknownError;
       }
       throw error;
     }
@@ -872,9 +898,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
 
     if (!res.ok) {
       if (payload?.duplicate) {
-        throw new Error(
+        const dupError = new Error(
           t("opencode.errors.duplicate", { operationId: String(payload?.operationId || opId) })
-        );
+        ) as Error & { status?: number };
+        dupError.status = res.status;
+        throw dupError;
       }
       const message =
         payload?.error?.data?.message ||
@@ -882,7 +910,9 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         (typeof payload?.error === "string" ? payload.error : "") ||
         payload?.message ||
         t("opencode.errors.httpError", { status: res.status });
-      throw new Error(translateServerMessage(String(message)));
+      const httpError = new Error(translateServerMessage(String(message))) as Error & { status?: number };
+      httpError.status = res.status;
+      throw httpError;
     }
 
     if (
@@ -1510,24 +1540,35 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     followLatest();
   }
 
+  function isAbortError(error: unknown) {
+    return Boolean(error && typeof error === "object" && (error as { name?: string }).name === "AbortError");
+  }
+
   async function loadContext() {
     if (!activeSession) return;
 
     // Several callers (send fallback poll, idle refresh, session switch) load
     // context concurrently. Only the newest request may render; otherwise an
     // older response fetched before the reply was persisted wipes it.
+    contextAbortController?.abort();
+    const controller = new AbortController();
+    contextAbortController = controller;
     const request = contextRequests.begin();
     const sessionId = activeSession.id;
     let messages: Json[];
     try {
       messages = await api<Json[]>(
-        `/session/${encodeURIComponent(sessionId)}/context`
+        `/session/${encodeURIComponent(sessionId)}/context`,
+        { signal: controller.signal }
       );
     } catch (error) {
+      if (isAbortError(error)) return;
       if (contextRequests.isCurrent(request) && activeSession?.id === sessionId) {
         showContextLoadFailure(sessionId);
       }
       throw error;
+    } finally {
+      if (contextAbortController === controller) contextAbortController = null;
     }
     if (!contextRequests.isCurrent(request) || activeSession?.id !== sessionId) return;
     const list = Array.isArray(messages) ? messages : [];
@@ -1572,6 +1613,20 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
   }
 
+  function revalidateSelectedModel(): boolean {
+    if (!selectedModel || providers.length === 0) return true;
+    const result = validateSelectedOpenCodeModel(selectedModel, {
+      providers,
+      connected: [...connectedProviders]
+    });
+    if (result.valid) return true;
+    const invalidLabel = `${selectedModel.providerID}/${selectedModel.modelID}`;
+    selectedModel = null;
+    localStorage.removeItem("opencode-pocket-model");
+    showToast(`Model unavailable (${invalidLabel}): ${result.reason}`);
+    return false;
+  }
+
   async function loadProviders(force = false) {
     const requestGeneration = providerCatalogRequests.begin();
     const payload = await api<unknown>("/pocket/providers" + (force ? "?refresh=1" : ""));
@@ -1582,7 +1637,9 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     providerDefaults = catalog.defaults;
     connectedProviders = new Set(catalog.connected);
 
-    if (!selectedModel) {
+    const hadSelectedModel = Boolean(selectedModel);
+    const modelValid = revalidateSelectedModel();
+    if (!hadSelectedModel && modelValid && !selectedModel) {
       const provider =
         providers.find(item => connectedProviders.has(item.id)) ??
         providers[0];
@@ -1782,15 +1839,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
 
   async function syncPendingPermission() {
     if (!activeSession) {
+      permissionRequests.begin();
       pendingPermission = null;
       renderPermission();
       return;
     }
 
+    const request = permissionRequests.begin();
+    const sessionId = activeSession.id;
     try {
       const data = await api<PendingPermission[]>(
-        `/session/${encodeURIComponent(activeSession.id)}/permission`
+        `/session/${encodeURIComponent(sessionId)}/permission`
       );
+      if (!permissionRequests.isCurrent(request) || activeSession?.id !== sessionId) return;
       const next = (Array.isArray(data) ? data : [])[0] ?? null;
       if (next) await prepareOpenCodePermission(next);
       else {
@@ -1805,15 +1866,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
 
   async function syncPendingQuestion() {
     if (!activeSession) {
+      questionRequests.begin();
       pendingQuestion = null;
       renderQuestion();
       return;
     }
 
+    const request = questionRequests.begin();
+    const sessionId = activeSession.id;
     try {
       const data = await api<PendingQuestion[]>(
-        `/session/${encodeURIComponent(activeSession.id)}/question`
+        `/session/${encodeURIComponent(sessionId)}/question`
       );
+      if (!questionRequests.isCurrent(request) || activeSession?.id !== sessionId) return;
       pendingQuestion = (Array.isArray(data) ? data : [])[0] ?? null;
       renderQuestion();
     } catch {
@@ -1823,6 +1888,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
 
   async function recoverExecutionState() {
     if (!activeSession) {
+      executionStateRequests.begin();
       setExecutionState(online ? "idle" : "offline");
       return;
     }
@@ -1837,16 +1903,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       return;
     }
 
+    const request = executionStateRequests.begin();
+    const sessionId = activeSession.id;
     try {
       const payload = await api<Json>("/session/active");
+      if (!executionStateRequests.isCurrent(request) || activeSession?.id !== sessionId) return;
       const active =
         payload?.data && typeof payload.data === "object"
           ? payload.data
           : payload;
 
-      const busy = Boolean(active && typeof active === "object" && active[activeSession.id]);
+      const busy = Boolean(active && typeof active === "object" && active[sessionId]);
       if (shouldKeepAwaitingReply({
-        awaitingUntil: awaitingReply?.sessionId === activeSession.id ? awaitingReply.until : NaN,
+        awaitingUntil: awaitingReply?.sessionId === sessionId ? awaitingReply.until : NaN,
         now: Date.now(),
         turnIdle: contextTurnIdle,
         busy
@@ -1854,7 +1923,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         setExecutionState("running");
         return;
       }
-      if (awaitingReply?.sessionId === activeSession.id) awaitingReply = null;
+      if (awaitingReply?.sessionId === sessionId) awaitingReply = null;
 
       setExecutionState(contextExecutionState ?? "idle");
     } catch {
@@ -1863,9 +1932,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   }
 
   async function selectSession(session: OpenCodeSession) {
-    if (activeSession?.id !== session.id) unloadedSwitchSessionId = session.id;
+    const selectionRequest = sessionSelectionRequests.begin();
+    const sessionId = session.id;
+    if (activeSession?.id !== sessionId) unloadedSwitchSessionId = sessionId;
     activeSession = session;
-    localStorage.setItem("opencode-pocket-opencode-session", session.id);
+    localStorage.setItem("opencode-pocket-opencode-session", sessionId);
 
     if (session.agent) {
       selectedAgent = session.agent;
@@ -1879,6 +1950,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       };
       localStorage.setItem("opencode-pocket-model", JSON.stringify(selectedModel));
     }
+    revalidateSelectedModel();
 
     sessionTitle.textContent = sessionLabel(session);
     sidebarDirectory.textContent = sessionDirectory(session) || directory || t("opencode.sidebar.directoryFallback");
@@ -1895,8 +1967,10 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         syncPendingPermission(),
         syncPendingQuestion()
       ]);
+      if (!sessionSelectionRequests.isCurrent(selectionRequest) || activeSession?.id !== sessionId) return;
       await recoverExecutionState();
     } catch (error) {
+      if (isAbortError(error) || !sessionSelectionRequests.isCurrent(selectionRequest) || activeSession?.id !== sessionId) return;
       setActivity(t("opencode.activity.error"), "failed");
       showToast(error instanceof Error ? translateServerMessage(error.message) : translateServerMessage(String(error)));
     }
@@ -2344,8 +2418,14 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     if (!sessionID) sessionID = await createSession();
     if (!sessionID) return;
 
-    const attachmentText = pendingAttachments.length
-      ? "\n\nAttachments:\n" + pendingAttachments
+    const nativeImageAttachments = pendingAttachments.filter(
+      item => item.kind === "image" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:")
+    );
+    const fallbackAttachments = pendingAttachments.filter(
+      item => !(item.kind === "image" && typeof item.dataUrl === "string" && item.dataUrl.startsWith("data:"))
+    );
+    const attachmentText = fallbackAttachments.length
+      ? "\n\nAttachments:\n" + fallbackAttachments
           .map(item =>
             "- " + item.name + " (" + item.kind + "): devmoter-upload:" + item.uploadId
           )
@@ -2379,9 +2459,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     drafts.capture();
     hideProjectContextPalette();
     slashPalette.classList.add("hidden");
-    awaitingReply = { sessionId: sessionID, until: Date.now() + AWAITING_REPLY_MS };
-    contextTurnIdle = false;
-    setExecutionState("running");
+    setSubmissionState("sending");
 
     const sendOpId = pendingPromptOperation.resolve({
       sessionId: sessionID,
@@ -2401,12 +2479,29 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
           body: JSON.stringify({
             text: promptText,
             agent: selectedAgent,
-            ...(selectedModel ? { model: selectedModel } : {})
+            ...(selectedModel ? { model: selectedModel } : {}),
+            ...(nativeImageAttachments.length
+              ? {
+                  attachments: nativeImageAttachments.map(item => ({
+                    kind: item.kind,
+                    name: item.name,
+                    mime: item.type || undefined,
+                    dataUrl: item.dataUrl,
+                    uploadId: item.uploadId || undefined
+                  }))
+                }
+              : {})
           })
         },
         { operationId: sendOpId }
       );
       pendingPromptOperation.clear();
+      setSubmissionState("accepted");
+      awaitingReply = { sessionId: sessionID, until: Date.now() + AWAITING_REPLY_MS };
+      contextTurnIdle = false;
+      if (executionState === "idle" || executionState === "completed" || executionState === "failed" || executionState === "interrupted") {
+        setExecutionState("running");
+      }
       if (promptInput.value === savedText) {
         promptInput.value = "";
       }
@@ -2426,6 +2521,16 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       resizeComposer();
       drafts.capture();
     } catch (error) {
+      const outcome = classifySubmissionError(error);
+      if (outcome === "unknown") {
+        setSubmissionState("unknown");
+        awaitingReply = { sessionId: sessionID, until: Date.now() + AWAITING_REPLY_MS };
+        contextTurnIdle = false;
+        void recoverExecutionState();
+        showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.send.failed"));
+        return;
+      }
+      setSubmissionState("failed");
       awaitingReply = null;
       setExecutionState("failed");
       if (!promptInput.value.trim() && pendingAttachments.length === 0 && selectedContextRefs.length === 0) {
