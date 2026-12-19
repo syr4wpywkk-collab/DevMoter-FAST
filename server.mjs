@@ -5205,6 +5205,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const antigravityActor = request => request?.user?.id || request?.headers?.["x-devmoter-actor"] || null;
+
     if (req.method === "GET" && url.pathname === "/api/antigravity/agents") {
       try {
         const result = await antigravity.agents();
@@ -5222,7 +5224,44 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/api/antigravity/conversations") {
       try {
-        json(res, 200, { conversations: await antigravity.conversations() });
+        const owner = antigravityActor(req);
+        const workspace = url.searchParams.get("workspace") || null;
+        json(res, 200, { conversations: await antigravity.conversations({ owner, workspace }) });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+    const antigravityConversationMatch = url.pathname.match(/^\/api\/antigravity\/conversations\/([^/]+)$/);
+    if (req.method === "DELETE" && antigravityConversationMatch) {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      try {
+        const conversationId = decodeURIComponent(antigravityConversationMatch[1]);
+        const actor = antigravityActor(req);
+        await antigravity.sessionStore.remove(conversationId, actor);
+        json(res, 200, { deleted: true, id: conversationId });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+    const antigravityTransferMatch = url.pathname.match(/^\/api\/antigravity\/conversations\/([^/]+)\/transfer$/);
+    if (req.method === "POST" && antigravityTransferMatch) {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      try {
+        const conversationId = decodeURIComponent(antigravityTransferMatch[1]);
+        const payload = await readJson(req, 4 * 1024);
+        const actor = antigravityActor(req);
+        const updated = await antigravity.sessionStore.transferOwnership(conversationId, {
+          fromActor: actor,
+          toOwner: payload?.toOwner,
+          approved: payload?.approved === true
+        });
+        json(res, 200, { conversation: updated });
       } catch (error) {
         const safe = publicAntigravityError(error);
         json(res, safe.status, { error: redactText(safe.error), code: safe.code });
@@ -5256,7 +5295,7 @@ const server = http.createServer(async (req, res) => {
         const project = await getProjectById(String(payload?.projectId || ""));
         const requestedCwd = payload?.cwd ? String(payload.cwd) : project.path;
         const cwd = await antigravity.resolveCwd(requestedCwd);
-        await antigravity.handleChat({ res, payload, cwd });
+        await antigravity.handleChat({ res, payload, cwd, actor: antigravityActor(req) });
       } catch (error) {
         const safe = publicAntigravityError(error);
         json(res, safe.status, { error: redactText(safe.error), code: safe.code });
@@ -5273,9 +5312,10 @@ const server = http.createServer(async (req, res) => {
           json(res, 400, { error: "Antigravity run id is invalid", code: "invalid_run_id" });
           return;
         }
-        json(res, 200, { cancelled: antigravity.registry.cancel(runId) });
-      } catch {
-        json(res, 400, { error: "Antigravity run could not be cancelled", code: "cancel_failed" });
+        json(res, 200, { cancelled: antigravity.registry.cancel(runId, { owner: antigravityActor(req) }) });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
       }
       return;
     }
