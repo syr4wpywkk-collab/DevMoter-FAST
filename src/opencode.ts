@@ -14,6 +14,7 @@ import { shortModelName } from "./opencode-model-label.mjs";
 import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
 import { recoverAfterEventOpen } from "./event-recovery.mjs";
 import { latestTurnIdle, shouldKeepAwaitingReply } from "./opencode-turn-state.mjs";
+import { createPendingSendOperation } from "./opencode-send-operation.mjs";
 import { fetchWithTimeout } from "./fetch-with-timeout.mjs";
 import { enforceTranscriptLimit } from "./bounded-transcript";
 import { renderChatMarkdown } from "./chat-markdown.mjs";
@@ -622,6 +623,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   let awaitingReply: { sessionId: string; until: number } | null = null;
   const AWAITING_REPLY_MS = 10 * 60_000;
   let submitInFlight = false;
+  const pendingPromptOperation = createPendingSendOperation(operationId);
   let resumeSyncInFlight = false;
   const liveText = new Map<string, HTMLElement>();
   // Raw assistant text is canonical; rendered Markdown never supplies stream state.
@@ -2350,6 +2352,13 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     contextTurnIdle = false;
     setExecutionState("running");
 
+    const sendOpId = pendingPromptOperation.resolve({
+      sessionId: sessionID,
+      text: promptText,
+      agent: selectedAgent,
+      model: selectedModel || ""
+    });
+
     try {
       await api(
         `/session/${encodeURIComponent(sessionID)}/prompt`,
@@ -2363,8 +2372,10 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
             agent: selectedAgent,
             ...(selectedModel ? { model: selectedModel } : {})
           })
-        }
+        },
+        { operationId: sendOpId }
       );
+      pendingPromptOperation.clear();
     } catch (error) {
       awaitingReply = null;
       setExecutionState("failed");
