@@ -1,27 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { chmod, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ANTIGRAVITY_DEFAULT_CONCURRENCY,
+  ANTIGRAVITY_EFFORTS,
+  ANTIGRAVITY_MODES,
   antigravityArgs,
+  assertAntigravityProjectAllowed,
   classifyAntigravityFailure,
+  createAntigravityAdapter,
   createAntigravityAudit,
   createAntigravityRunRegistry,
   createAntigravitySessionStore,
   createAntigravityStreamParser,
   handleAntigravityChatRequest,
   inspectAntigravity,
+  listAntigravityAgents,
   listAntigravityConversations,
+  listAntigravityExecutionOptions,
   listAntigravityModels,
   listAntigravityPlugins,
+  parseAntigravityAgents,
   parseAntigravityConversations,
   parseAntigravityModels,
   parseAntigravityPlugins,
   runAntigravityPrompt,
-  validateWorkspaceCwd
+  validateWorkspaceCwd,
+  validateWorkspacePath
 } from "../server/antigravity-adapter.mjs";
 
 const CID = "c3b66b04-872b-4fbe-a3a4-058a026ef20a";
@@ -97,6 +105,18 @@ test("stream parser understands canonical init, step_update, tool and result eve
   assert.equal(parser.finish().sessionId, CID);
 });
 
+test("stream parser does not fall back to non-canonical Claude-style stream shapes", () => {
+  const parser = createAntigravityStreamParser();
+  const events = [
+    JSON.stringify({ session_id: CID, type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: "nope" } } }),
+    JSON.stringify({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "tool_use", name: "bash" } } }),
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "fallback" }] } }),
+    JSON.stringify({ type: "result", is_error: false, result: "fallback" })
+  ].flatMap(line => parser.push(line));
+  assert.deepEqual(events, []);
+  assert.deepEqual(parser.finish(), { text: "", sessionId: null, result: null });
+});
+
 test("runAntigravityPrompt spawns an argv array, streams output, and keeps unrelated secrets out of the child", async () => {
   const { dir, bin } = await fakeAgy(`
 require("fs").writeFileSync(require("path").join(dir, "seen.json"), JSON.stringify({ argv: process.argv.slice(2), secret: process.env.GITHUB_TOKEN || null, gemini: process.env.GEMINI_API_KEY || null, cwd: process.cwd() }));
@@ -141,6 +161,10 @@ test("not installed, authentication failure, abnormal exit, and permission denie
   const denied = await fakeAgy(`process.stderr.write("permission denied for run_command"); process.exit(1);`);
   await assert.rejects(runAntigravityPrompt({ prompt: "hi", cwd: denied.dir, bin: denied.bin }), error => error.code === "permission_denied" && error.status === 403);
   assert.equal(classifyAntigravityFailure("not logged in").code, "auth");
+  const expiredError = classifyAntigravityFailure("Error: access token has expired (secret-tok-12345)");
+  assert.equal(expiredError.code, "auth_expired");
+  assert.equal(expiredError.status, 401);
+  assert.equal(expiredError.message.includes("secret-tok-12345"), false);
 });
 
 test("cancel terminates the agy process group promptly", async () => {
@@ -175,6 +199,46 @@ test("working directories must resolve inside a registered workspace root", asyn
   assert.equal(await validateWorkspaceCwd(nested, [root]), await realpath(nested));
   await assert.rejects(validateWorkspaceCwd(outside, [root]), error => error.code === "outside_workspace" && error.status === 403);
   await assert.rejects(validateWorkspaceCwd("relative/path", [root]), error => error.code === "invalid_cwd");
+  await assert.rejects(validateWorkspaceCwd(`${nested}\0`, [root]), error => error.code === "invalid_cwd");
+});
+
+test("workspace access control rejects out-of-scope paths, symlinks, projects, and unapproved runs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "agy-acl-root-"));
+  const outside = await mkdtemp(join(tmpdir(), "agy-acl-out-"));
+  const insideFile = join(root, "ok.txt");
+  const outsideFile = join(outside, "secret.txt");
+  await writeFile(insideFile, "ok");
+  await writeFile(outsideFile, "secret");
+  const link = join(root, "escape.txt");
+  await symlink(outsideFile, link);
+
+  assert.equal(await validateWorkspacePath(insideFile, [root]), await realpath(insideFile));
+  assert.equal(
+    await validateWorkspacePath(join(root, "new-dir", "future.txt"), [root], { allowMissing: true }),
+    join(await realpath(root), "new-dir", "future.txt")
+  );
+  await assert.rejects(validateWorkspacePath(outsideFile, [root]), error => error.code === "outside_workspace" && error.status === 403);
+  await assert.rejects(validateWorkspacePath(link, [root]), error => error.code === "outside_workspace" && error.status === 403);
+  await assert.rejects(validateWorkspacePath("relative.txt", [root]), error => error.code === "invalid_path");
+  await assert.rejects(validateWorkspacePath(`${insideFile}\0`, [root]), error => error.code === "invalid_path");
+
+  assert.equal(assertAntigravityProjectAllowed("proj-a", ["proj-a", "proj-b"]), "proj-a");
+  assert.throws(() => assertAntigravityProjectAllowed("proj-x", ["proj-a"]), error => error.code === "project_not_allowed" && error.status === 403);
+
+  const adapter = createAntigravityAdapter({
+    workspaceRoots: [root],
+    allowedProjectIds: ["proj-a"],
+    requireApproval: true
+  });
+  assert.equal(await adapter.resolvePath(insideFile), await realpath(insideFile));
+  assert.throws(
+    () => adapter.handleChat({ res: fakeResponse(), payload: { projectId: "proj-x", runId: RUN, prompt: "hi" }, cwd: root, approved: true }),
+    error => error.code === "project_not_allowed" && error.status === 403
+  );
+  assert.throws(
+    () => adapter.handleChat({ res: fakeResponse(), payload: { projectId: "proj-a", runId: RUN, prompt: "hi" }, cwd: root, approved: false }),
+    error => error.code === "approval_required" && error.status === 403
+  );
 });
 
 test("model and conversation parsers accept JSON and conservative text output, with local fallback", async () => {
@@ -195,6 +259,44 @@ if (process.argv[2] === "conversations") { console.log("not a parseable list"); 
 process.exit(1);`);
   assert.deepEqual(await listAntigravityModels({ bin: binScript.bin }), [{ id: "gemini-test-medium", label: "Gemini Test" }]);
   assert.deepEqual((await listAntigravityConversations({ bin: binScript.bin, store }))[0].id, CID);
+});
+
+test("agent parser and capability-gated list handle JSON, text, and unsupported subcommands", async () => {
+  assert.deepEqual(parseAntigravityAgents(JSON.stringify({ agents: [{ id: "coder", name: "Coder Agent" }] })), [
+    { id: "coder", label: "Coder Agent" }
+  ]);
+  assert.deepEqual(parseAntigravityAgents('{"id":"reviewer","label":"Reviewer"}\n'), [
+    { id: "reviewer", label: "Reviewer" }
+  ]);
+  assert.deepEqual(parseAntigravityAgents("Available agents\ncoder  Coder Agent\n"), [
+    { id: "coder", label: "Coder Agent" }
+  ]);
+
+  const supported = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "agents") { console.log(JSON.stringify({ agents: [{ id: "coder", name: "Coder Agent" }] })); process.exit(0); }
+process.exit(1);`);
+  assert.deepEqual(await listAntigravityAgents({ bin: supported.bin }), {
+    supported: true,
+    agents: [{ id: "coder", label: "Coder Agent" }],
+    reason: null
+  });
+
+  const unsupported = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "agents") { console.error("unknown command: agents"); process.exit(1); }
+process.exit(1);`);
+  assert.deepEqual(await listAntigravityAgents({ bin: unsupported.bin }), {
+    supported: false,
+    agents: [],
+    reason: "unsupported"
+  });
+
+  const unauth = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "agents") { console.error("401 unauthorized"); process.exit(1); }
+process.exit(1);`);
+  await assert.rejects(() => listAntigravityAgents({ bin: unauth.bin }), /not authenticated/i);
 });
 
 
@@ -233,6 +335,14 @@ process.exit(1);`);
 if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
 console.error("401 unauthorized"); process.exit(1);`);
   assert.equal((await inspectAntigravity({ bin: auth.bin })).auth.state, "unauthenticated");
+
+  const expired = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+console.error("Error: token expired Bearer super-secret-value"); process.exit(1);`);
+  const expiredHealth = await inspectAntigravity({ bin: expired.bin });
+  assert.equal(expiredHealth.auth.state, "expired");
+  assert.equal(expiredHealth.auth.detail, undefined);
+  assert.equal(JSON.stringify(expiredHealth).includes("super-secret-value"), false);
 
   const strange = await fakeAgy(`
 if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
@@ -372,4 +482,65 @@ test("session ownership is recorded and enforced across list, resume, cancel, de
   const auditLines = (await readFile(join(dir, "audit.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.equal(auditLines[0].owner, "alice");
   assert.equal(auditLines[0].workspace, dir);
+});
+
+test("execution options disable modes that conflict with approval policy and reject unsupported or conflicting values", async () => {
+  assert.deepEqual(ANTIGRAVITY_MODES, ["accept-edits", "auto", "plan"]);
+  assert.deepEqual(ANTIGRAVITY_EFFORTS, ["low", "medium", "high", "xhigh", "max"]);
+
+  const defaultOpts = listAntigravityExecutionOptions();
+  assert.equal(defaultOpts.modes.every(item => item.enabled), true);
+  assert.equal(defaultOpts.efforts.every(item => item.enabled), true);
+
+  const requireApproval = listAntigravityExecutionOptions({ approvalPolicy: "require-approval" });
+  assert.equal(requireApproval.modes.find(item => item.value === "auto").enabled, false);
+  assert.equal(requireApproval.modes.find(item => item.value === "accept-edits").enabled, true);
+  assert.equal(requireApproval.modes.find(item => item.value === "plan").enabled, true);
+
+  const readOnly = listAntigravityExecutionOptions({ approvalPolicy: "read-only" });
+  assert.equal(readOnly.modes.find(item => item.value === "auto").enabled, false);
+  assert.equal(readOnly.modes.find(item => item.value === "accept-edits").enabled, false);
+  assert.equal(readOnly.modes.find(item => item.value === "plan").enabled, true);
+
+  assert.throws(() => listAntigravityExecutionOptions({ approvalPolicy: "bypass" }), error => error.code === "invalid_approval_policy");
+  assert.throws(
+    () => antigravityArgs("hi", { mode: "auto", approvalPolicy: "require-approval" }),
+    error => error.code === "mode_policy_conflict" && error.status === 403
+  );
+  assert.throws(
+    () => antigravityArgs("hi", { mode: "accept-edits", approvalPolicy: "read-only" }),
+    error => error.code === "mode_policy_conflict" && error.status === 403
+  );
+
+  const dir = await mkdtemp(join(tmpdir(), "agy-mode-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: ANTIGRAVITY_DEFAULT_CONCURRENCY });
+  const seen = [];
+  await handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry,
+    cwd: dir,
+    payload: { prompt: "first", runId: RUN, mode: "plan", effort: "low" },
+    run: async args => { seen.push({ mode: args.mode, effort: args.effort }); return { text: "ok", conversationId: null }; }
+  });
+  await handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry,
+    cwd: dir,
+    payload: { prompt: "second", runId: "2b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b", mode: "accept-edits", effort: "xhigh" },
+    run: async args => { seen.push({ mode: args.mode, effort: args.effort }); return { text: "ok", conversationId: null }; }
+  });
+  assert.deepEqual(seen, [
+    { mode: "plan", effort: "low" },
+    { mode: "accept-edits", effort: "xhigh" }
+  ]);
+  await assert.rejects(
+    handleAntigravityChatRequest({
+      res: fakeResponse(),
+      registry,
+      cwd: dir,
+      payload: { prompt: "blocked", runId: "3b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b", mode: "auto", approvalPolicy: "manual" },
+      run: async () => ({ text: "nope", conversationId: null })
+    }),
+    error => error.code === "mode_policy_conflict" && error.status === 403
+  );
 });

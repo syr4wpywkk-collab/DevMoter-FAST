@@ -804,7 +804,7 @@ export class CodexBridge extends EventEmitter {
     };
   }
 
-  respondApproval(id, decision) {
+  respondApproval(id, decision, binding = undefined) {
     const key = String(id);
     const pending = this.serverRequests.get(key);
     if (!pending) throw new Error("Approval request is no longer pending");
@@ -823,6 +823,38 @@ export class CodexBridge extends EventEmitter {
         // Ignore if stdin is no longer writable.
       }
       throw new Error(`Unsupported server request: ${pending.method}`);
+    }
+    if (Number.isFinite(pending.expiresAt) && this.now() >= pending.expiresAt) {
+      this.#removeServerRequest(key);
+      const error = new Error("Approval request has expired");
+      error.code = "APPROVAL_EXPIRED";
+      throw error;
+    }
+    if (binding !== undefined && (binding === null || typeof binding !== "object")) {
+      const error = new Error("Invalid approval binding context");
+      error.code = "APPROVAL_BINDING_INVALID";
+      throw error;
+    }
+    const pendingPrincipal = pending.principal ?? null;
+    const callerPrincipal = binding?.principal != null ? String(binding.principal) : null;
+    if (pendingPrincipal !== null && callerPrincipal !== pendingPrincipal) {
+      const error = new Error("Approval principal mismatch");
+      error.code = "APPROVAL_PRINCIPAL_MISMATCH";
+      throw error;
+    }
+    const pendingThreadId = pending.threadId ?? null;
+    const callerThreadId = binding?.threadId != null ? String(binding.threadId) : null;
+    if (pendingThreadId !== null && callerThreadId !== null && callerThreadId !== pendingThreadId) {
+      const error = new Error("Approval thread mismatch");
+      error.code = "APPROVAL_THREAD_MISMATCH";
+      throw error;
+    }
+    const pendingTurnId = pending.turnId ?? null;
+    const callerTurnId = binding?.turnId != null ? String(binding.turnId) : null;
+    if (pendingTurnId !== null && callerTurnId !== null && callerTurnId !== pendingTurnId) {
+      const error = new Error("Approval turn mismatch");
+      error.code = "APPROVAL_TURN_MISMATCH";
+      throw error;
     }
     if (!APPROVAL_DECISIONS.has(decision)) {
       throw new Error("Unsupported approval decision");
@@ -960,14 +992,38 @@ export class CodexBridge extends EventEmitter {
     }
 
     const key = String(message.id);
+    const params = record.params && typeof record.params === "object" ? record.params : {};
+    const createdAt = this.now();
+    const boundRecord = {
+      ...record,
+      threadId: params.threadId != null
+        ? String(params.threadId)
+        : params.thread?.id != null
+          ? String(params.thread.id)
+          : null,
+      turnId: params.turnId != null
+        ? String(params.turnId)
+        : params.turn?.id != null
+          ? String(params.turn.id)
+          : null,
+      principal: params.principal != null
+        ? String(params.principal)
+        : params.userId != null
+          ? String(params.userId)
+          : params.subject != null
+            ? String(params.subject)
+            : null,
+      createdAt,
+      expiresAt: createdAt + this.approvalTimeoutMs
+    };
     this.#removeServerRequest(key);
-    this.serverRequests.set(key, record);
+    this.serverRequests.set(key, boundRecord);
     const timer = setTimeout(() => {
       this.#timeoutServerRequest(key);
     }, this.approvalTimeoutMs);
     timer.unref?.();
     this.serverRequestTimers.set(key, timer);
-    this.emit("server-request", record);
+    this.emit("server-request", boundRecord);
   }
 
   #timeoutServerRequest(key) {
