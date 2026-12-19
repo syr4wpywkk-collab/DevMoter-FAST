@@ -52,6 +52,18 @@ export async function fetchAllCodexModels(request, pageSize = 100) {
   return [...byValue.values()];
 }
 
+export function validateSavedCodexModel(savedModel, catalog) {
+  const value = String(savedModel || "");
+  if (!value || !Array.isArray(catalog) || catalog.length === 0) {
+    return { available: true, model: value, migrated: false };
+  }
+  const exact = catalog.find(model => model.model === value);
+  if (exact) return { available: true, model: exact.model, migrated: false };
+  const migrated = catalog.find(model => model.id === value && model.model !== value);
+  if (migrated) return { available: true, model: migrated.model, migrated: true };
+  return { available: false, model: value, migrated: false };
+}
+
 export function reconcileReasoningMode(savedMode, model) {
   const mode = String(savedMode || "auto");
   const supported = Array.isArray(model?.supportedReasoningEfforts)
