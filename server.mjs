@@ -5183,21 +5183,22 @@ const server = http.createServer(async (req, res) => {
         devin.health(),
         antigravity.health().catch(error => ({ installed: false, auth: { state: "unknown" }, error: errorMessage(error) }))
       ]);
+      const antigravityBackend = {
+        online: antigravityHealth.installed === true && antigravityHealth.auth?.state === "authenticated",
+        installed: antigravityHealth.installed === true,
+        version: antigravityHealth.version || null,
+        auth: antigravityHealth.auth || { state: "unknown" },
+        ...(antigravityHealth.error ? { error: redactText(antigravityHealth.error) } : {})
+      };
       json(res, 200, {
         version: "0.2.0",
         automationApiVersion: AUTOMATION_API_VERSION,
-        online: openCode.online || codexHealth.online || devinHealth.online || antigravityHealth.auth?.state === "authenticated",
+        online: Boolean(openCode.online || codexHealth.online || devinHealth.online || antigravityBackend.online),
         backends: {
           opencode: openCode,
           codex: codexHealth,
           devin: devinHealth,
-          antigravity: {
-            online: antigravityHealth.installed === true && antigravityHealth.auth?.state === "authenticated",
-            installed: antigravityHealth.installed === true,
-            version: antigravityHealth.version || null,
-            auth: antigravityHealth.auth || { state: "unknown" },
-            ...(antigravityHealth.error ? { error: redactText(antigravityHealth.error) } : {})
-          }
+          antigravity: antigravityBackend
         },
         terminalAuthConfigured: terminal.configured,
         cliLowMemory: cliMemoryMode.getConfig()
