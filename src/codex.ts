@@ -36,7 +36,7 @@ import { createDevWorkflowPanel } from "./dev-workflows-ui";
 import { isMcpToolItem, mcpToolSummary, normalizeStructuredMcpResult } from "./mcp-result";
 import { setWakeLockExecutionActive } from "./wake-lock";
 import { enrichInstalledPluginEntries, pluginEntries } from "./codex-plugin-metadata.mjs";
-import { applyReasoningToTurnStart, fetchAllCodexModels, reasoningChoices, reconcileReasoningMode } from "./codex-reasoning.mjs";
+import { applyReasoningToTurnStart, fetchAllCodexModels, modelSupportsImageInput, reasoningChoices, reconcileReasoningMode } from "./codex-reasoning.mjs";
 import { normalizeCodexSendError } from "./codex-send-error.mjs";
 import { reconnectDelay, shouldOpenEventSource, shouldScheduleReconnect } from "./reconnect-policy.mjs";
 import { createLatestRequestGuard } from "./latest-request.mjs";
@@ -126,6 +126,7 @@ type CodexModel = {
   hidden?: boolean;
   defaultReasoningEffort?: string;
   supportedReasoningEfforts?: Array<{ reasoningEffort: string; description?: string }>;
+  inputModalities?: string[];
 };
 
 type PendingAttachment = {
@@ -2142,6 +2143,19 @@ export function mountCodexRemote(
       contextRefs: selectedContextRefs.map(item => ({ ...item })),
       threadId
     };
+
+    const hasImageAttachment = pendingAttachments.some(attachment => attachment.kind === "image");
+    if (hasImageAttachment) {
+      const currentModel =
+        modelCatalog.find(model => model.model === selectedModel || model.id === selectedModel) ?? null;
+      if (modelSupportsImageInput(currentModel) === "unsupported") {
+        addMessage(
+          "system",
+          `The selected model (${currentModel?.displayName || currentModel?.model || selectedModel}) does not support image input. Remove the image attachment or choose an image-capable model.`
+        );
+        return;
+      }
+    }
 
     followsBottom = true;
     addMessage("user", text, displayAttachments);
