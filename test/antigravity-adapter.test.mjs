@@ -305,3 +305,71 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   release({ text: "", conversationId: null });
   await first;
 });
+
+test("session ownership is recorded and enforced across list, resume, cancel, delete, and transfer", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-owner-"));
+  const store = createAntigravitySessionStore(join(dir, "sessions.json"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 2 });
+  const audit = createAntigravityAudit({ filePath: join(dir, "audit.jsonl") });
+
+  // Create session as alice
+  await handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry,
+    audit,
+    sessionStore: store,
+    cwd: dir,
+    actor: "alice",
+    payload: { prompt: "start", runId: RUN },
+    run: async () => ({ text: "ok", conversationId: CID })
+  });
+
+  // List filters by owner and workspace
+  assert.equal((await store.list({ owner: "alice", workspace: dir })).length, 1);
+  assert.equal((await store.list({ owner: "bob" })).length, 0);
+  assert.equal((await store.list({ owner: "alice", workspace: "/other" })).length, 0);
+
+  // Resume/send by another user is rejected
+  await assert.rejects(handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry,
+    sessionStore: store,
+    cwd: dir,
+    actor: "bob",
+    payload: { prompt: "hijack", runId: "2b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b", conversationId: CID },
+    run: async () => ({ text: "nope", conversationId: CID })
+  }), error => error.code === "forbidden_owner" && error.status === 403);
+
+  // Cancel by another user is rejected; owner can cancel
+  const controller = new AbortController();
+  const activeRunId = "3b2f7c1e-2a4d-4e6f-8a1b-3c5d7e9f1a2b";
+  registry.begin(activeRunId, CID, controller, { owner: "alice", workspace: dir });
+  assert.throws(() => registry.cancel(activeRunId, { owner: "bob" }), error => error.code === "forbidden_owner" && error.status === 403);
+  assert.throws(() => registry.cancel(activeRunId, { owner: null }), error => error.code === "forbidden_owner" && error.status === 403);
+  assert.equal(registry.cancel(activeRunId, { owner: "alice" }), true);
+  assert.equal(controller.signal.aborted, true);
+  registry.end(activeRunId);
+
+  // Transfer requires explicit approval and current owner
+  await assert.rejects(
+    store.transferOwnership(CID, { fromActor: "alice", toOwner: "bob", approved: false }),
+    error => error.code === "ownership_transfer_approval_required" && error.status === 403
+  );
+  await assert.rejects(
+    store.transferOwnership(CID, { fromActor: "bob", toOwner: "carol", approved: true }),
+    error => error.code === "forbidden_owner" && error.status === 403
+  );
+  const transferred = await store.transferOwnership(CID, { fromActor: "alice", toOwner: "bob", approved: true });
+  assert.equal(transferred.owner, "bob");
+
+  // Previous owner can no longer delete; new owner can delete
+  await assert.rejects(store.remove(CID, "alice"), error => error.code === "forbidden_owner" && error.status === 403);
+  assert.equal(await store.remove(CID, "bob"), true);
+  assert.equal(await store.get(CID), null);
+
+  // Audit records owner and workspace
+  await audit.flush();
+  const auditLines = (await readFile(join(dir, "audit.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(auditLines[0].owner, "alice");
+  assert.equal(auditLines[0].workspace, dir);
+});

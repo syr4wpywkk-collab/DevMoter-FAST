@@ -565,12 +565,30 @@ export function parseAntigravityConversations(output) {
 
 function cleanStoredConversation(value) {
   if (!value || !isAntigravityConversationId(String(value.id || ""))) return null;
+  const cwd = typeof value.cwd === "string" ? value.cwd.slice(0, 400) : null;
+  const owner = normalizeAntigravityActor(value.owner);
+  const workspace = typeof value.workspace === "string" && value.workspace.trim()
+    ? value.workspace.trim().slice(0, 400)
+    : cwd;
   return {
     id: String(value.id),
     title: String(value.title || "Antigravity conversation").slice(0, 160),
     updatedAt: Number.isFinite(value.updatedAt) ? value.updatedAt : 0,
-    cwd: typeof value.cwd === "string" ? value.cwd.slice(0, 400) : null
+    cwd,
+    owner,
+    workspace
   };
+}
+
+/** Normalize an actor/owner identifier for session ownership checks. */
+export function normalizeAntigravityActor(actor) {
+  if (actor === undefined || actor === null) return null;
+  const raw = typeof actor === "object"
+    ? (actor.id ?? actor.userId ?? actor.owner ?? actor.name ?? "")
+    : actor;
+  const value = String(raw || "").trim();
+  if (!value || value.length > 160 || CONTROL.test(value)) return null;
+  return value;
 }
 
 /** Small local metadata store used when `agy conversations list` is not parseable. */
@@ -595,16 +613,73 @@ export function createAntigravitySessionStore(filePath) {
     await rename(temporary, filePath);
   }
 
+  async function findById(id) {
+    if (!isAntigravityConversationId(String(id || ""))) return null;
+    const rows = await readAll();
+    return rows.find(row => row.id === String(id)) || null;
+  }
+
+  async function assertOwner(id, actor, { allowMissing = false } = {}) {
+    const entry = await findById(id);
+    if (!entry) {
+      if (allowMissing) return null;
+      throw new AntigravityError("Antigravity session not found", 404, "session_not_found");
+    }
+    const requester = normalizeAntigravityActor(actor);
+    if (entry.owner && (!requester || entry.owner !== requester)) {
+      throw new AntigravityError("Antigravity session belongs to another owner", 403, "forbidden_owner");
+    }
+    return entry;
+  }
+
   return {
-    async list() {
-      return (await readAll()).sort((a, b) => b.updatedAt - a.updatedAt);
+    async list({ owner = null, workspace = null } = {}) {
+      const ownerId = normalizeAntigravityActor(owner);
+      const ws = typeof workspace === "string" && workspace.trim() ? workspace.trim() : null;
+      const rows = (await readAll()).sort((a, b) => b.updatedAt - a.updatedAt);
+      return rows.filter(row => {
+        if (ownerId && row.owner !== ownerId) return false;
+        if (ws && row.workspace !== ws && row.cwd !== ws) return false;
+        return true;
+      });
     },
+    get: findById,
+    assertOwner,
     async remember(entry) {
       const clean = cleanStoredConversation(entry);
       if (!clean) return;
       const rows = await readAll();
-      const next = [clean, ...rows.filter(row => row.id !== clean.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOCAL_SESSION_LIMIT);
+      const existing = rows.find(row => row.id === clean.id);
+      // Never silently overwrite an existing owner via remember().
+      const merged = existing?.owner && !clean.owner
+        ? { ...clean, owner: existing.owner }
+        : existing?.owner && clean.owner && existing.owner !== clean.owner
+          ? (() => { throw new AntigravityError("Antigravity session belongs to another owner", 403, "forbidden_owner"); })()
+          : clean;
+      const next = [merged, ...rows.filter(row => row.id !== merged.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOCAL_SESSION_LIMIT);
       await writeAll(next);
+    },
+    async remove(id, actor) {
+      await assertOwner(id, actor);
+      const rows = await readAll();
+      const next = rows.filter(row => row.id !== String(id));
+      await writeAll(next);
+      return true;
+    },
+    async transferOwnership(id, { fromActor = null, toOwner = null, approved = false } = {}) {
+      if (approved !== true) {
+        throw new AntigravityError("Explicit approval is required to transfer session ownership", 403, "ownership_transfer_approval_required");
+      }
+      const nextOwner = normalizeAntigravityActor(toOwner);
+      if (!nextOwner) {
+        throw new AntigravityError("Target session owner is invalid", 400, "invalid_owner");
+      }
+      const current = await assertOwner(id, fromActor);
+      const updated = { ...current, owner: nextOwner, updatedAt: Date.now() };
+      const rows = await readAll();
+      const next = [updated, ...rows.filter(row => row.id !== updated.id)].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, LOCAL_SESSION_LIMIT);
+      await writeAll(next);
+      return updated;
     }
   };
 }
@@ -613,17 +688,26 @@ export async function listAntigravityConversations({
   bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
   env = process.env,
   store = createAntigravitySessionStore(null),
-  probe = commandProbe
+  probe = commandProbe,
+  owner = null,
+  workspace = null
 } = {}) {
+  const ownerId = normalizeAntigravityActor(owner);
+  const ws = typeof workspace === "string" && workspace.trim() ? workspace.trim() : null;
   const health = await inspectCli(bin, { env });
   if (!health.code) {
     const result = await probe(health.resolvedPath, ["conversations", "list"], { env: antigravityChildEnv(env) });
     if (result.ok) {
       const parsed = parseAntigravityConversations(result.stdout);
-      if (parsed !== null) return parsed;
+      if (parsed !== null) {
+        if (!ownerId && !ws) return parsed;
+        const owned = await store.list({ owner: ownerId, workspace: ws });
+        const ownedIds = new Set(owned.map(item => item.id));
+        return parsed.filter(item => ownedIds.has(item.id));
+      }
     }
   }
-  return store.list();
+  return store.list({ owner: ownerId, workspace: ws });
 }
 
 
@@ -707,7 +791,7 @@ export async function validateWorkspaceCwd(input, workspaceRoots) {
 /** Append-only audit metadata. Prompts and model output are never written. */
 export function createAntigravityAudit({ filePath, now = Date.now, onError = () => {} } = {}) {
   let chain = Promise.resolve();
-  const allowed = new Set(["event", "runId", "conversationId", "cwd", "model", "mode", "effort", "sandbox", "promptHash", "promptLength", "ok", "code"]);
+  const allowed = new Set(["event", "runId", "conversationId", "owner", "workspace", "cwd", "model", "mode", "effort", "sandbox", "promptHash", "promptLength", "ok", "code"]);
   function record(entry = {}) {
     const line = { at: now() };
     for (const [key, value] of Object.entries(entry)) {
@@ -739,17 +823,26 @@ export function createAntigravityRunRegistry({ maxConcurrent = ANTIGRAVITY_DEFAU
   const limit = Math.max(1, Math.min(16, Math.floor(Number(maxConcurrent) || ANTIGRAVITY_DEFAULT_CONCURRENCY)));
   const runs = new Map();
   return {
-    begin(runId, conversationId, controller) {
+    begin(runId, conversationId, controller, { owner = null, workspace = null } = {}) {
       if (runs.has(runId)) throw new AntigravityError("This Antigravity run is already active", 409, "busy");
       if (conversationId && [...runs.values()].some(run => run.conversationId === conversationId)) {
         throw new AntigravityError("This Antigravity conversation is already running", 409, "busy");
       }
       if (runs.size >= limit) throw new AntigravityError("Too many Antigravity runs are active", 429, "concurrency_limit");
-      runs.set(runId, { conversationId, controller });
+      runs.set(runId, {
+        conversationId,
+        controller,
+        owner: normalizeAntigravityActor(owner),
+        workspace: typeof workspace === "string" && workspace.trim() ? workspace.trim().slice(0, 400) : null
+      });
     },
-    cancel(runId) {
+    cancel(runId, { owner = null } = {}) {
       const run = runs.get(runId);
       if (!run) return false;
+      const requester = normalizeAntigravityActor(owner);
+      if (run.owner && (!requester || run.owner !== requester)) {
+        throw new AntigravityError("Antigravity run belongs to another owner", 403, "forbidden_owner");
+      }
       run.controller.abort();
       return true;
     },
@@ -776,6 +869,7 @@ export async function handleAntigravityChatRequest({
   payload,
   cwd,
   registry,
+  actor = null,
   redact: baseRedact = value => value,
   run = runAntigravityPrompt,
   audit = null,
@@ -784,9 +878,13 @@ export async function handleAntigravityChatRequest({
   bin,
   env
 }) {
+  const owner = normalizeAntigravityActor(actor);
   const runId = String(payload?.runId || "");
   if (!isAntigravityRunId(runId)) throw new AntigravityError("Antigravity run id is invalid", 400, "invalid_run_id");
   const conversationId = payload?.conversationId ? cleanConversationId(payload.conversationId) : null;
+  if (conversationId && sessionStore?.assertOwner) {
+    await sessionStore.assertOwner(conversationId, owner, { allowMissing: true });
+  }
   antigravityArgs(payload?.prompt, {
     conversationId,
     model: payload?.model,
@@ -796,7 +894,7 @@ export async function handleAntigravityChatRequest({
     sandbox: payload?.sandbox === true
   });
   const controller = new AbortController();
-  registry.begin(runId, conversationId, controller);
+  registry.begin(runId, conversationId, controller, { owner, workspace: cwd });
   const secrets = antigravitySecretsFromEnv(env || process.env);
   const redact = value => redactSecretsInText(baseRedact(value), secrets);
   const write = event => {
@@ -818,6 +916,8 @@ export async function handleAntigravityChatRequest({
   const auditBase = {
     runId,
     conversationId,
+    owner,
+    workspace: cwd,
     cwd,
     model: payload?.model || null,
     mode: payload?.mode || null,
@@ -846,7 +946,9 @@ export async function handleAntigravityChatRequest({
         id: reply.conversationId,
         title: "Antigravity conversation",
         updatedAt: Date.now(),
-        cwd
+        cwd,
+        owner,
+        workspace: cwd
       }).catch(() => {});
     }
     write({ type: "done", text: reply.text, conversationId: reply.conversationId });
@@ -894,11 +996,12 @@ export function createAntigravityAdapter({
     async resolveCwd(input) {
       return validateWorkspaceCwd(input, await readRoots());
     },
-    handleChat({ res, payload, cwd }) {
+    handleChat({ res, payload, cwd, actor = null }) {
       return handleAntigravityChatRequest({
         res,
         payload,
         cwd,
+        actor,
         registry,
         redact: redactAll,
         audit,
