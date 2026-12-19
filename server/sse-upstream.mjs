@@ -11,6 +11,34 @@ export function cancelResponseBody(response) {
   }
 }
 
+export async function writeWithBackpressure(res, chunk, signal = null) {
+  if (!chunk || !chunk.length || res.writableEnded || res.destroyed || signal?.aborted) {
+    return false;
+  }
+  const canContinue = res.write(chunk);
+  if (canContinue) return true;
+  if (res.writableEnded || res.destroyed || signal?.aborted) return false;
+
+  return new Promise(resolve => {
+    const finish = ok => {
+      res.off("drain", onDrain);
+      res.off("close", onClose);
+      res.off("error", onError);
+      signal?.removeEventListener("abort", onAbort);
+      resolve(ok);
+    };
+    const onDrain = () => finish(true);
+    const onClose = () => finish(false);
+    const onError = () => finish(false);
+    const onAbort = () => finish(false);
+
+    res.on("drain", onDrain);
+    res.on("close", onClose);
+    res.on("error", onError);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export function bindClientLifecycle(req, res, { onDisconnect, onTimeout = onDisconnect, ignoreCloseWhenEnded = false } = {}) {
   const handleAbort = () => {
     onDisconnect?.();

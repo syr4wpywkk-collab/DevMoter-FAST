@@ -64,14 +64,24 @@ test("server reports Antigravity health as 503 not installed and keeps guidance 
     });
     const baseUrl = `http://127.0.0.1:${port}`;
     const authorization = `Basic ${Buffer.from(`devmoter:${authPassword}`).toString("base64")}`;
-    const response = await fetch(`${baseUrl}/api/antigravity/health`, { headers: { authorization } });
+    const bootstrapResponse = await fetch(`${baseUrl}/api/devices/bootstrap`, {
+      method: "POST",
+      headers: { authorization, "content-type": "application/json", origin: baseUrl },
+      body: JSON.stringify({ label: "antigravity-not-installed-test" })
+    });
+    assert.equal(bootstrapResponse.status, 201);
+    const cookie = bootstrapResponse.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie, "expected paired device session cookie");
+    const authedHeaders = { authorization, cookie };
+
+    const response = await fetch(`${baseUrl}/api/antigravity/health`, { headers: authedHeaders });
     assert.equal(response.status, 503);
     const payload = await response.json();
     assert.equal(payload.installed, false);
     assert.equal(payload.auth.state, "unknown");
     assert.match(payload.guidance, /Install Antigravity CLI/);
 
-    const pluginsResponse = await fetch(`${baseUrl}/api/antigravity/plugins`, { headers: { authorization } });
+    const pluginsResponse = await fetch(`${baseUrl}/api/antigravity/plugins`, { headers: authedHeaders });
     assert.equal(pluginsResponse.status, 404);
     assert.equal((await pluginsResponse.json()).code, "not_installed");
 
