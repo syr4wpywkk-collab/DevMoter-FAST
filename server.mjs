@@ -113,7 +113,7 @@ import { createRunStore } from "./server/tools-ai/run-store.mjs";
 import { createToolsAiService } from "./server/tools-ai/service.mjs";
 import { boundedProviderFetch, PLANNER_CANCELLATION } from "./server/tools-ai/planner.mjs";
 import { safeText } from "./server/tools-ai/projection.mjs";
-import { errorMessage } from "./server/error-message.mjs";
+import { errorMessage, rpcErrorMessage } from "./server/error-message.mjs";
 import {
   bindClientLifecycle,
   cancelResponseBody,
@@ -3268,8 +3268,9 @@ async function codexRpc(req, res) {
     }
     json(res, 200, { result });
   } catch (error) {
-    const message = errorMessage(error);
-    const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
+    const rawMessage = errorMessage(error);
+    const message = rpcErrorMessage(error, { secrets: REDACTED_SECRETS, homeDir: HOME_DIR });
+    const status = Number(error?.status || (rawMessage === "Request body too large" ? 413 : 502));
     const code = launchCode(error) || error?.code;
     json(res, status, {
       error: message,
@@ -3491,8 +3492,9 @@ async function devinRpc(req, res) {
     );
     json(res, 200, { result });
   } catch (error) {
-    const message = errorMessage(error);
-    const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
+    const rawMessage = errorMessage(error);
+    const message = rpcErrorMessage(error, { secrets: REDACTED_SECRETS, homeDir: HOME_DIR });
+    const status = Number(error?.status || (rawMessage === "Request body too large" ? 413 : 502));
     const code = launchCode(error);
     json(res, status, {
       error: message,
