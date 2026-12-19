@@ -253,7 +253,7 @@ test("model and conversation parsers accept JSON and conservative text output, w
 
   const dir = await mkdtemp(join(tmpdir(), "agy-store-"));
   const store = createAntigravitySessionStore(join(dir, "sessions.json"));
-  await store.remember({ id: CID, title: "Local demo", updatedAt: 10, cwd: dir });
+  await store.remember({ id: CID, title: "Local demo", updatedAt: Date.now(), cwd: dir });
   const binScript = await fakeAgy(`
 if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
 if (process.argv[2] === "models") { console.log("Gemini Test  gemini-test-medium"); process.exit(0); }
@@ -485,6 +485,65 @@ test("model selection validates against dynamic inventory for empty list, fetch 
     error => error.code === "unsupported_model" && error.status === 400
   );
   assert.equal(registry.size, 0);
+});
+
+test("session store enforces restart resume, owner authorization, retention expiry, and deletion", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-history-"));
+  const file = join(dir, "sessions.json");
+  let clock = 1_000_000;
+  const store = createAntigravitySessionStore(file, { retentionMs: 10_000, now: () => clock });
+  await store.remember({
+    id: CID,
+    title: "Owner session",
+    updatedAt: clock,
+    cwd: dir,
+    ownerId: "user-a",
+    osSessionId: "os-hist-1"
+  });
+
+  // Simulate process restart with a fresh store instance.
+  const restarted = createAntigravitySessionStore(file, { retentionMs: 10_000, now: () => clock });
+  const resumed = await restarted.get(CID, { ownerId: "user-a" });
+  assert.equal(resumed.id, CID);
+  assert.equal(resumed.ownerId, "user-a");
+  assert.equal(resumed.osSessionId, "os-hist-1");
+
+  // Other users are denied access on get, list, remember, delete, and chat resume.
+  assert.equal((await restarted.list({ ownerId: "user-b" })).length, 0);
+  await assert.rejects(restarted.get(CID, { ownerId: "user-b" }), error => error.code === "forbidden" && error.status === 403);
+  await assert.rejects(restarted.delete(CID, { ownerId: "user-b" }), error => error.code === "forbidden" && error.status === 403);
+  await assert.rejects(restarted.remember({ id: CID, ownerId: "user-b", updatedAt: clock }), error => error.code === "forbidden" && error.status === 403);
+  await assert.rejects(handleAntigravityChatRequest({
+    res: fakeResponse(),
+    registry: createAntigravityRunRegistry(),
+    sessionStore: restarted,
+    cwd: dir,
+    ownerId: "user-b",
+    payload: { prompt: "hi", runId: RUN, conversationId: CID },
+    run: async () => ({ text: "nope", conversationId: CID })
+  }), error => error.code === "forbidden" && error.status === 403);
+
+  // Owner can resume and delete.
+  const ownerRes = fakeResponse();
+  await handleAntigravityChatRequest({
+    res: ownerRes,
+    registry: createAntigravityRunRegistry(),
+    sessionStore: restarted,
+    cwd: dir,
+    ownerId: "user-a",
+    payload: { prompt: "resume", runId: RUN, conversationId: CID },
+    run: async () => ({ text: "resumed", conversationId: CID })
+  });
+  assert.equal(JSON.parse(ownerRes.body.trim().split("\n").at(-1)).type, "done");
+  assert.equal(await restarted.delete(CID, { ownerId: "user-a" }), true);
+  assert.equal(await restarted.delete(CID, { ownerId: "user-a" }), false);
+  assert.equal(await restarted.get(CID, { ownerId: "user-a" }), null);
+
+  // Retention expires stale sessions.
+  await restarted.remember({ id: CID, title: "Expiring", updatedAt: clock, ownerId: "user-a" });
+  clock += 20_000;
+  assert.equal(await restarted.prune(), 1);
+  assert.equal((await restarted.list({ ownerId: "user-a" })).length, 0);
 });
 
 test("execution options disable modes that conflict with approval policy and reject unsupported or conflicting values", async () => {
