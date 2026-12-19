@@ -16,8 +16,12 @@ const req = (overrides = {}) => ({ ...base, ...overrides });
 const has = (r, text) => inspectRequest(r, opts).includes(text);
 const upload = (overrides = {}) => req({
   url: `${opts.origin}/api/codex/upload`, method: "POST", preparingAttachment: true,
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ name: opts.attachmentName, type: "text/plain", data: `data:text/plain;base64,${Buffer.from(opts.attachmentContent).toString("base64")}` }),
+  headers: {
+    "content-type": "text/plain",
+    "x-upload-name": encodeURIComponent(opts.attachmentName),
+    "x-upload-type": "text/plain",
+  },
+  body: opts.attachmentContent,
   ...overrides,
 });
 
@@ -48,10 +52,11 @@ test("upload exception requires preparation and the exact same-origin synthetic 
     ["query present", upload({ url: `${opts.origin}/api/codex/upload?x=1` })],
     ["wrong path", upload({ url: `${opts.origin}/api/codex/other` })],
     ["wrong method", upload({ method: "PUT" })],
-    ["wrong content type", upload({ headers: { "content-type": "text/plain" } })],
-    ["raw rather than data URL", upload({ body: JSON.stringify({ name: opts.attachmentName, type: "text/plain", data: opts.attachmentContent }) })],
-    ["unexpected field", upload({ body: JSON.stringify({ name: opts.attachmentName, type: "text/plain", data: `data:text/plain;base64,${Buffer.from(opts.attachmentContent).toString("base64")}`, extra: "x" }) })],
-    ["duplicate JSON key", upload({ body: `{"name":"${opts.attachmentName}","name":"${opts.attachmentName}","type":"text/plain","data":"data:text/plain;base64,${Buffer.from(opts.attachmentContent).toString("base64")}"}` })],
+    ["wrong content type", upload({ headers: { "content-type": "application/json", "x-upload-name": encodeURIComponent(opts.attachmentName), "x-upload-type": "text/plain" } })],
+    ["missing x-upload-name", upload({ headers: { "content-type": "text/plain", "x-upload-type": "text/plain" } })],
+    ["wrong x-upload-name", upload({ headers: { "content-type": "text/plain", "x-upload-name": "other.txt", "x-upload-type": "text/plain" } })],
+    ["wrong x-upload-type", upload({ headers: { "content-type": "text/plain", "x-upload-name": encodeURIComponent(opts.attachmentName), "x-upload-type": "application/json" } })],
+    ["unexpected body", upload({ body: `${opts.attachmentContent}-extra` })],
   ];
   for (const [label, record] of cases) await t.test(label, () => assert.equal(isExpectedUpload(record, opts), false));
 });
