@@ -1,3 +1,0 @@
-CreateSchemaStmt <- 'SCHEMA' IfNotExists? QualifiedName WithOptionList?
-
-WithOptionList <- 'WITH' RelOptionList
