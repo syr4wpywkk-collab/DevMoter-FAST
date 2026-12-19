@@ -94,6 +94,7 @@ import { QwenChatError, createQwenRunRegistry, handleQwenChatRequest, isQwenId, 
 import { installQwenProvider, listQwenModels, publicQwenModelError, publicQwenModelList, publicQwenPresets, resolveQwenModelSelection } from "./server/qwen-models.mjs";
 import { antigravityRemoteAction, integrationChildEnv, launchIntegration, listIntegrations, publicIntegrationError } from "./server/integrations.mjs";
 import { createAntigravityAdapter, isAntigravityRunId, publicAntigravityError } from "./server/antigravity-adapter.mjs";
+import { AntigravitySettingsError, createAntigravitySettingsStore } from "./server/antigravity-settings.mjs";
 import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, reasoningCapabilityFor, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
 import { createMultiApiAttachmentStore } from "./server/multi-api-attachments.mjs";
 import { createSecretStore } from "./server/secret-store.mjs";
@@ -307,6 +308,9 @@ const antigravity = createAntigravityAdapter({
   auditFile: join(PROJECT_CONFIG_DIR, "antigravity-audit.jsonl"),
   redact: value => redactText(value),
   maxConcurrentRuns: Number(process.env.ANTIGRAVITY_MAX_CONCURRENCY || 2)
+});
+const antigravitySettings = createAntigravitySettingsStore({
+  filePath: join(PROJECT_CONFIG_DIR, "antigravity-settings.json")
 });
 const secretStore = createSecretStore({ filePath: SECRET_VAULT_FILE });
 const multiApiAttachmentTtlMs = Math.max(
@@ -4972,6 +4976,32 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, { cancelled: qwenRuns.cancel(runId) });
       } catch {
         json(res, 400, { error: "停止できませんでした" });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/antigravity/settings") {
+      try {
+        await antigravitySettings.ensureLoaded();
+        json(res, 200, antigravitySettings.get());
+      } catch (error) {
+        const status = error instanceof AntigravitySettingsError ? error.status : 500;
+        const code = error instanceof AntigravitySettingsError ? error.code : "settings_read_failed";
+        json(res, status, { error: redactText(errorMessage(error)), code });
+      }
+      return;
+    }
+
+    if (req.method === "PATCH" && url.pathname === "/api/antigravity/settings") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      try {
+        const payload = await readJson(req, 16 * 1024);
+        const updated = await antigravitySettings.update(payload, { admin: true });
+        json(res, 200, updated);
+      } catch (error) {
+        const status = error instanceof AntigravitySettingsError ? error.status : 400;
+        const code = error instanceof AntigravitySettingsError ? error.code : "settings_update_failed";
+        json(res, status, { error: redactText(errorMessage(error)), code });
       }
       return;
     }
