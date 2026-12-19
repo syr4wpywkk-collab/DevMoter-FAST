@@ -77,3 +77,40 @@ test("codex.ts reconciles displayed reasoningMode and applies it to turn/start",
   assert.match(source, /params\s*=\s*applyReasoningToTurnStart\(params,\s*reasoningMode\)/);
   assert.match(source, /rpc<[^>]*>\(\s*"turn\/start",\s*params,/);
 });
+
+test("switching between models reconciles saved reasoning effort to the target model", () => {
+  const [narrow, wide] = normalizeCodexModels({
+    data: [
+      {
+        id: "model-narrow",
+        model: "model-narrow",
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low" },
+          { reasoningEffort: "medium" },
+          { reasoningEffort: "high" }
+        ]
+      },
+      {
+        id: "model-wide",
+        model: "model-wide",
+        defaultReasoningEffort: "high",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "medium" },
+          { reasoningEffort: "high" },
+          { reasoningEffort: "xhigh" }
+        ]
+      }
+    ]
+  });
+
+  // Saved xhigh survives on wide model, resets to auto when switching to narrow model.
+  assert.equal(reconcileReasoningMode("xhigh", wide), "xhigh");
+  assert.equal(reconcileReasoningMode("xhigh", narrow), "auto");
+  // Saved low survives on narrow model, resets to auto when switching to wide model.
+  assert.equal(reconcileReasoningMode("low", narrow), "low");
+  assert.equal(reconcileReasoningMode("low", wide), "auto");
+  // Each model retains its own defaultReasoningEffort for the auto option.
+  assert.equal(reasoningChoices(narrow)[0].description, "default:medium");
+  assert.equal(reasoningChoices(wide)[0].description, "default:high");
+});
