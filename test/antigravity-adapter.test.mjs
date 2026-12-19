@@ -27,7 +27,9 @@ import {
   parseAntigravityConversations,
   parseAntigravityModels,
   parseAntigravityPlugins,
+  resolveAntigravityModelSelection,
   runAntigravityPrompt,
+  validateAntigravityModelSelection,
   validateWorkspaceCwd,
   validateWorkspacePath
 } from "../server/antigravity-adapter.mjs";
@@ -414,6 +416,75 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   }), error => error.code === "concurrency_limit" && error.status === 429);
   release({ text: "", conversationId: null });
   await first;
+});
+
+test("model selection validates against dynamic inventory for empty list, fetch failure, model change, and unsupported model", async () => {
+  // Legacy parser compatibility across JSON, NDJSON, text table, bullet list, and empty output.
+  assert.deepEqual(parseAntigravityModels(""), []);
+  assert.deepEqual(parseAntigravityModels("   \n\t  "), []);
+  assert.deepEqual(
+    parseAntigravityModels('{"id":"gemini-a-low","label":"A"}\n{"id":"gemini-b-high","label":"B"}\n'),
+    [{ id: "gemini-a-low", label: "A" }, { id: "gemini-b-high", label: "B" }]
+  );
+  assert.deepEqual(
+    parseAntigravityModels("- Gemini Bullet  gemini-bullet-1\n"),
+    [{ id: "gemini-bullet-1", label: "Gemini Bullet" }]
+  );
+
+  // Empty/null selection returns null without fetching models.
+  let fetchCount = 0;
+  assert.equal(await resolveAntigravityModelSelection(null, { listModels: async () => { fetchCount += 1; return []; } }), null);
+  assert.equal(await resolveAntigravityModelSelection("", { listModels: async () => { fetchCount += 1; return []; } }), null);
+  assert.equal(fetchCount, 0);
+
+  // Malformed model string fails with invalid_model.
+  assert.throws(() => validateAntigravityModelSelection("--bad", [{ id: "gemini-a-low" }]), error => error.code === "invalid_model" && error.status === 400);
+
+  // Empty available model list fails with no_models_available (503).
+  assert.throws(() => validateAntigravityModelSelection("gemini-a-low", []), error => error.code === "no_models_available" && error.status === 503);
+  await assert.rejects(
+    resolveAntigravityModelSelection("gemini-a-low", { listModels: async () => [] }),
+    error => error.code === "no_models_available" && error.status === 503
+  );
+
+  // Unsupported model fails with unsupported_model (400).
+  assert.throws(
+    () => validateAntigravityModelSelection("gemini-unsupported", [{ id: "gemini-a-low" }]),
+    error => error.code === "unsupported_model" && error.status === 400
+  );
+
+  // Fetch failure wraps unexpected errors as model_list_failed (502).
+  await assert.rejects(
+    resolveAntigravityModelSelection("gemini-a-low", { listModels: async () => { throw new Error("network down"); } }),
+    error => error.code === "model_list_failed" && error.status === 502
+  );
+
+  // Dynamic model change: a previously valid model becomes unsupported when inventory changes.
+  let inventory = [{ id: "gemini-v1", label: "V1" }];
+  const listModels = async () => inventory;
+  assert.equal(await resolveAntigravityModelSelection("gemini-v1", { listModels }), "gemini-v1");
+  inventory = [{ id: "gemini-v2", label: "V2" }];
+  await assert.rejects(
+    resolveAntigravityModelSelection("gemini-v1", { listModels }),
+    error => error.code === "unsupported_model" && error.status === 400
+  );
+  assert.equal(await resolveAntigravityModelSelection("gemini-v2", { listModels }), "gemini-v2");
+
+  // Chat handler rejects unsupported model before acquiring a concurrency slot.
+  const dir = await mkdtemp(join(tmpdir(), "agy-model-chat-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  await assert.rejects(
+    handleAntigravityChatRequest({
+      res: fakeResponse(),
+      registry,
+      cwd: dir,
+      payload: { prompt: "hi", runId: RUN, model: "gemini-v1" },
+      listModels,
+      run: async () => ({ text: "should not run", conversationId: null })
+    }),
+    error => error.code === "unsupported_model" && error.status === 400
+  );
+  assert.equal(registry.size, 0);
 });
 
 test("session store enforces restart resume, owner authorization, retention expiry, and deletion", async () => {
