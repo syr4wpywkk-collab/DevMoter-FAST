@@ -53,6 +53,9 @@ test("stylesheet implements overlay rail, bottom safe-area composer, keyboard in
   assert.match(css, /width: min\(88vw, 360px\)/);
   assert.match(css, /env\(safe-area-inset-bottom\) \+ var\(--dm-keyboard-inset, 0px\)/);
   assert.match(css, /@media \(max-width: 520px\)/);
+  assert.match(css, /\.agy-composer textarea \{ font-size: max\(16px, var\(--font-size-body\)\); \}/);
+  assert.match(css, /\.agy-cancel \{ min-height: 44px; \}/);
+  assert.ok(!css.includes("min(calc(100vw - var(--space-8)), 260px)"), "plus menu sizes to containing block, not 100vw");
   assert.match(css, /\.agy-model-chip/);
   assert.match(css, /\.agy-plugin-raw/);
   assert.ok(!css.includes("agy-config"), "old configuration grid styles are removed");
