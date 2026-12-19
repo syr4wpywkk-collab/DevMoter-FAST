@@ -8,7 +8,9 @@ import {
   ANTIGRAVITY_DEFAULT_CONCURRENCY,
   ANTIGRAVITY_EFFORTS,
   ANTIGRAVITY_MODES,
+  ANTIGRAVITY_PROMPT_LIMIT,
   antigravityArgs,
+  antigravitySecretsFromEnv,
   assertAntigravityProjectAllowed,
   classifyAntigravityFailure,
   createAntigravityAdapter,
@@ -18,6 +20,8 @@ import {
   createAntigravityStreamParser,
   handleAntigravityChatRequest,
   inspectAntigravity,
+  isAntigravityConversationId,
+  isAntigravityRunId,
   listAntigravityAgents,
   listAntigravityConversations,
   listAntigravityExecutionOptions,
@@ -27,6 +31,7 @@ import {
   parseAntigravityConversations,
   parseAntigravityModels,
   parseAntigravityPlugins,
+  publicAntigravityError,
   resolveAntigravityModelSelection,
   runAntigravityPrompt,
   validateAntigravityModelSelection,
@@ -418,6 +423,199 @@ test("chat handler streams NDJSON, redacts secrets, records audit metadata, and 
   await first;
 });
 
+test("timeout escalates to SIGKILL when SIGTERM is ignored and leaves no orphan process", async () => {
+  const { dir, bin } = await fakeAgy(`
+const { spawn } = require("child_process");
+process.on("SIGTERM", () => {});
+const child = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+require("fs").writeFileSync(require("path").join(dir, "pids.json"), JSON.stringify([process.pid, child.pid]));
+process.stdout.write(JSON.stringify({ event: "init", conversation_id: "${CID}", init: {} }) + "\\n");
+setTimeout(() => {}, 60000);`);
+  const began = Date.now();
+  await assert.rejects(
+    runAntigravityPrompt({ prompt: "hi", cwd: dir, bin, maxRunMs: 120, killGraceMs: 150 }),
+    error => error.code === "timeout" && error.status === 504
+  );
+  assert.ok(Date.now() - began < 5_000);
+  const pids = JSON.parse(await readFile(join(dir, "pids.json"), "utf8"));
+  await new Promise(resolve => setTimeout(resolve, 150));
+  for (const pid of pids) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+});
+
+test("runAntigravityPrompt reports signal-terminated abnormal exit", async () => {
+  const fakeSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stdout.resume = () => {};
+    child.stdout.pause = () => {};
+    child.stderr = new EventEmitter();
+    child.exitCode = null;
+    child.signalCode = null;
+    child.kill = () => {};
+    setImmediate(() => child.emit("close", null, "SIGKILL"));
+    return child;
+  };
+  await assert.rejects(
+    runAntigravityPrompt({ prompt: "hi", cwd: tmpdir(), spawnImpl: fakeSpawn }),
+    error => error.code === "failed" && /SIGKILL/.test(error.message)
+  );
+});
+
+test("run registry tracks stopping state and cancelAndWait waits for end()", async () => {
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  const controller = new AbortController();
+  registry.begin(RUN, CID, controller);
+  assert.equal(registry.get(RUN).state, "running");
+
+  let resolved = false;
+  const waiting = registry.cancelAndWait(RUN).then(ok => {
+    resolved = true;
+    return ok;
+  });
+  assert.equal(controller.signal.aborted, true);
+  assert.equal(registry.get(RUN).state, "stopping");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(resolved, false);
+
+  registry.end(RUN);
+  assert.equal(await waiting, true);
+  assert.equal(registry.get(RUN), null);
+  assert.equal(registry.size, 0);
+  assert.equal(await registry.cancelAndWait(RUN), false);
+});
+
+test("protocol contract enforces prompt limit, deduplicates tool events, and parses result errors", () => {
+  assert.throws(
+    () => antigravityArgs("x".repeat(ANTIGRAVITY_PROMPT_LIMIT + 1)),
+    error => error.code === "prompt_too_long" && error.status === 400
+  );
+  const parser = createAntigravityStreamParser();
+  const events = [
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "read_file" } }),
+    JSON.stringify({ event: "step_update", step_update: { conversation_id: CID, step_index: 2, state: "DONE", step_type: "tool", tool_name: "read_file" } }),
+    JSON.stringify({ event: "result", result: { conversation_id: CID, status: "ERROR", error: "boom" } })
+  ].flatMap(line => parser.push(line));
+  assert.deepEqual(events.filter(event => event.type === "tool"), [{ type: "tool", name: "read_file" }]);
+  assert.equal(parser.finish().result.isError, true);
+  assert.equal(parser.finish().result.error, "boom");
+  assert.equal(isAntigravityRunId(RUN), true);
+  assert.equal(isAntigravityRunId("not-a-uuid"), false);
+  assert.equal(isAntigravityConversationId(CID), true);
+  assert.equal(isAntigravityConversationId("--flag"), false);
+});
+
+test("run registry isolates concurrent SSE/NDJSON streams and enforces per-conversation busy lock", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agy-iso-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 2 });
+  const runA = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const runB = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const resA = fakeResponse();
+  const resB = fakeResponse();
+  let releaseA;
+  let releaseB;
+  const startedA = new Promise(resolve => {
+    var _r = resolve;
+    globalThis.__agyStartA = _r;
+  });
+  const startedB = new Promise(resolve => {
+    var _r = resolve;
+    globalThis.__agyStartB = _r;
+  });
+
+  const pA = handleAntigravityChatRequest({
+    res: resA, registry, cwd: dir, payload: { prompt: "a", runId: runA, conversationId: CID },
+    run: ({ onEvent }) => new Promise(resolve => {
+      onEvent({ type: "delta", text: "from-A" });
+      releaseA = resolve;
+      globalThis.__agyStartA();
+    })
+  });
+  await startedA;
+  await assert.rejects(
+    handleAntigravityChatRequest({
+      res: fakeResponse(), registry, cwd: dir, payload: { prompt: "dup", runId: runB, conversationId: CID },
+      run: async () => ({ text: "", conversationId: CID })
+    }),
+    error => error.code === "busy" && error.status === 409
+  );
+  const pB = handleAntigravityChatRequest({
+    res: resB, registry, cwd: dir, payload: { prompt: "b", runId: runB },
+    run: ({ onEvent }) => new Promise(resolve => {
+      onEvent({ type: "delta", text: "from-B" });
+      releaseB = resolve;
+      globalThis.__agyStartB();
+    })
+  });
+  await startedB;
+  assert.equal(registry.size, 2);
+  releaseA({ text: "from-A", conversationId: CID });
+  releaseB({ text: "from-B", conversationId: null });
+  await Promise.all([pA, pB]);
+  delete globalThis.__agyStartA;
+  delete globalThis.__agyStartB;
+  assert.equal(registry.size, 0);
+  assert.match(resA.body, /from-A/);
+  assert.doesNotMatch(resA.body, /from-B/);
+  assert.match(resB.body, /from-B/);
+  assert.doesNotMatch(resB.body, /from-A/);
+});
+
+test("already-aborted signal rejects without spawning and client disconnect aborts active run", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let spawned = false;
+  await assert.rejects(
+    runAntigravityPrompt({
+      prompt: "hi",
+      cwd: tmpdir(),
+      signal: controller.signal,
+      spawnImpl: () => { spawned = true; throw new Error("should not spawn"); }
+    }),
+    error => error.code === "cancelled" && error.status === 499
+  );
+  assert.equal(spawned, false);
+
+  const dir = await mkdtemp(join(tmpdir(), "agy-disc-"));
+  const registry = createAntigravityRunRegistry({ maxConcurrent: 1 });
+  const res = fakeResponse();
+  let aborted = false;
+  let notifyStarted;
+  const started = new Promise(resolve => { notifyStarted = resolve; });
+  const runPromise = handleAntigravityChatRequest({
+    res,
+    registry,
+    cwd: dir,
+    payload: { prompt: "hi", runId: RUN },
+    run: ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        aborted = true;
+        reject(new Error("aborted"));
+      });
+      notifyStarted();
+    })
+  });
+  await started;
+  res.emit("close");
+  await runPromise;
+  assert.equal(aborted, true);
+  assert.equal(registry.size, 0);
+});
+
+test("secret helpers filter short values and public errors mask internal failures", () => {
+  const secrets = antigravitySecretsFromEnv({
+    GEMINI_API_KEY: "gemini-secret-1234",
+    GOOGLE_API_KEY: "google-secret-5678",
+    GITHUB_TOKEN: "ghp-should-not-be-included"
+  });
+  assert.deepEqual(secrets, ["gemini-secret-1234", "google-secret-5678"]);
+  assert.deepEqual(antigravitySecretsFromEnv({ GEMINI_API_KEY: "short" }), []);
+  assert.deepEqual(publicAntigravityError(new Error("internal stack trace")), {
+    status: 500,
+    error: "Antigravity CLI operation failed",
+    code: "failed"
+  });
+});
+
 test("model selection validates against dynamic inventory for empty list, fetch failure, model change, and unsupported model", async () => {
   // Legacy parser compatibility across JSON, NDJSON, text table, bullet list, and empty output.
   assert.deepEqual(parseAntigravityModels(""), []);
@@ -486,7 +684,6 @@ test("model selection validates against dynamic inventory for empty list, fetch 
   );
   assert.equal(registry.size, 0);
 });
-
 test("session store enforces restart resume, owner authorization, retention expiry, and deletion", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agy-history-"));
   const file = join(dir, "sessions.json");

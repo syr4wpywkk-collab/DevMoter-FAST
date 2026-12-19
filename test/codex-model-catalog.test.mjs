@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { fetchAllCodexModels, normalizeCodexModels } from "../src/codex-reasoning.mjs";
+import { fetchAllCodexModels, modelSupportsImageInput, normalizeCodexModels } from "../src/codex-reasoning.mjs";
 
 test("Codex malformed model catalogs fail before assignment and retain the prior list", async () => {
   const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
@@ -38,6 +38,37 @@ test("model/list pagination stops on a repeated cursor and still rejects corrupt
   assert.equal(count, 2);
   assert.equal(models.length, 2);
   await assert.rejects(fetchAllCodexModels(async () => ({ data: "corrupt" })), /invalid model catalog/);
+});
+
+test("normalizeCodexModels preserves inputModalities and modelSupportsImageInput classifies support", async () => {
+  const models = normalizeCodexModels({
+    data: [
+      { id: "vision", model: "vision", inputModalities: ["Text", "IMAGE", ""] },
+      { id: "text-only", model: "text-only", inputModalities: ["text"] },
+      { id: "empty-modalities", model: "empty-modalities", inputModalities: [] },
+      { id: "unknown-cli", model: "unknown-cli" }
+    ]
+  });
+  assert.deepEqual(models[0].inputModalities, ["text", "image"]);
+  assert.equal(modelSupportsImageInput(models[0]), "supported");
+  assert.deepEqual(models[1].inputModalities, ["text"]);
+  assert.equal(modelSupportsImageInput(models[1]), "unsupported");
+  assert.deepEqual(models[2].inputModalities, []);
+  assert.equal(modelSupportsImageInput(models[2]), "unsupported");
+  assert.equal("inputModalities" in models[3], false);
+  assert.equal(modelSupportsImageInput(models[3]), "unknown");
+  assert.equal(modelSupportsImageInput(null), "unknown");
+});
+
+test("Codex send flow blocks images for models explicitly lacking image modality without switching models", async () => {
+  const source = await readFile(new URL("../src/codex.ts", import.meta.url), "utf8");
+  const guardIndex = source.indexOf('modelSupportsImageInput(currentModel) === "unsupported"');
+  const turnStartIndex = source.indexOf('"turn/start"', guardIndex);
+  assert.ok(guardIndex > 0, "pre-send image capability guard should exist");
+  assert.ok(turnStartIndex > guardIndex, "guard must run before turn/start");
+  const guardBlock = source.slice(guardIndex, turnStartIndex);
+  assert.match(guardBlock, /\breturn;/);
+  assert.doesNotMatch(guardBlock, /\bselectedModel\s*=/);
 });
 
 test("model/list pagination stops on multi-step cursor cycles and enforces the page cap", async () => {
