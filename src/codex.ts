@@ -1999,7 +1999,7 @@ export function mountCodexRemote(
     blob: File,
     kind: "image" | "file",
     signal?: AbortSignal
-  ): Promise<PendingAttachment> {
+  ): Promise<PendingAttachment & { uploadId: string }> {
     const limit = kind === "image" ? 10 * 1024 * 1024 : 15 * 1024 * 1024;
     if (blob.size > limit) {
       throw new Error(
