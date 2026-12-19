@@ -156,3 +156,28 @@ test("#350: wrapped code overrides the surface no-wrap rule", async () => {
   const css = await readFile(new URL("../src/styles/base.css", import.meta.url), "utf8");
   assert.match(css, /\.cx-markdown \.dm-code-block\[data-wrap="true"\] pre code \{[^}]*white-space:\s*pre-wrap/);
 });
+
+test("#979: oversized input falls back to truncated plain text without executing HTML", t => {
+  const { dom, target } = fixture();
+  t.after(() => dom.window.close());
+  const huge = "<script>globalThis.compromised = true</script>\n" + "a".repeat(300 * 1024);
+  renderChatMarkdown(target, huge, () => {});
+  const fallback = target.querySelector(".dm-markdown-fallback");
+  assert.ok(fallback, "expected plain-text fallback container");
+  assert.equal(fallback.dataset.fallbackReason, "size-limit");
+  assert.equal(target.querySelector("script,img,svg"), null);
+  assert.match(fallback.textContent, /\[truncated\]/);
+  assert.equal(dom.window.compromised, undefined);
+});
+
+test("#979: excessively nested Markdown falls back to plain text", t => {
+  const { dom, target } = fixture();
+  t.after(() => dom.window.close());
+  const deepQuote = "> ".repeat(40) + "<img src=x onerror=alert(1)>";
+  renderChatMarkdown(target, deepQuote, () => {});
+  const fallback = target.querySelector(".dm-markdown-fallback");
+  assert.ok(fallback, "expected plain-text fallback container");
+  assert.equal(fallback.dataset.fallbackReason, "depth-limit");
+  assert.equal(target.querySelector("img,blockquote"), null);
+  assert.match(fallback.textContent, /<img src=x onerror=alert\(1\)>/);
+});
