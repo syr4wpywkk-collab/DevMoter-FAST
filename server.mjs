@@ -52,6 +52,7 @@ import { createHostAdapter } from "./server/host/adapters.mjs";
 import { createAutomationApi, AUTOMATION_API_VERSION } from "./server/automation-api.mjs";
 import { createAttachmentQuotaManager, createUploadConcurrencyLimiter, readAttachmentQuotaConfig, resolveAttachmentPrincipal } from "./server/attachment-quota.mjs";
 import { verifyUploadAttachment } from "./server/attachment-format.mjs";
+import { readFileBytesBounded, streamRequestToFile } from "./server/stream-upload.mjs";
 import { ControlPlane } from "./server/control-plane.mjs";
 import { createWorkspaceControl, handleWorkspaceControlRequest } from "./server/workspace-control.mjs";
 import { handleBrowserApiRequest } from "./server/browser-api.mjs";
@@ -3230,30 +3231,60 @@ async function codexUpload(req, res) {
   let reservation = null;
   let writtenPath = "";
   try {
-    const payload = await readJson(req, 24 * 1024 * 1024);
-    const name = String(payload?.name || "attachment");
-    const mime = String(payload?.type || "application/octet-stream");
-    const data = String(payload?.data || "");
+    const contentType = String(req.headers["content-type"] || "").split(";", 1)[0].trim().toLowerCase();
+    let name = "attachment";
+    let verified = null;
+    let size = 0;
+    let finalPath = "";
 
-    const { mime: dataUrlMime, buffer } = decodeUploadDataUrl(data);
-    const verified = verifyUploadAttachment({
-      buffer,
-      declaredMime: mime,
-      dataUrlMime,
-      fileName: name
-    });
-    reservation = await uploadRegistry.reserve({ principal, bytes: buffer.length });
+    if (contentType === "application/json") {
+      const payload = await readJson(req, 24 * 1024 * 1024);
+      name = String(payload?.name || "attachment");
+      const mime = String(payload?.type || "application/octet-stream");
+      const data = String(payload?.data || "");
 
-    await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
-    const { path } = createUploadPath(UPLOAD_DIR, name);
-    await writeFile(path, buffer, { mode: 0o600 });
-    writtenPath = path;
+      const { mime: dataUrlMime, buffer } = decodeUploadDataUrl(data);
+      verified = verifyUploadAttachment({
+        buffer,
+        declaredMime: mime,
+        dataUrlMime,
+        fileName: name
+      });
+      size = buffer.length;
+      reservation = await uploadRegistry.reserve({ principal, bytes: size });
+
+      await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+      const { path } = createUploadPath(UPLOAD_DIR, name);
+      await writeFile(path, buffer, { mode: 0o600 });
+      writtenPath = path;
+      finalPath = path;
+    } else {
+      const encodedName = String(req.headers["x-devmoter-file-name"] || "attachment");
+      try { name = decodeURIComponent(encodedName); } catch { name = encodedName; }
+      await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+      const { path } = createUploadPath(UPLOAD_DIR, name);
+      writtenPath = path;
+      const streamed = await streamRequestToFile(req, {
+        targetPath: path,
+        maxBytes: attachmentQuotaConfig.maxFileBytes,
+        mode: 0o600
+      });
+      size = streamed.size;
+      const sample = await readFileBytesBounded(path, attachmentQuotaConfig.maxFileBytes);
+      verified = verifyUploadAttachment({
+        buffer: sample,
+        declaredMime: contentType || "application/octet-stream",
+        fileName: name
+      });
+      reservation = await uploadRegistry.reserve({ principal, bytes: size });
+      finalPath = path;
+    }
 
     const uploadId = uploadRegistry.commit(reservation, {
-      path,
+      path: finalPath,
       name,
       type: verified.mime,
-      size: buffer.length,
+      size,
       principal
     });
     reservation = null;
@@ -3264,7 +3295,7 @@ async function codexUpload(req, res) {
       uploadId,
       name,
       type: verified.mime,
-      size: buffer.length
+      size
     });
   } catch (error) {
     if (reservation) uploadRegistry.abort(reservation);
@@ -3737,15 +3768,15 @@ async function multiApiAttachmentUpload(req, res) {
   }
 
   let reservation = null;
+  let savedAttachmentId = "";
   try {
     const mime = String(req.headers["content-type"] || "").split(";", 1)[0].trim();
     const encodedName = String(req.headers["x-devmoter-file-name"] || "image");
     let name = "image";
     try { name = decodeURIComponent(encodedName); } catch { name = encodedName; }
-    const buffer = await readRaw(req, attachmentQuotaConfig.maxFileBytes);
-    if (!buffer.length) throw new Error("Request body is empty");
-    reservation = await multiApiAttachmentQuota.reserve({ principal, bytes: buffer.length });
-    const attachment = await multiApiAttachments.save({ name, mime, buffer });
+    const attachment = await multiApiAttachments.saveFromStream({ name, mime, readable: req });
+    savedAttachmentId = attachment.id;
+    reservation = await multiApiAttachmentQuota.reserve({ principal, bytes: attachment.size });
     multiApiAttachmentQuota.commit(reservation, {
       id: attachment.id,
       name: attachment.name,
@@ -3754,9 +3785,11 @@ async function multiApiAttachmentUpload(req, res) {
       principal
     });
     reservation = null;
+    savedAttachmentId = "";
     json(res, 200, { attachment });
   } catch (error) {
     if (reservation) multiApiAttachmentQuota.abort(reservation);
+    if (savedAttachmentId) await multiApiAttachments.remove(savedAttachmentId).catch(() => {});
     if (error?.retryAfterSec) res.setHeader("retry-after", String(error.retryAfterSec));
     json(res, multiApiErrorStatus(error), {
       error: errorMessage(error),
