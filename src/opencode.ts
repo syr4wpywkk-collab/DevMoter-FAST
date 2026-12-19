@@ -11,7 +11,7 @@ import { reconnectAfterSync } from "./reconnect-after-sync.mjs";
 import { normalizeOpenCodeSessionList } from "./opencode-session-list.mjs";
 import { openCodeSessionLabel } from "./opencode-session-title.mjs";
 import { shortModelName } from "./opencode-model-label.mjs";
-import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
+import { filterOpenCodePickerModels, flattenOpenCodePickerRows, normalizeOpenCodeProviderCatalog, openCodeModelImageInputStatus, openCodePickerWindow, type OpenCodePickerItem } from "./opencode-provider-catalog.mjs";
 import { recoverAfterEventOpen } from "./event-recovery.mjs";
 import {
   classifySubmissionError,
@@ -629,6 +629,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   const AWAITING_REPLY_MS = 10 * 60_000;
   let submitInFlight = false;
   let submissionState: SubmissionState = "idle";
+  let createSessionPromise: Promise<string | null> | null = null;
   let resumeSyncInFlight = false;
   const liveText = new Map<string, HTMLElement>();
   // Raw assistant text is canonical; rendered Markdown never supplies stream state.
@@ -1924,7 +1925,19 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
   }
 
-  async function createSession() {
+  function createSession(): Promise<string | null> {
+    if (createSessionPromise) return createSessionPromise;
+    newSessionSide.disabled = true;
+    newSessionTop.disabled = true;
+    createSessionPromise = createSessionUnlocked().finally(() => {
+      createSessionPromise = null;
+      newSessionSide.disabled = !online;
+      newSessionTop.disabled = !online;
+    });
+    return createSessionPromise;
+  }
+
+  async function createSessionUnlocked() {
     setActivity(t("opencode.activity.creating"), "creating");
 
     try {
@@ -2014,6 +2027,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
 
     const previous = selectedModel;
+    const previousStoredModel = localStorage.getItem("opencode-pocket-model");
     selectedModel = model;
     localStorage.setItem("opencode-pocket-model", JSON.stringify(model));
     updateContextUI();
@@ -2040,6 +2054,11 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       showToast(t("opencode.model.switched", { model: currentModelName() }));
     } catch (error) {
       selectedModel = previous;
+      if (previousStoredModel === null) {
+        localStorage.removeItem("opencode-pocket-model");
+      } else {
+        localStorage.setItem("opencode-pocket-model", previousStoredModel);
+      }
       updateContextUI();
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.model.switchFailed"));
       throw error;
@@ -2315,6 +2334,23 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       }
     }
 
+    if (pendingAttachments.some(item => item.kind === "image")) {
+      const provider = selectedModel ? providers.find(item => item.id === selectedModel?.providerID) : null;
+      const model = provider
+        ? normalizeModels(provider).find(item => item.id === selectedModel?.modelID)
+        : null;
+      const imageStatus = openCodeModelImageInputStatus(model?.capabilities);
+      if (imageStatus !== "supported") {
+        const label = currentModelName();
+        showToast(
+          imageStatus === "unsupported"
+            ? `${label} does not support image input. Switch to an image-capable model before sending.`
+            : `Image input support for ${label} is unknown. Switch to an image-capable model before sending.`
+        );
+        return;
+      }
+    }
+
     let contextText = "";
     try {
       contextText = await resolveProjectContext(text);
@@ -2363,13 +2399,8 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     const savedText = promptInput.value;
     const savedAttachments = pendingAttachments.map(item => ({ ...item }));
     const savedContextRefs = [...selectedContextRefs];
-    promptInput.value = "";
     drafts.capture();
-    pendingAttachments = [];
-    selectedContextRefs = [];
     hideProjectContextPalette();
-    renderAttachments();
-    resizeComposer();
     slashPalette.classList.add("hidden");
     setSubmissionState("sending");
 
@@ -2394,6 +2425,24 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
       if (executionState === "idle" || executionState === "completed" || executionState === "failed" || executionState === "interrupted") {
         setExecutionState("running");
       }
+      if (promptInput.value === savedText) {
+        promptInput.value = "";
+      }
+      if (
+        pendingAttachments.length === savedAttachments.length &&
+        pendingAttachments.every((item, index) => item.uploadId === savedAttachments[index]?.uploadId)
+      ) {
+        pendingAttachments = [];
+      }
+      if (
+        selectedContextRefs.length === savedContextRefs.length &&
+        selectedContextRefs.every((item, index) => item === savedContextRefs[index])
+      ) {
+        selectedContextRefs = [];
+      }
+      renderAttachments();
+      resizeComposer();
+      drafts.capture();
     } catch (error) {
       const outcome = classifySubmissionError(error);
       if (outcome === "unknown") {
@@ -2413,8 +2462,8 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
         selectedContextRefs = savedContextRefs;
         renderAttachments();
         resizeComposer();
-        drafts.capture();
       }
+      drafts.capture();
       showToast(error instanceof Error ? translateServerMessage(error.message) : t("opencode.send.failed"));
     }
   }
@@ -4156,7 +4205,7 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
   });
 
   promptInput.addEventListener("keydown", event => {
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
 
     if (!slashPalette.classList.contains("hidden")) {
       const first = slashPalette.querySelector<HTMLButtonElement>(".ocx-command-row");
@@ -4177,14 +4226,17 @@ export function mountOpenCodeRemote(root: HTMLElement): OpenCodeController {
     }
 
     event.preventDefault();
-    if (isExecutionActive(executionState)) void interrupt();
-    else void sendMessage();
+    if (isExecutionActive(executionState)) return;
+    void sendMessage();
   });
 
   promptForm.addEventListener("submit", event => {
     event.preventDefault();
-    if (isExecutionActive(executionState)) void interrupt();
-    else void sendMessage();
+    if (isExecutionActive(executionState)) {
+      if (event.submitter === send) void interrupt();
+      return;
+    }
+    void sendMessage();
   });
 
   permissionReject.addEventListener("click", () => void answerPermission("reject"));
