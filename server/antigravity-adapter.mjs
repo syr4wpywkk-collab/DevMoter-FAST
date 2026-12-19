@@ -582,6 +582,96 @@ export async function listAntigravityModels({
   return parseAntigravityModels(result.stdout);
 }
 
+const UNSUPPORTED_COMMAND = /unknown (?:command|subcommand)|unrecognized (?:command|subcommand|option)|invalid (?:command|subcommand)|no such command/i;
+
+function agentFromRow(row) {
+  if (typeof row === "string") return row.trim() || null;
+  if (!row || typeof row !== "object") return null;
+  const value = row.id ?? row.agent ?? row.agentId ?? row.slug ?? row.name;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function pushAgent(agents, id, label = "") {
+  const clean = typeof id === "string" ? id.trim() : "";
+  if (!clean || clean.startsWith("-") || CONTROL.test(clean) || clean.length > 200) return;
+  if (/^(agent|name|id|available|default)$/i.test(clean)) return;
+  if (agents.some(item => item.id === clean)) return;
+  agents.push({ id: clean, label: String(label || clean).trim().slice(0, 240) });
+}
+
+/** Parse `agy agents` whether the installed version prints JSON, NDJSON or a text table. */
+export function parseAntigravityAgents(output) {
+  const text = compactProbeOutput(output, 256 * 1024).trim();
+  if (!text) return [];
+  const agents = [];
+  try {
+    const rows = objectRows(JSON.parse(text), ["agents", "data", "items"]);
+    if (rows) {
+      for (const row of rows) {
+        const id = agentFromRow(row);
+        if (id) pushAgent(agents, id, typeof row === "object" ? row.label || row.name || row.title || id : id);
+      }
+      return agents;
+    }
+  } catch {
+    // Try NDJSON and table forms below.
+  }
+
+  let parsedNdjson = false;
+  for (const line of text.split(/\r?\n/)) {
+    try {
+      const row = JSON.parse(line);
+      const id = agentFromRow(row);
+      if (id) {
+        pushAgent(agents, id, row.label || row.name || id);
+        parsedNdjson = true;
+      }
+    } catch {
+      // Not every line is JSON in older text output.
+    }
+  }
+  if (parsedNdjson) return agents;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || /^[-+|\s]+$/.test(line) || /^(available agents|agents?)\b/i.test(line)) continue;
+    const bullet = line.match(/^[-*•]\s+(.+)$/);
+    const source = bullet ? bullet[1] : line;
+    const cells = source.split(/\s{2,}|\|/).map(cell => cell.trim()).filter(Boolean);
+    if (!cells.length) continue;
+    const candidate = cells[0];
+    const label = cells.slice(1).join(" ") || candidate;
+    if (!/^[-+|\s]+$/.test(candidate)) pushAgent(agents, candidate, label);
+  }
+  return agents.slice(0, 100);
+}
+
+/**
+ * Capability-gated agent discovery for `agy`.
+ * Returns `{ supported: false, agents: [], reason: "unsupported" }` when the
+ * installed CLI does not expose an `agents` subcommand.
+ */
+export async function listAntigravityAgents({
+  bin = process.env.ANTIGRAVITY_BIN || process.env.AGY_BIN || "agy",
+  env = process.env,
+  probe = commandProbe
+} = {}) {
+  const health = await inspectCli(bin, { env });
+  if (health.code) throw new AntigravityError("Antigravity CLI (agy) is not installed", 404, "not_installed");
+  const result = await probe(health.resolvedPath, ["agents"], { env: antigravityChildEnv(env) });
+  if (!result.ok) {
+    const detail = `${result.stdout}\n${result.stderr}\n${result.error?.message || ""}`;
+    if (AUTH_FAILURE.test(detail) || PERMISSION_FAILURE.test(detail)) {
+      throw classifyAntigravityFailure(detail);
+    }
+    if (UNSUPPORTED_COMMAND.test(detail)) {
+      return { supported: false, agents: [], reason: "unsupported" };
+    }
+    throw classifyAntigravityFailure(detail);
+  }
+  return { supported: true, agents: parseAntigravityAgents(result.stdout), reason: null };
+}
+
 function conversationFromRow(row) {
   if (!row || typeof row !== "object") return null;
   const id = row.conversation_id ?? row.conversationId ?? row.id ?? row.session_id ?? row.sessionId;
@@ -1013,6 +1103,7 @@ export function createAntigravityAdapter({
     audit,
     health: options => inspectAntigravity({ bin, env, ...(options || {}) }),
     models: options => listAntigravityModels({ bin, env, ...(options || {}) }),
+    agents: options => listAntigravityAgents({ bin, env, ...(options || {}) }),
     conversations: options => listAntigravityConversations({ bin, env, store: sessionStore, ...(options || {}) }),
     plugins: options => listAntigravityPlugins({ bin, env, ...(options || {}) }),
     async resolveCwd(input) {
