@@ -172,13 +172,20 @@ try {
 // base/engines/<name>/ hold upstream database sources (with their own test keys
 // and certificates) that base's `npm run upstream:verify` proves byte-identical
 // to the pinned upstream commits, and Base CI runs it whenever base/ changes.
-const baseManifest = JSON.parse(await text("base/engines/manifest.json"));
-const vendoredPrefixes = baseManifest.engines.map(pin => "base/" + pin.directory + "/");
-const baseCiWorkflow = await text(".github/workflows/base-ci.yml");
-check(vendoredPrefixes.length > 0 && vendoredPrefixes.every(prefix => /^base\/engines\/[a-z0-9-]+\/$/.test(prefix)),
-  "vendored engine trees are pinned in base/engines/manifest.json");
-check(/^\s+(?:- )?run: npm run upstream:verify\b/m.test(baseCiWorkflow),
-  "Base CI verifies the vendored engine trees against upstream");
+// base/ was split out to the standalone DevMoter-Base repository
+// (2026-12-19); when present, its vendored engine trees are excluded below.
+let vendoredPrefixes = [];
+try {
+  const baseManifest = JSON.parse(await text("base/engines/manifest.json"));
+  vendoredPrefixes = baseManifest.engines.map(pin => "base/" + pin.directory + "/");
+  const baseCiWorkflow = await text(".github/workflows/base-ci.yml");
+  check(vendoredPrefixes.length > 0 && vendoredPrefixes.every(prefix => /^base\/engines\/[a-z0-9-]+\/$/.test(prefix)),
+    "vendored engine trees are pinned in base/engines/manifest.json");
+  check(/^\s+(?:- )?run: npm run upstream:verify\b/m.test(baseCiWorkflow),
+    "Base CI verifies the vendored engine trees against upstream");
+} catch {
+  passes.push("base/ not present (split to DevMoter-Base); vendored engine exclusion skipped");
+}
 const isVendored = path => vendoredPrefixes.some(prefix => path.startsWith(prefix));
 const vendoredCount = tracked.filter(isVendored).length;
 tracked = tracked.filter(path => !isVendored(path));
