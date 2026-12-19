@@ -14,9 +14,11 @@ import {
   createAntigravityStreamParser,
   handleAntigravityChatRequest,
   inspectAntigravity,
+  listAntigravityAgents,
   listAntigravityConversations,
   listAntigravityModels,
   listAntigravityPlugins,
+  parseAntigravityAgents,
   parseAntigravityConversations,
   parseAntigravityModels,
   parseAntigravityPlugins,
@@ -195,6 +197,44 @@ if (process.argv[2] === "conversations") { console.log("not a parseable list"); 
 process.exit(1);`);
   assert.deepEqual(await listAntigravityModels({ bin: binScript.bin }), [{ id: "gemini-test-medium", label: "Gemini Test" }]);
   assert.deepEqual((await listAntigravityConversations({ bin: binScript.bin, store }))[0].id, CID);
+});
+
+test("agent parser and capability-gated list handle JSON, text, and unsupported subcommands", async () => {
+  assert.deepEqual(parseAntigravityAgents(JSON.stringify({ agents: [{ id: "coder", name: "Coder Agent" }] })), [
+    { id: "coder", label: "Coder Agent" }
+  ]);
+  assert.deepEqual(parseAntigravityAgents('{"id":"reviewer","label":"Reviewer"}\n'), [
+    { id: "reviewer", label: "Reviewer" }
+  ]);
+  assert.deepEqual(parseAntigravityAgents("Available agents\ncoder  Coder Agent\n"), [
+    { id: "coder", label: "Coder Agent" }
+  ]);
+
+  const supported = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "agents") { console.log(JSON.stringify({ agents: [{ id: "coder", name: "Coder Agent" }] })); process.exit(0); }
+process.exit(1);`);
+  assert.deepEqual(await listAntigravityAgents({ bin: supported.bin }), {
+    supported: true,
+    agents: [{ id: "coder", label: "Coder Agent" }],
+    reason: null
+  });
+
+  const unsupported = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "agents") { console.error("unknown command: agents"); process.exit(1); }
+process.exit(1);`);
+  assert.deepEqual(await listAntigravityAgents({ bin: unsupported.bin }), {
+    supported: false,
+    agents: [],
+    reason: "unsupported"
+  });
+
+  const unauth = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+if (process.argv[2] === "agents") { console.error("401 unauthorized"); process.exit(1); }
+process.exit(1);`);
+  await assert.rejects(() => listAntigravityAgents({ bin: unauth.bin }), /not authenticated/i);
 });
 
 
