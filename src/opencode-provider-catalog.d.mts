@@ -37,6 +37,16 @@ export function openCodeModelChoice(model: any): {
   pricingTier: "free" | "paid" | "unknown";
 };
 
+export function validateSelectedOpenCodeModel(
+  selection: { providerID: string; modelID: string } | null | undefined,
+  catalog: { providers?: any[]; connected?: string[] }
+): {
+  valid: boolean;
+  reason: string;
+  provider: any | null;
+  model: any | null;
+};
+
 export function filterOpenCodePickerModels(providers: any[], options?: {
   query?: string;
   free?: boolean;

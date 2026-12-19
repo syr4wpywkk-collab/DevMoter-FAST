@@ -212,6 +212,35 @@ export function openCodeModelChoice(model) {
   return { requiresKey, available, deprecated, enabled, needsKey, selectable, reason, free, pricingTier };
 }
 
+export function validateSelectedOpenCodeModel(selection, catalog = {}) {
+  const providerID = String(selection?.providerID ?? "").trim();
+  const modelID = String(selection?.modelID ?? "").trim();
+  if (!providerID || !modelID) {
+    return { valid: false, reason: "missing model selection", provider: null, model: null };
+  }
+  const providers = Array.isArray(catalog?.providers) ? catalog.providers : [];
+  const connected = new Set(Array.isArray(catalog?.connected) ? catalog.connected.map(id => String(id)) : []);
+  const provider = providers.find(item => String(item?.id ?? "") === providerID) ?? null;
+  if (!provider) {
+    return { valid: false, reason: "provider unavailable", provider: null, model: null };
+  }
+  const rawModels = provider.models;
+  const model = Array.isArray(rawModels)
+    ? rawModels.find(item => String(item?.id ?? item?.modelID ?? "") === modelID) ?? null
+    : (rawModels && typeof rawModels === "object" && Object.prototype.hasOwnProperty.call(rawModels, modelID)
+      ? rawModels[modelID]
+      : null);
+  if (!model) {
+    return { valid: false, reason: "model not found", provider, model: null };
+  }
+  const available = typeof model.available === "boolean" ? model.available : connected.has(providerID);
+  const choice = openCodeModelChoice({ ...model, available });
+  if (!choice.selectable) {
+    return { valid: false, reason: choice.reason || "model unavailable", provider, model };
+  }
+  return { valid: true, reason: "", provider, model };
+}
+
 export function filterOpenCodePickerModels(providers, options = {}) {
   const query = String(options.query || "").trim().toLowerCase();
   const wantFree = Boolean(options.free);
