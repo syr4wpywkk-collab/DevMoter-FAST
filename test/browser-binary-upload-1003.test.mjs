@@ -24,8 +24,8 @@ test("OpenCode and Codex abolish browser FileReader/Base64 upload and preview st
   assert.match(codex, /type:\s*"localImage",\s*uploadId:\s*attachment\.uploadId/);
 
   // Server accepts raw binary uploads on /api/codex/upload.
-  assert.match(server, /contentType\.startsWith\("application\/json"\)/);
+  assert.match(server, /contentType === "application\/json"/);
   assert.match(server, /req\.headers\["x-upload-name"\]/);
   assert.match(server, /req\.headers\["x-upload-type"\]/);
-  assert.match(server, /readRaw\(req,\s*15 \* 1024 \* 1024\)/);
+  assert.match(server, /streamRequestToFile\(req,/);
 });

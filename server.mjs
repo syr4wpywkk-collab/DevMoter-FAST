@@ -52,6 +52,7 @@ import { createHostAdapter } from "./server/host/adapters.mjs";
 import { createAutomationApi, AUTOMATION_API_VERSION } from "./server/automation-api.mjs";
 import { createAttachmentQuotaManager, createUploadConcurrencyLimiter, readAttachmentQuotaConfig, resolveAttachmentPrincipal } from "./server/attachment-quota.mjs";
 import { verifyUploadAttachment } from "./server/attachment-format.mjs";
+import { readFileBytesBounded, streamRequestToFile } from "./server/stream-upload.mjs";
 import { ControlPlane } from "./server/control-plane.mjs";
 import { createWorkspaceControl, handleWorkspaceControlRequest } from "./server/workspace-control.mjs";
 import { handleBrowserApiRequest } from "./server/browser-api.mjs";
@@ -94,6 +95,7 @@ import { QwenChatError, createQwenRunRegistry, handleQwenChatRequest, isQwenId, 
 import { installQwenProvider, listQwenModels, publicQwenModelError, publicQwenModelList, publicQwenPresets, resolveQwenModelSelection } from "./server/qwen-models.mjs";
 import { antigravityRemoteAction, integrationChildEnv, launchIntegration, listIntegrations, publicIntegrationError } from "./server/integrations.mjs";
 import { createAntigravityAdapter, isAntigravityRunId, publicAntigravityError } from "./server/antigravity-adapter.mjs";
+import { AntigravitySettingsError, createAntigravitySettingsStore } from "./server/antigravity-settings.mjs";
 import { MULTI_API_PRESETS, assertVaultProviderDestination, createMultiApiStore, publicMultiApiProviders, reasoningCapabilityFor, runMultiApiChat, testMultiApiProvider } from "./server/multi-api.mjs";
 import { createMultiApiAttachmentStore } from "./server/multi-api-attachments.mjs";
 import { createSecretStore } from "./server/secret-store.mjs";
@@ -112,7 +114,7 @@ import { createRunStore } from "./server/tools-ai/run-store.mjs";
 import { createToolsAiService } from "./server/tools-ai/service.mjs";
 import { boundedProviderFetch, PLANNER_CANCELLATION } from "./server/tools-ai/planner.mjs";
 import { safeText } from "./server/tools-ai/projection.mjs";
-import { errorMessage } from "./server/error-message.mjs";
+import { errorMessage, rpcErrorMessage } from "./server/error-message.mjs";
 import {
   bindClientLifecycle,
   cancelResponseBody,
@@ -120,6 +122,40 @@ import {
   parseTimeoutMs,
   readStreamWithIdleTimeout
 } from "./server/sse-upstream.mjs";
+import {
+  canDeliverCodexEvent,
+  canDeliverOpenCodeEvent,
+  createSseScope,
+  createSseSubscriptionManager,
+  isScopeRevoked
+} from "./server/sse-access-control.mjs";
+
+const sseSubscriptions = createSseSubscriptionManager();
+
+function resolveSseRequestScope(req) {
+  let params = null;
+  try {
+    params = new URL(req.url || "/", "http://127.0.0.1").searchParams;
+  } catch {
+    params = null;
+  }
+  const principalId = req.authSession?.principalId
+    ?? req.authUser?.id
+    ?? req.auth?.subject
+    ?? req.headers?.["x-devmoter-principal"]
+    ?? null;
+  const projectId = req.headers?.["x-pocket-project-id"]
+    ?? params?.get("projectId")
+    ?? null;
+  const sessionId = params?.get("sessionId") ?? null;
+  const threadId = params?.get("threadId") ?? null;
+  return createSseScope({
+    principalId,
+    allowedProjects: projectId ? [projectId] : null,
+    allowedSessions: sessionId ? [sessionId] : null,
+    allowedThreads: threadId ? [threadId] : null
+  });
+}
 
 const OPENCODE_URL = process.env.OPENCODE_URL || "http://127.0.0.1:49374";
 const OPENCODE_USERNAME = process.env.OPENCODE_SERVER_USERNAME || "opencode";
@@ -307,6 +343,9 @@ const antigravity = createAntigravityAdapter({
   auditFile: join(PROJECT_CONFIG_DIR, "antigravity-audit.jsonl"),
   redact: value => redactText(value),
   maxConcurrentRuns: Number(process.env.ANTIGRAVITY_MAX_CONCURRENCY || 2)
+});
+const antigravitySettings = createAntigravitySettingsStore({
+  filePath: join(PROJECT_CONFIG_DIR, "antigravity-settings.json")
 });
 const secretStore = createSecretStore({ filePath: SECRET_VAULT_FILE });
 const multiApiAttachmentTtlMs = Math.max(
@@ -2645,11 +2684,24 @@ async function opencodeEvents(req, res) {
     return;
   }
 
+  const sseScope = resolveSseRequestScope(req);
   const upstreamAbort = new AbortController();
   const abortUpstream = () => upstreamAbort.abort();
+  const subscriptionId = sseSubscriptions.register({
+    scope: sseScope,
+    sessionId: req.authSession?.id ?? null,
+    close: () => {
+      abortUpstream();
+      endIfResponseStarted(res);
+    }
+  });
   const unbindClientLifecycle = bindClientLifecycle(req, res, {
-    onDisconnect: abortUpstream,
+    onDisconnect: () => {
+      sseSubscriptions.unregister(subscriptionId);
+      abortUpstream();
+    },
     onTimeout: () => {
+      sseSubscriptions.unregister(subscriptionId);
       abortUpstream();
       endIfResponseStarted(res);
     }
@@ -2739,6 +2791,15 @@ async function opencodeEvents(req, res) {
               )
             ) {
               uploadRegistry.releaseSessionLeases(`opencode:${eventSessionId}`);
+            }
+            if (isScopeRevoked(sseScope)) {
+              sseSubscriptions.unregister(subscriptionId);
+              abortUpstream();
+              endIfResponseStarted(res);
+              return;
+            }
+            if (!canDeliverOpenCodeEvent(sseScope, event)) {
+              continue;
             }
             res.write("data: " + stringifyRedactedJson(event) + "\n\n");
           }
@@ -3208,8 +3269,9 @@ async function codexRpc(req, res) {
     }
     json(res, 200, { result });
   } catch (error) {
-    const message = errorMessage(error);
-    const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
+    const rawMessage = errorMessage(error);
+    const message = rpcErrorMessage(error, { secrets: REDACTED_SECRETS, homeDir: HOME_DIR });
+    const status = Number(error?.status || (rawMessage === "Request body too large" ? 413 : 502));
     const code = launchCode(error) || error?.code;
     json(res, status, {
       error: message,
@@ -3230,48 +3292,60 @@ async function codexUpload(req, res) {
   let reservation = null;
   let writtenPath = "";
   try {
-    const contentType = String(req.headers["content-type"] || "").toLowerCase();
-    let name;
-    let mime;
-    let dataUrlMime;
-    let buffer;
-    if (contentType.startsWith("application/json")) {
+    const contentType = String(req.headers["content-type"] || "").split(";", 1)[0].trim().toLowerCase();
+    let name = "attachment";
+    let verified = null;
+    let size = 0;
+    let finalPath = "";
+
+    if (contentType === "application/json") {
       const payload = await readJson(req, 24 * 1024 * 1024);
       name = String(payload?.name || "attachment");
-      mime = String(payload?.type || "application/octet-stream");
+      const mime = String(payload?.type || "application/octet-stream");
       const data = String(payload?.data || "");
-      const decoded = decodeUploadDataUrl(data);
-      dataUrlMime = decoded.mime;
-      buffer = decoded.buffer;
-    } else {
-      const rawName = String(req.headers["x-upload-name"] || "attachment");
-      try {
-        name = decodeURIComponent(rawName) || "attachment";
-      } catch {
-        name = rawName || "attachment";
-      }
-      mime = String(req.headers["x-upload-type"] || contentType.split(";")[0].trim() || "application/octet-stream");
-      dataUrlMime = mime;
-      buffer = await readRaw(req, 15 * 1024 * 1024);
-    }
-    const verified = verifyUploadAttachment({
-      buffer,
-      declaredMime: mime,
-      dataUrlMime,
-      fileName: name
-    });
-    reservation = await uploadRegistry.reserve({ principal, bytes: buffer.length });
 
-    await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
-    const { path } = createUploadPath(UPLOAD_DIR, name);
-    await writeFile(path, buffer, { mode: 0o600 });
-    writtenPath = path;
+      const { mime: dataUrlMime, buffer } = decodeUploadDataUrl(data);
+      verified = verifyUploadAttachment({
+        buffer,
+        declaredMime: mime,
+        dataUrlMime,
+        fileName: name
+      });
+      size = buffer.length;
+      reservation = await uploadRegistry.reserve({ principal, bytes: size });
+
+      await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+      const { path } = createUploadPath(UPLOAD_DIR, name);
+      await writeFile(path, buffer, { mode: 0o600 });
+      writtenPath = path;
+      finalPath = path;
+    } else {
+      const encodedName = String(req.headers["x-devmoter-file-name"] || req.headers["x-upload-name"] || "attachment");
+      try { name = decodeURIComponent(encodedName); } catch { name = encodedName; }
+      await mkdir(UPLOAD_DIR, { recursive: true, mode: 0o700 });
+      const { path } = createUploadPath(UPLOAD_DIR, name);
+      writtenPath = path;
+      const streamed = await streamRequestToFile(req, {
+        targetPath: path,
+        maxBytes: attachmentQuotaConfig.maxFileBytes,
+        mode: 0o600
+      });
+      size = streamed.size;
+      const sample = await readFileBytesBounded(path, attachmentQuotaConfig.maxFileBytes);
+      verified = verifyUploadAttachment({
+        buffer: sample,
+        declaredMime: String(req.headers["x-upload-type"] || contentType || "application/octet-stream"),
+        fileName: name
+      });
+      reservation = await uploadRegistry.reserve({ principal, bytes: size });
+      finalPath = path;
+    }
 
     const uploadId = uploadRegistry.commit(reservation, {
-      path,
+      path: finalPath,
       name,
       type: verified.mime,
-      size: buffer.length,
+      size,
       principal
     });
     reservation = null;
@@ -3282,7 +3356,7 @@ async function codexUpload(req, res) {
       uploadId,
       name,
       type: verified.mime,
-      size: buffer.length
+      size
     });
   } catch (error) {
     if (reservation) uploadRegistry.abort(reservation);
@@ -3342,6 +3416,7 @@ async function codexApproval(req, res) {
 }
 
 async function codexEvents(req, res) {
+  const sseScope = resolveSseRequestScope(req);
   const health = await codex.health();
   if (!health.online) {
     json(res, 503, health);
@@ -3357,8 +3432,15 @@ async function codexEvents(req, res) {
     "x-accel-buffering": "no"
   });
 
+  let subscriptionId = null;
   const send = (event, data) => {
     if (res.writableEnded || res.destroyed) return;
+    if (isScopeRevoked(sseScope)) {
+      cleanup();
+      endIfResponseStarted(res);
+      return;
+    }
+    if (!canDeliverCodexEvent(sseScope, event, data)) return;
     res.write(`event: ${redactText(event)}\n`);
     res.write(`data: ${stringifyRedactedJson(data)}\n\n`);
   };
@@ -3378,6 +3460,11 @@ async function codexEvents(req, res) {
   send("ready", { online: true, sleeping: Boolean(health.sleeping) });
 
   const heartbeat = setInterval(() => {
+    if (isScopeRevoked(sseScope)) {
+      cleanup();
+      endIfResponseStarted(res);
+      return;
+    }
     if (!res.writableEnded && !res.destroyed) {
       res.write(": heartbeat\n\n");
     }
@@ -3385,12 +3472,21 @@ async function codexEvents(req, res) {
 
   const cleanup = () => {
     clearInterval(heartbeat);
+    if (subscriptionId) sseSubscriptions.unregister(subscriptionId);
     codex.off("notification", onNotification);
     codex.off("server-request", onServerRequest);
     codex.off("offline", onOffline);
     codex.off("online", onOnline);
     codex.off("sleeping", onSleeping);
   };
+  subscriptionId = sseSubscriptions.register({
+    scope: sseScope,
+    sessionId: req.authSession?.id ?? null,
+    close: () => {
+      cleanup();
+      endIfResponseStarted(res);
+    }
+  });
   req.on("close", cleanup);
   res.on("close", cleanup);
 }
@@ -3427,8 +3523,9 @@ async function devinRpc(req, res) {
     );
     json(res, 200, { result });
   } catch (error) {
-    const message = errorMessage(error);
-    const status = Number(error?.status || (message === "Request body too large" ? 413 : 502));
+    const rawMessage = errorMessage(error);
+    const message = rpcErrorMessage(error, { secrets: REDACTED_SECRETS, homeDir: HOME_DIR });
+    const status = Number(error?.status || (rawMessage === "Request body too large" ? 413 : 502));
     const code = launchCode(error);
     json(res, status, {
       error: message,
@@ -3755,15 +3852,15 @@ async function multiApiAttachmentUpload(req, res) {
   }
 
   let reservation = null;
+  let savedAttachmentId = "";
   try {
     const mime = String(req.headers["content-type"] || "").split(";", 1)[0].trim();
     const encodedName = String(req.headers["x-devmoter-file-name"] || "image");
     let name = "image";
     try { name = decodeURIComponent(encodedName); } catch { name = encodedName; }
-    const buffer = await readRaw(req, attachmentQuotaConfig.maxFileBytes);
-    if (!buffer.length) throw new Error("Request body is empty");
-    reservation = await multiApiAttachmentQuota.reserve({ principal, bytes: buffer.length });
-    const attachment = await multiApiAttachments.save({ name, mime, buffer });
+    const attachment = await multiApiAttachments.saveFromStream({ name, mime, readable: req });
+    savedAttachmentId = attachment.id;
+    reservation = await multiApiAttachmentQuota.reserve({ principal, bytes: attachment.size });
     multiApiAttachmentQuota.commit(reservation, {
       id: attachment.id,
       name: attachment.name,
@@ -3772,9 +3869,11 @@ async function multiApiAttachmentUpload(req, res) {
       principal
     });
     reservation = null;
+    savedAttachmentId = "";
     json(res, 200, { attachment });
   } catch (error) {
     if (reservation) multiApiAttachmentQuota.abort(reservation);
+    if (savedAttachmentId) await multiApiAttachments.remove(savedAttachmentId).catch(() => {});
     if (error?.retryAfterSec) res.setHeader("retry-after", String(error.retryAfterSec));
     json(res, multiApiErrorStatus(error), {
       error: errorMessage(error),
@@ -4994,6 +5093,32 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/antigravity/settings") {
+      try {
+        await antigravitySettings.ensureLoaded();
+        json(res, 200, antigravitySettings.get());
+      } catch (error) {
+        const status = error instanceof AntigravitySettingsError ? error.status : 500;
+        const code = error instanceof AntigravitySettingsError ? error.code : "settings_read_failed";
+        json(res, status, { error: redactText(errorMessage(error)), code });
+      }
+      return;
+    }
+
+    if (req.method === "PATCH" && url.pathname === "/api/antigravity/settings") {
+      if (!claimOperation(req, res, `${req.method}:${url.pathname}`)) return;
+      try {
+        const payload = await readJson(req, 16 * 1024);
+        const updated = await antigravitySettings.update(payload, { admin: true });
+        json(res, 200, updated);
+      } catch (error) {
+        const status = error instanceof AntigravitySettingsError ? error.status : 400;
+        const code = error instanceof AntigravitySettingsError ? error.code : "settings_update_failed";
+        json(res, status, { error: redactText(errorMessage(error)), code });
+      }
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/api/antigravity/health") {
       const health = await antigravity.health();
       json(res, health.installed ? 200 : 503, health);
@@ -5003,6 +5128,21 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/antigravity/models") {
       try {
         json(res, 200, { models: await antigravity.models() });
+      } catch (error) {
+        const safe = publicAntigravityError(error);
+        json(res, safe.status, { error: redactText(safe.error), code: safe.code });
+      }
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/antigravity/agents") {
+      try {
+        const result = await antigravity.agents();
+        json(res, 200, {
+          supported: Boolean(result.supported),
+          agents: Array.isArray(result.agents) ? result.agents : [],
+          reason: result.reason || null
+        });
       } catch (error) {
         const safe = publicAntigravityError(error);
         json(res, safe.status, { error: redactText(safe.error), code: safe.code });
@@ -5108,21 +5248,22 @@ const server = http.createServer(async (req, res) => {
         devin.health(),
         antigravity.health().catch(error => ({ installed: false, auth: { state: "unknown" }, error: errorMessage(error) }))
       ]);
+      const antigravityBackend = {
+        online: antigravityHealth.installed === true && antigravityHealth.auth?.state === "authenticated",
+        installed: antigravityHealth.installed === true,
+        version: antigravityHealth.version || null,
+        auth: antigravityHealth.auth || { state: "unknown" },
+        ...(antigravityHealth.error ? { error: redactText(antigravityHealth.error) } : {})
+      };
       json(res, 200, {
         version: "0.2.0",
         automationApiVersion: AUTOMATION_API_VERSION,
-        online: openCode.online || codexHealth.online || devinHealth.online || antigravityHealth.auth?.state === "authenticated",
+        online: Boolean(openCode.online || codexHealth.online || devinHealth.online || antigravityBackend.online),
         backends: {
           opencode: openCode,
           codex: codexHealth,
           devin: devinHealth,
-          antigravity: {
-            online: antigravityHealth.installed === true && antigravityHealth.auth?.state === "authenticated",
-            installed: antigravityHealth.installed === true,
-            version: antigravityHealth.version || null,
-            auth: antigravityHealth.auth || { state: "unknown" },
-            ...(antigravityHealth.error ? { error: redactText(antigravityHealth.error) } : {})
-          }
+          antigravity: antigravityBackend
         },
         terminalAuthConfigured: terminal.configured,
         cliLowMemory: cliMemoryMode.getConfig()
