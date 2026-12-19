@@ -1,1 +1,0 @@
-=IFERROR(A1,"fallback")
