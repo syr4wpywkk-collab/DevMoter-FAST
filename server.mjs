@@ -3230,12 +3230,30 @@ async function codexUpload(req, res) {
   let reservation = null;
   let writtenPath = "";
   try {
-    const payload = await readJson(req, 24 * 1024 * 1024);
-    const name = String(payload?.name || "attachment");
-    const mime = String(payload?.type || "application/octet-stream");
-    const data = String(payload?.data || "");
-
-    const { mime: dataUrlMime, buffer } = decodeUploadDataUrl(data);
+    const contentType = String(req.headers["content-type"] || "").toLowerCase();
+    let name;
+    let mime;
+    let dataUrlMime;
+    let buffer;
+    if (contentType.startsWith("application/json")) {
+      const payload = await readJson(req, 24 * 1024 * 1024);
+      name = String(payload?.name || "attachment");
+      mime = String(payload?.type || "application/octet-stream");
+      const data = String(payload?.data || "");
+      const decoded = decodeUploadDataUrl(data);
+      dataUrlMime = decoded.mime;
+      buffer = decoded.buffer;
+    } else {
+      const rawName = String(req.headers["x-upload-name"] || "attachment");
+      try {
+        name = decodeURIComponent(rawName) || "attachment";
+      } catch {
+        name = rawName || "attachment";
+      }
+      mime = String(req.headers["x-upload-type"] || contentType.split(";")[0].trim() || "application/octet-stream");
+      dataUrlMime = mime;
+      buffer = await readRaw(req, 15 * 1024 * 1024);
+    }
     const verified = verifyUploadAttachment({
       buffer,
       declaredMime: mime,
