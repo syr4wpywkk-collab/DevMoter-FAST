@@ -141,6 +141,10 @@ test("not installed, authentication failure, abnormal exit, and permission denie
   const denied = await fakeAgy(`process.stderr.write("permission denied for run_command"); process.exit(1);`);
   await assert.rejects(runAntigravityPrompt({ prompt: "hi", cwd: denied.dir, bin: denied.bin }), error => error.code === "permission_denied" && error.status === 403);
   assert.equal(classifyAntigravityFailure("not logged in").code, "auth");
+  const expiredError = classifyAntigravityFailure("Error: access token has expired (secret-tok-12345)");
+  assert.equal(expiredError.code, "auth_expired");
+  assert.equal(expiredError.status, 401);
+  assert.equal(expiredError.message.includes("secret-tok-12345"), false);
 });
 
 test("cancel terminates the agy process group promptly", async () => {
@@ -233,6 +237,14 @@ process.exit(1);`);
 if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
 console.error("401 unauthorized"); process.exit(1);`);
   assert.equal((await inspectAntigravity({ bin: auth.bin })).auth.state, "unauthenticated");
+
+  const expired = await fakeAgy(`
+if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
+console.error("Error: token expired Bearer super-secret-value"); process.exit(1);`);
+  const expiredHealth = await inspectAntigravity({ bin: expired.bin });
+  assert.equal(expiredHealth.auth.state, "expired");
+  assert.equal(expiredHealth.auth.detail, undefined);
+  assert.equal(JSON.stringify(expiredHealth).includes("super-secret-value"), false);
 
   const strange = await fakeAgy(`
 if (process.argv[2] === "--version") { console.log("agy 1.0.0"); process.exit(0); }
