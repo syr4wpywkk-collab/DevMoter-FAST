@@ -104,3 +104,23 @@ test("read-only dev-workflow agent turns run in the Codex read-only sandbox", as
   const source = await readFile(new URL("../server/dev-workflows.mjs", import.meta.url), "utf8");
   assert.match(source, /if \(readOnly\) Object\.assign\(params, \{ sandbox: "read-only", approvalPolicy: "on-request" \}\)/);
 });
+
+test("Codex authority override blocks all sandbox and approval keys on thread/* and turn/*", async () => {
+  const { CODEX_RPC_AUTHORITY_KEYS } = await import("../server/security-helpers.mjs");
+  const { codexExecutionSettingsFor } = await import("../server/agent-run-service.mjs");
+
+  for (const key of CODEX_RPC_AUTHORITY_KEYS) {
+    assert.equal(codexRpcAuthorityOverride("thread/start", { [key]: "danger-full-access" }), key);
+    assert.equal(codexRpcAuthorityOverride("turn/start", { threadId: "t", [key]: "never" }), key);
+  }
+
+  // Host-derived execution settings only ever tighten sandbox and approval policy.
+  assert.deepEqual(
+    codexExecutionSettingsFor({ allow: ["files"], mutationPolicy: "read-only-until-explicit-transition" }),
+    { sandbox: "read-only", approvalPolicy: "untrusted" }
+  );
+  assert.deepEqual(
+    codexExecutionSettingsFor({ allow: ["files", "commands"] }),
+    {}
+  );
+});
