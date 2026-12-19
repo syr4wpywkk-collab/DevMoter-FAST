@@ -1,8 +1,9 @@
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { readHandle, withOpenFile } from "./safe-file.mjs";
 import { ALLOWED_IMAGE_FORMATS, verifyImageAttachment } from "./attachment-format.mjs";
+import { readFileBytesBounded, streamRequestToFile } from "./stream-upload.mjs";
 
 const ALLOWED_IMAGE_TYPES = ALLOWED_IMAGE_FORMATS;
 
@@ -139,5 +140,47 @@ export function createMultiApiAttachmentStore({
     }
   }
 
-  return { save, read, remove, cleanup, directory };
+  async function saveFromStream({ name, mime, readable }) {
+    await ensureDirectory();
+    const id = randomUUID();
+    const tempPath = join(directory, `${id}.upload.tmp`);
+    let finalPath = "";
+    try {
+      const { size } = await streamRequestToFile(readable, {
+        targetPath: tempPath,
+        maxBytes,
+        mode: 0o600
+      });
+      const sample = await readFileBytesBounded(tempPath, maxBytes);
+      const verified = verifyImageAttachment({ buffer: sample, declaredMime: mime, fileName: name });
+      const target = paths(id, verified.extension);
+      finalPath = target.image;
+      await rename(tempPath, target.image);
+      await chmod(target.image, 0o600).catch(() => {});
+      const createdAt = Date.now();
+      const record = {
+        id,
+        name: safeDisplayName(name),
+        mime: verified.mime,
+        size,
+        extension: verified.extension,
+        createdAt
+      };
+      await writeFile(target.metadata, JSON.stringify(record), { mode: 0o600 });
+      await chmod(target.metadata, 0o600).catch(() => {});
+      return {
+        id: record.id,
+        name: record.name,
+        mime: record.mime,
+        size: record.size,
+        createdAt: record.createdAt
+      };
+    } catch (error) {
+      await rm(tempPath, { force: true }).catch(() => {});
+      if (finalPath) await rm(finalPath, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  return { save, saveFromStream, read, remove, cleanup, directory };
 }
