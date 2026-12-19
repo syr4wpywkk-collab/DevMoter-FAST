@@ -194,3 +194,16 @@ test("a new chat supersedes a Codex thread selection whose resume is still in fl
   assert.notEqual(ui.document.querySelector("#cxTitle").textContent, "Thread B");
   assert.doesNotMatch(ui.document.querySelector("#cxTranscript").textContent, /saved answer thread-b/);
 });
+
+test("delayed Codex events from a previous turn cannot mutate the active turn", async t => {
+  const ui = await harness(t);
+  const transcript = () => ui.document.querySelector("#cxTranscript").textContent;
+
+  ui.emitNotification("turn/started", { threadId: threadA.id, turnId: "turn-2" });
+  ui.emitNotification("item/agentMessage/delta", { threadId: threadA.id, turnId: "turn-1", delta: "STALE_TURN_DELTA" });
+  assert.doesNotMatch(transcript(), /STALE_TURN_DELTA/);
+
+  ui.emitNotification("turn/completed", { threadId: threadA.id, turnId: "turn-1", turn: { id: "turn-1", status: "completed" } });
+  ui.emitNotification("item/agentMessage/delta", { threadId: threadA.id, turnId: "turn-2", delta: "LIVE_TURN_2_DELTA" });
+  assert.match(transcript(), /LIVE_TURN_2_DELTA/);
+});

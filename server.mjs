@@ -19,7 +19,7 @@ import { canonicalOpenCodeEvent, createSseReader, lastAssistantText, lastTurnFai
 import { createOpenCodeClient } from "./server/opencode-api.mjs";
 import { createOpenCodeFreeOnlyGuard, formatFreeOnlyErrorBody, OpenCodeFreeOnlyError, parseFreeOnlyEnv } from "./server/opencode-free-only.mjs";
 import { fetchGithubRepo, githubStatus, listGithubBranches, listGithubRepos, openGithubRepo } from "./server/github.mjs";
-import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
+import { assertSafeMarkdownRelativePath, CONTROL_CHARS, createUploadPath, decodeUploadDataUrl, isInsideHome, isAllowedCodexRpc, codexRpcAuthorityOverride, validateCodexRpcParams, normalizeNewProjectPath, readDistStaticFile, resolveAuthorizedUploadPath } from "./server/security-helpers.mjs";
 import { buildProxyResponseHeaders, isTextualProxyMediaType, PROXY_SECURITY_HEADERS, staticSecurityHeaders } from "./server/security-headers.mjs";
 import { applyBaselineSecurityHeaders } from "./server/response-security.mjs";
 import { createHostValidator, parseAllowedHosts } from "./server/host-validation.mjs";
@@ -3217,6 +3217,15 @@ async function codexRpc(req, res) {
       return;
     }
 
+    const paramCheck = validateCodexRpcParams(method, params);
+    if (!paramCheck.ok) {
+      json(res, 400, {
+        error: paramCheck.error,
+        ...(paramCheck.code ? { code: paramCheck.code } : {})
+      });
+      return;
+    }
+
     const authorityOverride = codexRpcAuthorityOverride(method, params);
     if (authorityOverride === "cwd") {
       json(res, 400, { error: "Codex cwd must be selected by registered project id" });
@@ -4128,7 +4137,7 @@ const server = http.createServer(async (req, res) => {
     const level = accessLevel(url.pathname, req.method);
     // Paired devices and HOME sessions have already been revalidated by externalAuth.
     const isCliModeMutation = req.method !== "GET" && req.method !== "HEAD" && /^\/api\/system\/cli-mode(?:\/|$)/.test(url.pathname);
-    if (((level === 2 && /^\/api\/(browser|codex|devin|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
+    if (((level === 2 && /^\/api\/(browser|codex|devin|antigravity|integrations\/antigravity|workspace-control|session-control)(?:\/|$)/.test(url.pathname)) || isCliModeMutation)
         && !["paired-device", "home-mfa", "home-passkey", "passkey"].includes(ownerSession?.assurance)
         && !await systemFeatures.authenticate(req, { optional: true })) {
       json(res, 403, { error: "device-required", message: "この端末を登録してから操作してください。" });
