@@ -536,6 +536,7 @@ export function mountCodexRemote(
   let threadListFailed = false;
   const threadListRequests = createLatestRequestGuard();
   const threadSelectionRequests = createLatestRequestGuard();
+  const threadHistoryRequests = createLatestRequestGuard();
   const modelCatalogRequests = createLatestRequestGuard();
   let projects: ProjectSummary[] = [];
   let activeProject: ProjectSummary | null = null;
@@ -586,9 +587,22 @@ export function mountCodexRemote(
     return typeof value === "string" ? value : "";
   }
 
+  function eventTurnId(params: Json) {
+    const value =
+      params?.turnId ??
+      params?.turn?.id ??
+      params?.item?.turnId;
+    return typeof value === "string" ? value : "";
+  }
+
   function eventBelongsToActiveThread(params: Json) {
     const threadId = eventThreadId(params);
     return !threadId || threadId === activeThreadId;
+  }
+
+  function eventBelongsToActiveTurn(params: Json) {
+    const turnId = eventTurnId(params);
+    return !activeTurnId || !turnId || turnId === activeTurnId;
   }
 
   function modelDisplayName(value: string) {
@@ -1374,6 +1388,7 @@ export function mountCodexRemote(
         selectedContextRefs = retryDraft.contextRefs.map(item => ({ ...item }));
         renderAttachments();
         resizeComposer();
+        drafts.capture();
         promptInput.focus();
         promptInput.setSelectionRange(promptInput.value.length, promptInput.value.length);
         failedDetails.open = false;
@@ -1648,17 +1663,18 @@ export function mountCodexRemote(
   }
 
   async function loadThreadHistory(threadId: string) {
+    const historyRequest = threadHistoryRequests.begin();
     let result: unknown;
     try {
       result = await rpc("thread/read", { threadId, includeTurns: true });
     } catch (error) {
-      if (activeThreadId === threadId) {
+      if (threadHistoryRequests.isCurrent(historyRequest) && activeThreadId === threadId) {
         showToast(error instanceof Error ? translateServerMessage(error.message) : t("codex.threads.historyLoadFailed"));
         showHistoryLoadFailure(threadId);
       }
       return false;
     }
-    if (activeThreadId !== threadId) return false;
+    if (!threadHistoryRequests.isCurrent(historyRequest) || activeThreadId !== threadId) return false;
 
     let thread: ReturnType<typeof normalizeCodexThreadHistory>;
     try {
@@ -2192,13 +2208,7 @@ export function mountCodexRemote(
       }
     }
 
-    promptInput.value = "";
-    drafts.capture();
-    pendingAttachments = [];
-    selectedContextRefs = [];
     hideContextPalette();
-    renderAttachments();
-    resizeComposer();
     closePlusMenu();
     activeAssistantBubble = null;
     setExecutionState("running");
@@ -2219,6 +2229,12 @@ export function mountCodexRemote(
         params,
         { operationId }
       );
+      promptInput.value = "";
+      pendingAttachments = [];
+      selectedContextRefs = [];
+      renderAttachments();
+      resizeComposer();
+      drafts.capture();
       if (activeSendDraft === sendDraft) activeTurnId = result?.turn?.id ?? activeTurnId;
     } catch (error) {
       setExecutionState("failed");
@@ -2503,6 +2519,10 @@ export function mountCodexRemote(
       }
 
       if (method === "turn/completed") {
+        if (!eventBelongsToActiveTurn(params)) {
+          void loadThreads();
+          return;
+        }
         const finalState = codexTurnStatusToExecutionState(params?.turn?.status);
         setExecutionState(finalState);
         let completedFailure: unknown = null;
@@ -2549,11 +2569,13 @@ export function mountCodexRemote(
       }
 
       if (method === "item/completed" && params?.item && isMcpToolItem(params.item)) {
+        if (!eventBelongsToActiveTurn(params)) return;
         addMcpToolResult(params.item);
         return;
       }
 
       if (method === "item/agentMessage/delta") {
+        if (!eventBelongsToActiveTurn(params)) return;
         const delta = typeof params?.delta === "string" ? params.delta : "";
         if (!delta) return;
         if (!activeAssistantBubble) {
