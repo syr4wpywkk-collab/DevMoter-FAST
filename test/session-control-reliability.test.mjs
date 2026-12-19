@@ -167,3 +167,34 @@ test("budget stop failures remain pending and retry safely until acknowledged", 
   assert.equal(state.budgets["codex:session-1"].interruptPending, false);
   assert.equal(state.events.at(-1).detail, "Stop request acknowledged by agent");
 }));
+
+test("retry re-evaluates remaining budget before requeueing an unconfirmed send", async () => withHome(async homeDir => {
+  let turns = 0;
+  let tokens = 0;
+  let sends = 0;
+  const control = createSessionControl({
+    homeDir,
+    inspectSession: async () => ({ active: false, turns, tokens }),
+    dispatchQueued: async () => { sends++; if (sends === 1) throw Error("network broke after send"); },
+    interruptSession: async () => {}
+  });
+  const url = "/api/session-control/budget/codex/session-1";
+  assert.equal((await request(control, "PUT", url, { maxTurns: 1, maxTokens: 100 })).status, 200);
+  const item = (await enqueue(control, "follow-up")).item;
+  await control.reconcile();
+  assert.equal(sends, 1);
+  let state = await request(control, "GET", "/api/session-control/state");
+  assert.equal(state.queue[0].status, "needs-review");
+
+  // Budget becomes exhausted before the user requests a retry.
+  turns = 1;
+  const rejected = await request(control, "PATCH", "/api/session-control/queue/" + item.id, { retry: true });
+  assert.equal(rejected.status, 400);
+  assert.match(rejected.error, /Turn budget reached/);
+
+  state = await request(control, "GET", "/api/session-control/state");
+  assert.equal(state.queue[0].status, "needs-review", "item must remain quarantined when budget is exhausted");
+  assert.match(state.budgets["codex:session-1"].stopReason, /Turn budget reached/);
+  await control.reconcile();
+  assert.equal(sends, 1, "must not dispatch after rejected retry");
+}));

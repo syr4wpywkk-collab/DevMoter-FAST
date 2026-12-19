@@ -46,6 +46,7 @@ import { parseAtifExport } from "../usage/atif.js";
 import { JsonlUsageStore } from "../usage/store.js";
 import { isFreeTier, loadPricing, type PricingTable } from "../usage/pricing.js";
 import {
+  BudgetReservationTracker,
   evaluateBudget,
   loadBudget,
   type BudgetConfig,
@@ -144,6 +145,7 @@ async function updateActive(
 interface SharedCatalog {
   catalog: ModelInfo[] | null;
   error: string | null;
+  budgetReservations: BudgetReservationTracker;
 }
 
 async function runSingleTaskInternal(
@@ -184,6 +186,7 @@ async function runSingleTaskInternal(
   let log: (msg: string) => void = () => undefined;
   let attachmentsDir: string | null = null;
   let worktreeCreated = false;
+  let reservedPaidSlot = false;
 
   try {
     sanitizeTaskId(task.id);
@@ -331,7 +334,9 @@ async function runSingleTaskInternal(
       const todayRecords = all.filter(
         (r) => new Date(r.startedAt).getTime() >= dayStart.getTime(),
       );
-      const decision = evaluateBudget(todayRecords, budget, pricing);
+      const decision = evaluateBudget(todayRecords, budget, pricing, {
+        inFlightPaidRuns: shared.budgetReservations.getInFlightPaidRuns(),
+      });
       if (decision.exceeded) {
         const action = decision.action ?? budget.onExceed;
         if (action === "stop") {
@@ -348,6 +353,10 @@ async function runSingleTaskInternal(
           free: isFreeTier(pricing, DOWNGRADE_MODEL),
           warnings: [...resolved.warnings, warning],
         };
+      }
+      if (!resolved.free) {
+        shared.budgetReservations.reservePaid();
+        reservedPaidSlot = true;
       }
     }
 
@@ -430,6 +439,9 @@ async function runSingleTaskInternal(
     log(`task ${task.id} error: ${baseResult.error}`);
     return baseResult;
   } finally {
+    if (reservedPaidSlot) {
+      shared.budgetReservations.releasePaid();
+    }
     try {
       await updateActive(stateDir, task.id, null);
     } catch {
@@ -495,7 +507,11 @@ export async function runSingleTask(
   task: TaskSpec,
   opts: PoolOptions,
 ): Promise<WorkerResult> {
-  const shared: SharedCatalog = { catalog: null, error: null };
+  const shared: SharedCatalog = {
+    catalog: null,
+    error: null,
+    budgetReservations: new BudgetReservationTracker(),
+  };
   try {
     shared.catalog = await fetchCatalog({
       devinBin: resolveDevinBin(opts.devinBin),
@@ -511,7 +527,11 @@ export async function runTasks(
   tasks: TaskSpec[],
   opts: PoolOptions,
 ): Promise<WorkerResult[]> {
-  const shared: SharedCatalog = { catalog: null, error: null };
+  const shared: SharedCatalog = {
+    catalog: null,
+    error: null,
+    budgetReservations: new BudgetReservationTracker(),
+  };
   if (tasks.length > 0) {
     try {
       shared.catalog = await fetchCatalog({
