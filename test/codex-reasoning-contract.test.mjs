@@ -69,3 +69,40 @@ test("invalid model/list payload is rejected before replacing a valid catalog", 
   assert.throws(() => normalizeCodexModels({ data: [null, { id: "" }] }), /invalid model catalog/);
   assert.deepEqual(normalizeCodexModels({ data: [] }), []);
 });
+
+test("switching between models reconciles saved reasoning effort to the target model", () => {
+  const [narrow, wide] = normalizeCodexModels({
+    data: [
+      {
+        id: "model-narrow",
+        model: "model-narrow",
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "low" },
+          { reasoningEffort: "medium" },
+          { reasoningEffort: "high" }
+        ]
+      },
+      {
+        id: "model-wide",
+        model: "model-wide",
+        defaultReasoningEffort: "high",
+        supportedReasoningEfforts: [
+          { reasoningEffort: "medium" },
+          { reasoningEffort: "high" },
+          { reasoningEffort: "xhigh" }
+        ]
+      }
+    ]
+  });
+
+  // Saved xhigh survives on wide model, resets to auto when switching to narrow model.
+  assert.equal(reconcileReasoningMode("xhigh", wide), "xhigh");
+  assert.equal(reconcileReasoningMode("xhigh", narrow), "auto");
+  // Saved low survives on narrow model, resets to auto when switching to wide model.
+  assert.equal(reconcileReasoningMode("low", narrow), "low");
+  assert.equal(reconcileReasoningMode("low", wide), "auto");
+  // Each model retains its own defaultReasoningEffort for the auto option.
+  assert.equal(reasoningChoices(narrow)[0].description, "default:medium");
+  assert.equal(reasoningChoices(wide)[0].description, "default:high");
+});
